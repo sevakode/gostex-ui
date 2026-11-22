@@ -181,11 +181,13 @@ fun main(args: Array<String>) {
     application {
         val scope = rememberCoroutineScope()
         val model = remember { LauncherState(store, settings, scope, updates) }
-        val state = rememberWindowState(width = 1280.dp, height = 800.dp)
-        val strings = remember(model.settings.language) { Strings(model.settings.language) }
         val gamingMode = "--gaming-mode" in args || System.getenv("SteamGameId") != null || System.getenv("SteamDeck") == "1"
-        LaunchedEffect(model.settings.fullscreen, model.settings.gamingFullscreen) {
-            state.placement = if (if (gamingMode) model.settings.gamingFullscreen else model.settings.fullscreen) WindowPlacement.Fullscreen else WindowPlacement.Floating
+        val fullscreen = if (gamingMode) model.settings.gamingFullscreen else model.settings.fullscreen
+        val placement = if (fullscreen) WindowPlacement.Fullscreen else WindowPlacement.Floating
+        val state = rememberWindowState(placement = placement, width = 1280.dp, height = 800.dp)
+        val strings = remember(model.settings.language) { Strings(model.settings.language) }
+        LaunchedEffect(placement) {
+            state.placement = placement
         }
         Window(onCloseRequest = { model.close(::exitApplication) }, title = "GOSTEX", state = state) {
             val mainWindow = window

@@ -95,13 +95,19 @@ class InstallerTest(unittest.TestCase):
         self.assertIn(expected_exec, entry)
         self.assertIn(f"TryExec={self.wrapper}\n", entry)
         self.assertIn(f"Icon={self.icon}\n", entry)
-        self.assertIn("StartupWMClass=GOSTEX\n", entry)
+        self.assertIn("StartupWMClass=dev-gostex-desktop-MainKt\n", entry)
         self.assertFalse((self.home / ".local/share/gostex").exists())
 
     def test_update_keeps_stable_wrapper_and_forwards_literal_wrapper_arguments(self):
         original = self.local_install(41, "0.33.0")
         wrapper_contents = self.wrapper.read_bytes()
         desktop_contents = self.desktop.read_bytes()
+
+        self.desktop.write_bytes(
+            desktop_contents.replace(b"StartupWMClass=dev-gostex-desktop-MainKt", b"StartupWMClass=GOSTEX")
+        )
+        self.assertEqual(original, self.local_install(41, "0.33.0"))
+        self.assertEqual(desktop_contents, self.desktop.read_bytes())
 
         updated = self.local_install(42, "0.34.0")
 

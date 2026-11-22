@@ -17,6 +17,7 @@ import dev.gostex.desktop.platform.ArgvFixture
 import dev.gostex.desktop.platform.DesktopSettings
 import dev.gostex.desktop.platform.DesktopSettingsStore
 import dev.gostex.desktop.platform.DesktopUpdates
+import dev.gostex.desktop.platform.testPng
 import dev.gostex.desktop.platform.writePortableFixture
 import dev.gostex.desktop.platform.writeDiscFixture
 import org.jetbrains.skia.EncodedImageFormat
@@ -66,7 +67,7 @@ class LauncherUiTest {
     fun `portable import reviews games and appends verified cards without replacing existing items`() {
         val directory = Files.createTempDirectory("gostex-portable-ui-")
         try {
-            val backup = writePortableFixture(directory)
+            val backup = writePortableFixture(directory, manualImage = testPng(), withFavorite = true)
             val initial = cards.take(1)
             withLauncher(DesktopSettings(language = "en", showDemo = false, items = initial),
                 choosePath = { backup.commit.toString() }) { model, _ ->
@@ -77,6 +78,8 @@ class LauncherUiTest {
                 onNodeWithText("1 supported games · 1 skipped").assertExists()
                 onNodeWithText("PSP · 1").performScrollTo().performClick()
                 onNodeWithText("PSP test game").assertExists()
+                onNodeWithText("✓  Import covers (1)").assertExists()
+                onNodeWithText("✓  Import favorites (1)").assertExists()
                 assertEquals(initial, model.store.load().items)
                 onNodeWithText("Flatpak").performScrollTo().performClick()
                 onNodeWithText("Flatpak application ID").performScrollTo().performTextInput("org.ppsspp.PPSSPP")
@@ -85,6 +88,9 @@ class LauncherUiTest {
                 assertEquals(initial, model.store.load().items.take(1))
                 val imported = model.store.load().items.last()
                 assertEquals("game:psp-test", imported.id)
+                assertEquals(listOf(imported.id), model.store.load().favorites)
+                val cover = model.store.load().coverDigests.getValue(imported.id)
+                assertTrue(Files.isRegularFile(model.store.path.parent.resolve("covers/$cover.png")))
                 assertEquals(LaunchTarget.Rom(backup.rom.toRealPath().toString(),
                     RomEmulator.Flatpak("org.ppsspp.PPSSPP")), imported.target)
                 onNodeWithText("0 new · 1 already in the library").assertExists()
@@ -92,6 +98,14 @@ class LauncherUiTest {
                 onNodeWithText("Import games from TV").assertIsFocused()
                 onRoot().performKeyInput { pressKey(Key.Escape) }
                 card(initial.single()).assertIsFocused()
+                waitUntil(timeoutMillis = 5_000) { onAllNodesWithContentDescription("Game cover").fetchSemanticsNodes().isNotEmpty() }
+                onRoot().performKeyInput { pressKey(Key.F1) }
+                onNodeWithText("○  Show only favorites").performScrollTo().performClick()
+                waitUntil(timeoutMillis = 5_000) { model.settings.favoritesOnly }
+                onRoot().performKeyInput { pressKey(Key.Escape) }
+                card(imported).assertIsFocused()
+                card(initial.single()).assertDoesNotExist()
+                assertTrue(model.store.load().favoritesOnly)
             }
         } finally {
             directory.toFile().deleteRecursively()

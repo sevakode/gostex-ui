@@ -28,7 +28,11 @@ data class DesktopSettings(
     val autoDownload: Boolean = true,
     val debugEnabled: Boolean = true,
     val updateIntervalHours: Int = 6,
-    val gamingFullscreen: Boolean = true
+    val gamingFullscreen: Boolean = true,
+    val coverDigests: Map<String, String> = emptyMap(),
+    val favorites: List<String> = emptyList(),
+    val favoritesOnly: Boolean = false,
+    val showCovers: Boolean = true
 )
 
 fun defaultConfigPath(): Path {
@@ -96,8 +100,29 @@ class DesktopSettingsStore(val path: Path = defaultConfigPath()) {
             readItem(properties, "item.$index.")?.takeIf { seenIds.add(it.id) }
                 .also { if (it == null) invalid = true }
         }
+        val coverDigests = buildMap {
+            for (index in 0 until (count ?: 0)) {
+                val prefix = "item.$index."
+                val digest = properties.getProperty(prefix + "cover") ?: continue
+                val id = properties.getProperty(prefix + "id")
+                if (id != null && id in seenIds && validCoverDigest(digest) && id !in this) put(id, digest)
+                else invalid = true
+            }
+        }
+        val favoriteCount = properties.getProperty("favorites.count", "0").toIntOrNull()
+            ?.takeIf { it in 0..MAX_ITEMS } ?: 0.also { invalid = true }
+        val favorites = buildList {
+            val distinct = HashSet<String>()
+            repeat(favoriteCount) { index ->
+                val id = properties.getProperty("favorites.$index")
+                if (id != null && id in seenIds && distinct.add(id)) add(id) else invalid = true
+            }
+        }
+        val favoritesOnly = boolean("appearance.favoritesOnly", false)
+        val showCovers = boolean("appearance.showCovers", true)
         warnings = if (invalid) listOf("config.invalid-values") else emptyList()
-        return DesktopSettings(language, fullscreen, showDemo, selectedId, items, feedUrl, checks, autoDownload, debug, interval, gamingFullscreen)
+        return DesktopSettings(language, fullscreen, showDemo, selectedId, items, feedUrl, checks, autoDownload,
+            debug, interval, gamingFullscreen, coverDigests, favorites, favoritesOnly, showCovers)
     }
 
     @Synchronized
@@ -118,12 +143,18 @@ class DesktopSettingsStore(val path: Path = defaultConfigPath()) {
         require(settings.language in LANGUAGES) { "Unsupported language" }
         require(validFeed(settings.feedUrl) && settings.updateIntervalHours in setOf(1, 6, 24)) { "Invalid update settings" }
         require(settings.items.size <= MAX_ITEMS) { "Too many items" }
+        val availableIds = settings.items.mapTo(HashSet()) { it.id }
+        require(settings.coverDigests.keys.all { it in availableIds } && settings.coverDigests.values.all(::validCoverDigest))
+        require(settings.favorites.size <= MAX_ITEMS && settings.favorites.distinct().size == settings.favorites.size &&
+            settings.favorites.all { it in availableIds })
         require(settings.selectedId == null || validText(settings.selectedId, 4096, false)) {
             "Invalid selected item identity"
         }
         val properties = Properties().apply {
             // Older launchers must not discard disc guards on rollback.
-            if (settings.items.any { (it.target as? LaunchTarget.Rom)?.disc != null }) schema = DISC_SCHEMA
+            if (settings.coverDigests.isNotEmpty() || settings.favorites.isNotEmpty() ||
+                settings.favoritesOnly || !settings.showCovers) schema = PRESENTATION_SCHEMA
+            else if (schema != PRESENTATION_SCHEMA && settings.items.any { (it.target as? LaunchTarget.Rom)?.disc != null }) schema = DISC_SCHEMA
             else if (schema == LEGACY_SCHEMA && settings.items.any { it.target !is LaunchTarget.Process }) schema = TARGET_SCHEMA
             setProperty("schema.version", schema)
             setProperty("language", settings.language)
@@ -135,6 +166,12 @@ class DesktopSettingsStore(val path: Path = defaultConfigPath()) {
             setProperty("updates.debugEnabled", settings.debugEnabled.toString())
             setProperty("updates.intervalHours", settings.updateIntervalHours.toString())
             setProperty("appearance.gamingFullscreen", settings.gamingFullscreen.toString())
+            if (schema == PRESENTATION_SCHEMA) {
+                setProperty("appearance.favoritesOnly", settings.favoritesOnly.toString())
+                setProperty("appearance.showCovers", settings.showCovers.toString())
+                setProperty("favorites.count", settings.favorites.size.toString())
+                settings.favorites.forEachIndexed { index, id -> setProperty("favorites.$index", id) }
+            }
             settings.selectedId?.let { setProperty("selectedId", it) }
             setProperty("items.count", settings.items.size.toString())
         }
@@ -142,6 +179,7 @@ class DesktopSettingsStore(val path: Path = defaultConfigPath()) {
         settings.items.forEachIndexed { index, item ->
             require(seenIds.add(item.id)) { "Duplicate content identity" }
             writeItem(properties, "item.$index.", item)
+            settings.coverDigests[item.id]?.let { properties.setProperty("item.$index.cover", it) }
         }
         val parent = path.toAbsolutePath().parent
         Files.createDirectories(parent)
@@ -287,7 +325,8 @@ class DesktopSettingsStore(val path: Path = defaultConfigPath()) {
         private const val LEGACY_SCHEMA = "1"
         private const val TARGET_SCHEMA = "2"
         private const val DISC_SCHEMA = "3"
-        private val SUPPORTED_SCHEMAS = setOf(LEGACY_SCHEMA, TARGET_SCHEMA, DISC_SCHEMA)
+        private const val PRESENTATION_SCHEMA = "4"
+        private val SUPPORTED_SCHEMAS = setOf(LEGACY_SCHEMA, TARGET_SCHEMA, DISC_SCHEMA, PRESENTATION_SCHEMA)
         private const val MAX_ITEMS = 500
         private const val MAX_ARGUMENTS = 128
         private const val MAX_CONFIG_BYTES = 1_048_576L

@@ -5,6 +5,7 @@ import dev.gostex.core.ContentKind
 import dev.gostex.core.LaunchTarget
 import dev.gostex.core.RomEmulator
 import dev.gostex.core.gameContentKey
+import kotlinx.coroutines.CancellationException
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.nio.ByteBuffer
@@ -24,12 +25,14 @@ private const val MAX_GAMES = 8_192
 
 internal typealias DesktopPortableFile = dev.gostex.core.RomDiscFile
 internal data class DesktopPortableGame(
-    val id: String, val title: String, val platform: String, val description: String, val variants: List<DesktopPortableFile>
+    val id: String, val title: String, val platform: String, val description: String, val variants: List<DesktopPortableFile>,
+    val cover: DesktopPortableFile?
 )
 internal data class DesktopPortablePreview(
     val commit: Path, val stateHash: String, val games: List<DesktopPortableGame>, val unsupportedCount: Int,
-    val files: Map<List<String>, DesktopPortableFile>
+    val files: Map<List<String>, DesktopPortableFile>, val favorites: List<String>
 )
+internal data class DesktopPortablePresentation(val covers: Map<String, String>, val favorites: List<String>, val skippedCovers: Int)
 
 /** Read the published Android envelope. This adapter never imports Android permissions,
  * emulator commands, settings or paths outside the user-selected backup. */
@@ -89,8 +92,17 @@ internal object DesktopPortableImport {
             require(digest(content) == section.string("sha256")) { "Damaged portable section" }
             return content
         }
-        part("home")
-        part("settings")
+        val home = objectFrom(part("home"))
+        val favoriteRows = home.optJSONArray("favorites")?.takeIf { home.opt("version") == 1 }
+        val favorites = favoriteRows?.let { rows ->
+            require(rows.length() <= MAX_GAMES)
+            List(rows.length()) { (rows.opt(it) as? String ?: error("Invalid favorite")).checkedId() }
+                .filter { it.startsWith("game:") }.distinct()
+        }.orEmpty()
+        val settings = objectFrom(part("settings"))
+        val coverStyle = settings.optJSONObject("values")?.opt("appearance.coverStyle")
+            ?.takeIf { settings.opt("version") == 1 } as? String
+        val preferWide = coverStyle == null || coverStyle == "generated"
         val indexBytes = part("index")
         require(indexBytes.size <= MAX_INDEX)
         val index = objectFrom(indexBytes)
@@ -138,12 +150,64 @@ internal object DesktopPortableImport {
                 val supported = refs.map(files::getValue)
                     .filter { it.bytes > 0 && it.extension in formats[platform].orEmpty() }
                 if (supported.isNotEmpty()) {
-                    add(DesktopPortableGame(gameContentKey(gameId), title, platform, description.take(16_384), supported))
+                    fun cover(name: String): DesktopPortableFile? {
+                        val ref = row.opt(name)
+                        if (ref == null || ref == JSONObject.NULL) return null
+                        val image = files[(ref as? String ?: error("Invalid cover reference")).checkedId()]
+                            ?: error("Missing cover reference")
+                        require(image.path.size == 3 && image.path[1] == "covers" &&
+                            image.path[2] == "${image.hash}.image") { "Unexpected managed cover path" }
+                        return image
+                    }
+                    val manual = cover("manualCover")
+                    val original = cover("originalCover")
+                    val wide = cover("wideCover")
+                    val automatic = if (preferWide) wide ?: original else original
+                    val selectedCover = when (row.opt("coverChoice")) {
+                        "manual" -> manual ?: automatic
+                        "original" -> null // Android's original choice refers to bundled artwork.
+                        else -> automatic
+                    }
+                    add(DesktopPortableGame(gameContentKey(gameId), title, platform, description.take(16_384), supported, selectedCover))
                 }
             }
         }
         return DesktopPortablePreview(commit, stateHash, playable, gameRows.length() - playable.size,
-            files.values.associateBy { it.path })
+            files.values.associateBy { it.path }, favorites)
+    }
+
+    /** Call after ROM verification. Optional art failures leave the verified game
+     * eligible for import, and are reported to the user separately. */
+    fun preparePresentation(
+        preview: DesktopPortablePreview,
+        gameIds: Set<String>,
+        store: DesktopCoverStore?,
+        importFavorites: Boolean,
+        checkActive: () -> Unit = {}
+    ): DesktopPortablePresentation {
+        val verifier = PortableDiscVerifier(preview.commit.parent, preview.files, verifyPayload = true, checkActive)
+        val cached = HashMap<DesktopPortableFile, String?>()
+        var skipped = 0
+        val covers = buildMap {
+            if (store != null) for (game in preview.games) {
+                checkActive()
+                val image = game.cover?.takeIf { game.id in gameIds } ?: continue
+                val key = if (cached.containsKey(image)) cached[image] else {
+                    val prepared = try {
+                        store.stage(verifier.cover(image))
+                    } catch (cancel: CancellationException) {
+                        throw cancel
+                    } catch (_: Exception) {
+                        checkActive()
+                        null
+                    }
+                    cached[image] = prepared
+                    prepared
+                }
+                if (key != null) put(game.id, key) else skipped++
+            }
+        }
+        return DesktopPortablePresentation(covers, if (importFavorites) preview.favorites.filter { it in gameIds } else emptyList(), skipped)
     }
 
     /** All requested files are verified before producing any cards. Re-read the

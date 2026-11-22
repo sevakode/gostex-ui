@@ -2,10 +2,14 @@ package dev.gostex.desktop.platform
 
 import dev.gostex.core.LaunchTarget
 import dev.gostex.core.RomEmulator
+import java.awt.Color
+import java.awt.image.BufferedImage
+import java.io.ByteArrayOutputStream
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
 import java.util.HexFormat
+import javax.imageio.ImageIO
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
@@ -14,9 +18,45 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFails
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class DesktopPortableImportTest {
+    @Test
+    fun `portable presentation honors cover choice favorite order and independent opt outs`() {
+        val directory = Files.createTempDirectory("gostex-portable-covers-")
+        try {
+            val original = testPng(Color.RED, 900, 450)
+            val wide = testPng(Color.BLUE, 960, 480)
+            val fixture = writePortableFixture(directory, manualImage = original, wideImage = wide, withFavorite = true)
+            val review = DesktopPortableImport.inspect(fixture.commit)
+            val game = review.games.single()
+            assertEquals(fixtureSha(original), game.cover?.hash)
+            val ids = setOf(game.id)
+            val covers = DesktopCoverStore(directory.resolve("local"))
+            val presentation = DesktopPortableImport.preparePresentation(review, ids, covers, importFavorites = true)
+            assertEquals(listOf(game.id), presentation.favorites)
+            val digest = presentation.covers.getValue(game.id)
+            val preview = assertNotNull(covers.load(digest))
+            assertEquals(640 to 320, preview.width to preview.height)
+            assertEquals(emptyMap(), DesktopPortableImport.preparePresentation(review, ids, null, true).covers)
+            assertEquals(emptyList(), DesktopPortableImport.preparePresentation(review, ids, covers, false).favorites)
+            assertEquals(0, DesktopPortableImport.preparePresentation(review, emptySet(), covers, true).covers.size)
+            Files.writeString(game.cover!!.path.fold(review.commit.parent, Path::resolve), "damaged")
+            val damaged = DesktopPortableImport.preparePresentation(review, ids, covers, true)
+            assertEquals(1, damaged.skippedCovers)
+            assertTrue(damaged.covers.isEmpty())
+            assertEquals(listOf(game.id), damaged.favorites)
+            // The thumbnail is independent of the source copy.
+            assertNotNull(covers.load(digest))
+            val auto = writePortableFixture(directory, manualImage = original, wideImage = wide, coverChoice = "auto")
+            assertEquals(fixtureSha(wide), DesktopPortableImport.inspect(auto.commit).games.single().cover?.hash)
+            val bundled = writePortableFixture(directory, manualImage = original, wideImage = wide, coverChoice = "original")
+            assertEquals(null, DesktopPortableImport.inspect(bundled.commit).games.single().cover)
+        } finally {
+            directory.toFile().deleteRecursively()
+        }
+    }
     @Test
     fun `multidisc import verifies every indexed track and preserves the launch guard after reload`() {
         val directory = Files.createTempDirectory("gostex-portable-discs-")
@@ -174,7 +214,11 @@ internal fun writeDiscFixture(
 
 internal fun writePortableFixture(
     root: Path,
-    path: List<String> = listOf("gostex-content-0123456789abcdef0123456789abcdef", "PSP", "Example game.cso")
+    path: List<String> = listOf("gostex-content-0123456789abcdef0123456789abcdef", "PSP", "Example game.cso"),
+    manualImage: ByteArray? = null,
+    wideImage: ByteArray? = null,
+    coverChoice: String = "manual",
+    withFavorite: Boolean = false
 ): PortableFixture {
     // The actual source always lives within the root; malformed values are metadata only.
     val rom = root.resolve("gostex-content-0123456789abcdef0123456789abcdef/PSP/Example game.cso")
@@ -190,22 +234,50 @@ internal fun writePortableFixture(
         .put("manualCover", JSONObject.NULL).put("originalCover", JSONObject.NULL)
         .put("wideCover", JSONObject.NULL).put("coverChoice", "auto").put("baseCover", "")
         .put("scene", "").put("coverSourceName", "").put("coverSourceUrl", "").put("coverAuthor", "")
-    val games = JSONArray(listOf(game("psp-test", "PSP test game", "PSP"), game("unsupported", "Unsupported", "3DS")))
+    val files = JSONArray(listOf(data(path, fixtureSha("disc"))))
+    val portableGame = game("psp-test", "PSP test game", "PSP").put("coverChoice", coverChoice)
+    for ((slot, image) in listOf("manual" to manualImage, "wide" to wideImage)) {
+        if (image == null) continue
+        val hash = fixtureSha(image)
+        val parts = listOf(path.first(), "covers", "$hash.image")
+        val output = parts.fold(root, Path::resolve)
+        Files.createDirectories(output.parent)
+        Files.write(output, image)
+        files.put(JSONObject().put("id", slot).put("path", JSONArray(parts)).put("bytes", image.size).put("sha256", hash))
+        portableGame.put(slot + "Cover", slot)
+    }
+    val games = JSONArray(listOf(portableGame, game("unsupported", "Unsupported", "3DS")))
     val index = JSONObject().put("version", 2)
-        .put("files", JSONArray(listOf(data(path, fixtureSha("disc"))))).put("games", games).toString()
-    val (commit, state) = writeIndexFixture(root, index)
+        .put("files", files).put("games", games).toString()
+    val (commit, state) = writeIndexFixture(root, index, if (withFavorite) listOf("app:android", "game:psp-test") else emptyList())
     return PortableFixture(commit, state, rom)
 }
 
-private fun fixtureSha(content: String) = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
-    .digest(content.toByteArray(Charsets.UTF_8)))
+internal fun testPng(color: Color = Color.RED, width: Int = 40, height: Int = 20): ByteArray {
+    val image = BufferedImage(width, height, BufferedImage.TYPE_INT_RGB)
+    val graphics = image.createGraphics()
+    try {
+        graphics.color = color
+        graphics.fillRect(0, 0, width, height)
+    } finally {
+        graphics.dispose()
+    }
+    return ByteArrayOutputStream().use { output ->
+        check(ImageIO.write(image, "png", output))
+        output.toByteArray()
+    }
+}
 
-private fun writeIndexFixture(root: Path, index: String): Pair<Path, Path> {
+private fun fixtureSha(content: String) = fixtureSha(content.toByteArray(Charsets.UTF_8))
+private fun fixtureSha(content: ByteArray) = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(content))
+
+private fun writeIndexFixture(root: Path, index: String, favorites: List<String> = emptyList()): Pair<Path, Path> {
     val id = "01234567-89ab-cdef-0123-456789abcdef"
     val suffix = id.replace("-", "")
     fun section(content: String) = JSONObject().put("content", content).put("sha256", fixtureSha(content))
+    val home = JSONObject().put("version", 1).put("sections", JSONArray()).put("favorites", JSONArray(favorites))
     val stateText = JSONObject().put("version", 1).put("id", id).put("index", section(index))
-        .put("home", section("{}")).put("settings", section("{}")).toString()
+        .put("home", section(home.toString())).put("settings", section("{}")).toString()
     val state = Files.writeString(root.resolve("gostex-state-$suffix.json"), stateText)
     val marker = JSONObject().put("version", 1).put("id", id).put("state", state.fileName.toString())
         .put("sha256", fixtureSha(stateText)).put("bytes", Files.size(state)).toString()

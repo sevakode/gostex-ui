@@ -11,7 +11,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.*
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.input.key.*
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.font.FontFamily
@@ -73,6 +75,7 @@ internal class LauncherState(val store: DesktopSettingsStore, initial: DesktopSe
     var returnAnchor by mutableStateOf<ReturnAnchor?>(null)
     private val writes = Mutex()
     private val launcher = ProcessLauncher()
+    val covers = DesktopCoverStore(store.path.toAbsolutePath().parent.resolve("covers"))
 
     fun save(change: (DesktopSettings) -> DesktopSettings) = save(change, {})
     fun save(change: (DesktopSettings) -> DesktopSettings, after: () -> Unit) {
@@ -235,7 +238,13 @@ fun main(args: Array<String>) {
     chooseReport: ((java.io.File) -> Unit) -> Unit = {}
 ) {
     val settings = model.settings
-    val items = remember(settings.items, settings.showDemo, s) { settings.items + if (settings.showDemo) demos(s) else emptyList() }
+    val items = remember(settings.items, settings.showDemo, settings.favorites, settings.favoritesOnly, s) {
+        if (settings.favoritesOnly) {
+            val byId = settings.items.associateBy { it.id }
+            settings.favorites.mapNotNull(byId::get)
+        } else settings.items + if (settings.showDemo) demos(s) else emptyList()
+    }
+    val favoriteIds = remember(settings.favorites) { settings.favorites.toSet() }
     val requesters = remember(items.map { it.id }) { items.associate { it.id to FocusRequester() } }
     val emptyFocus = remember { FocusRequester() }
     val selected = items.firstOrNull { it.id == model.selectedId } ?: items.firstOrNull()
@@ -328,11 +337,13 @@ fun main(args: Array<String>) {
                 maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth(.72f).heightIn(min = 52.dp))
             Spacer(Modifier.height(30.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(s["library"].uppercase(), color = GostexBrand.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                Text(s[if (settings.favoritesOnly) "favorites" else "library"].uppercase(), color = GostexBrand.White,
+                    fontSize = 18.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                 Spacer(Modifier.width(12.dp)); PixelDigits(items.size.toString().padStart(2, '0'), Modifier.height(14.dp), color = Lime)
             }
             Spacer(Modifier.height(12.dp))
-            if (items.isEmpty()) Text(s["empty"], color = Muted, modifier = Modifier.padding(vertical = 50.dp))
+            if (items.isEmpty()) Text(s[if (settings.favoritesOnly) "favorites_empty" else "empty"], color = Muted,
+                modifier = Modifier.padding(vertical = 50.dp))
             else LazyRow(state = rowState, horizontalArrangement = Arrangement.spacedBy(16.dp), contentPadding = PaddingValues(8.dp)) {
                 itemsIndexed(items, key = { _, item -> item.id }) { index, item ->
                     var focused by remember { mutableStateOf(false) }
@@ -342,10 +353,15 @@ fun main(args: Array<String>) {
                         .clickable(enabled = !model.drawer) { onLaunch(item, items) }) {
                         Box(Modifier.fillMaxWidth().height(142.dp).background(GostexBrand.Card)
                             .border(1.dp, if (focused) Lime else GostexBrand.Line).pixelFocus(focused)) {
-                            PixelAppGlyph(item.kind, Modifier.align(Alignment.Center).size(64.dp),
+                            val cover = settings.coverDigests[item.id]?.takeIf { settings.showCovers }
+                            val bitmap = if (cover == null) null else rememberCardCover(model.covers, cover)
+                            if (bitmap != null) Image(bitmap, s["card_cover"], Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+                            else PixelAppGlyph(item.kind, Modifier.align(Alignment.Center).size(64.dp),
                                 color = if (focused) Lime else Muted)
                             PixelDigits((index + 1).toString().padStart(2, '0'), Modifier.align(Alignment.TopStart).padding(16.dp).height(10.dp),
                                 color = if (focused) Lime else Muted)
+                            if (item.id in favoriteIds) Text("★", color = Lime, fontSize = 17.sp,
+                                modifier = Modifier.align(Alignment.TopEnd).padding(8.dp))
                             if (focused) Text(s["open"].uppercase(), color = Ink, fontSize = 10.sp, fontFamily = FontFamily.Monospace,
                                 modifier = Modifier.align(Alignment.BottomEnd).background(Lime).padding(horizontal = 8.dp, vertical = 4.dp))
                         }
@@ -400,6 +416,8 @@ fun main(args: Array<String>) {
                     Toggle(s["fullscreen"], settings.fullscreen) { model.save { it.copy(fullscreen = !it.fullscreen) } }
                     Toggle(s["gaming_fullscreen"], settings.gamingFullscreen) { model.save { it.copy(gamingFullscreen = !it.gamingFullscreen) } }
                     Toggle(s["demo_visible"], settings.showDemo) { model.save { it.copy(showDemo = !it.showDemo) } }
+                    Toggle(s["show_covers"], settings.showCovers) { model.save { it.copy(showCovers = !it.showCovers) } }
+                    Toggle(s["favorites_only"], settings.favoritesOnly) { model.save { it.copy(favoritesOnly = !it.favoritesOnly) } }
                     if (model.updates != null) Action(s["updates_title"], Modifier.focusRequester(drawerRequesters.getOrPut("updates") { FocusRequester() })) {
                         drawerReturnKey = "updates"; model.updatesPage = true
                     }
@@ -418,7 +436,14 @@ fun main(args: Array<String>) {
                             Action(s["edit"], Modifier.focusRequester(drawerRequesters.getOrPut(item.id) { FocusRequester() })) {
                                 drawerReturnKey = item.id; model.editor = item
                             }
-                            Action(s["remove"]) { model.save { old -> old.copy(items = old.items.filterNot { it.id == item.id }) } }
+                            Action(s["remove"]) {
+                                model.save { old -> old.copy(items = old.items.filterNot { it.id == item.id },
+                                    favorites = old.favorites - item.id, coverDigests = old.coverDigests - item.id) }
+                            }
+                        }
+                        Toggle(s["favorite"], item.id in favoriteIds) {
+                            model.save { old -> old.copy(favorites = if (item.id in old.favorites) old.favorites - item.id
+                                else old.favorites + item.id) }
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             if (index > 0) Action(s["move_left"]) { model.save { old -> old.copy(items = moved(old.items, item.id, -1)) } }
@@ -435,6 +460,22 @@ fun main(args: Array<String>) {
             }
         }
     }
+}
+
+@Composable
+private fun rememberCardCover(store: DesktopCoverStore, digest: String): ImageBitmap? = key(store, digest) {
+    val bitmap by produceState<ImageBitmap?>(null, store, digest) {
+        value = withContext(Dispatchers.IO) {
+            try {
+                store.load(digest)
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                null
+            }
+        }
+    }
+    bitmap
 }
 
 private fun moved(items: List<ContentItem>, id: String, delta: Int): List<ContentItem> {

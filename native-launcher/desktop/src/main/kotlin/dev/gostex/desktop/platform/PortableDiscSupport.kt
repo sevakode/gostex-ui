@@ -60,6 +60,7 @@ internal class PortableDiscVerifier(
     private val checkedPayloads = HashMap<RomDiscFile, Path>()
 
     fun payload(file: RomDiscFile): Path = checkedPayloads.getOrPut(file) { checkedFile(file).first }
+    fun cover(file: RomDiscFile): ByteArray = requireNotNull(checkedFile(file, MAX_PORTABLE_COVER_BYTES).second)
 
     fun disc(entry: RomDiscFile): RomDiscGuard {
         require(entry.isDescriptor && validDiscNamespace(entry.path))
@@ -128,7 +129,7 @@ internal class PortableDiscVerifier(
         }
     }
 
-    private fun checkedFile(file: RomDiscFile): Pair<Path, ByteArray?> {
+    private fun checkedFile(file: RomDiscFile, captureLimit: Int = if (file.isDescriptor) MAX_DESCRIPTOR_BYTES else 0): Pair<Path, ByteArray?> {
         checkActive()
         requireDirectory(file.path.dropLast(1))
         val name = file.path.last()
@@ -137,16 +138,15 @@ internal class PortableDiscVerifier(
         val before = Files.readAttributes(path, BasicFileAttributes::class.java, NOFOLLOW_LINKS)
         require(before.isRegularFile && Files.isReadable(path) && before.size() == file.bytes &&
             path.toRealPath().startsWith(root)) { "Invalid portable file" }
-        val descriptor = file.isDescriptor
-        if (!verifyPayload && !descriptor) return path to null
-        val captured = if (descriptor) {
-            require(file.bytes in 1..MAX_DESCRIPTOR_BYTES.toLong())
+        if (!verifyPayload && captureLimit == 0) return path to null
+        val captured = if (captureLimit > 0) {
+            require(file.bytes in 1..captureLimit.toLong())
             ByteArrayOutputStream(file.bytes.toInt())
         } else null
         val digest = MessageDigest.getInstance("SHA-256")
         var read = 0L
         Files.newInputStream(path, NOFOLLOW_LINKS).use { input ->
-            val buffer = ByteArray(if (descriptor) 8192 else 128 * 1024)
+            val buffer = ByteArray(minOf(file.bytes.coerceAtLeast(1), 128 * 1024L).toInt())
             while (true) {
                 checkActive()
                 val count = input.read(buffer)

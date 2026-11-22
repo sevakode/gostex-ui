@@ -35,6 +35,8 @@ internal fun PortableImportUi(model: LauncherState, s: Strings, chooseFile: ((St
     var operation by remember { mutableStateOf<String?>(null) }
     var progress by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
+    var includeCovers by remember { mutableStateOf(true) }
+    var includeFavorites by remember { mutableStateOf(true) }
     val pickerFocus = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
 
@@ -141,6 +143,11 @@ internal fun PortableImportUi(model: LauncherState, s: Strings, chooseFile: ((St
         }
         val ready = games.filter { it.variants.size == 1 || it.id in variants }
         if (ready.isEmpty()) return@Column
+        val readyIds = ready.mapTo(HashSet()) { it.id }
+        val coverCount = ready.count { it.cover != null }
+        val favoriteCount = review.favorites.count { it in readyIds }
+        if (coverCount > 0) Toggle(s["portable_covers"].format(coverCount), includeCovers) { includeCovers = !includeCovers }
+        if (favoriteCount > 0) Toggle(s["portable_favorites"].format(favoriteCount), includeFavorites) { includeFavorites = !includeFavorites }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Action(if (useFlatpak) s["emulator_native"] else "✓  ${s["emulator_native"]}") { useFlatpak = false }
             Action(if (useFlatpak) "✓  Flatpak" else "Flatpak") { useFlatpak = true }
@@ -164,18 +171,21 @@ internal fun PortableImportUi(model: LauncherState, s: Strings, chooseFile: ((St
                 message = s[if (useFlatpak) "validation_flatpak" else "validation_emulator"]
                 return@Action
             }
-            val ids = ready.mapTo(HashSet()) { it.id }
+            val ids = readyIds
             val selections = variants.filterKeys { it in ids }
             val args = arguments.toList()
+            val artwork = model.covers.takeIf { includeCovers }
+            val addFavorites = includeFavorites
             message = null
             operation = "portable_verifying"
             scope.launch {
                 try {
-                    val cards = withContext(Dispatchers.IO) {
+                    val (cards, presentation) = withContext(Dispatchers.IO) {
                         val worker = currentCoroutineContext()
-                        DesktopPortableImport.verifiedCards(review, ids, emulator, args, { worker.ensureActive() }, selections) { n, total ->
+                        val verified = DesktopPortableImport.verifiedCards(review, ids, emulator, args, { worker.ensureActive() }, selections) { n, total ->
                             progress = n to total
                         }
+                        verified to DesktopPortableImport.preparePresentation(review, ids, artwork, addFavorites) { worker.ensureActive() }
                     }
                     ensureActive()
                     if (!model.drawer || !model.portablePage) return@launch
@@ -184,9 +194,16 @@ internal fun PortableImportUi(model: LauncherState, s: Strings, chooseFile: ((St
                         val previous = old.items.mapTo(HashSet()) { it.id }
                         val added = cards.filter { it.id !in previous }
                         count = added.size
-                        old.copy(items = old.items + added)
+                        val addedIds = added.mapTo(HashSet()) { it.id }
+                        old.copy(items = old.items + added,
+                            coverDigests = old.coverDigests + presentation.covers.filterKeys { it in addedIds },
+                            favorites = old.favorites + presentation.favorites.filter { it in addedIds })
                     }
-                    message = if (saved) s["portable_added"].format(count) else s["save_failed"]
+                    message = if (saved) {
+                        val result = s["portable_added"].format(count)
+                        if (presentation.skippedCovers == 0) result
+                        else "$result ${s["portable_skipped_covers"].format(presentation.skippedCovers)}"
+                    } else s["save_failed"]
                 } catch (cancel: CancellationException) {
                     throw cancel
                 } catch (_: Exception) {

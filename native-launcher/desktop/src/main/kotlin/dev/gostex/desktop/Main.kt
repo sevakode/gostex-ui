@@ -71,6 +71,7 @@ internal class LauncherState(val store: DesktopSettingsStore, initial: DesktopSe
     var updatesPage by mutableStateOf(false)
     var portablePage by mutableStateOf(false)
     var savesPage by mutableStateOf(false)
+    var steamPage by mutableStateOf(false)
     var busy by mutableStateOf(false)
     var notice by mutableStateOf<String?>(if (store.warnings.isEmpty()) null else "config_warning")
     var restore by mutableIntStateOf(0)
@@ -245,7 +246,8 @@ fun main(args: Array<String>) {
     chooseFile: ((String) -> Unit) -> Unit,
     onQuit: () -> Unit,
     chooseReport: ((java.io.File) -> Unit) -> Unit = {},
-    chooseDirectory: ((String) -> Unit) -> Unit = {}
+    chooseDirectory: ((String) -> Unit) -> Unit = {},
+    steamRoots: () -> List<Path> = { SteamLibrary.defaultRoots() }
 ) {
     val settings = model.settings
     val items = remember(settings.items, settings.showDemo, settings.favorites, settings.favoritesOnly, s) {
@@ -299,12 +301,13 @@ fun main(args: Array<String>) {
         if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
         val first = pressed.add(event.key)
         when (event.key) {
-            Key.F1 -> { if (first) { model.drawer = !model.drawer; model.adding = false; model.editor = null; model.updatesPage = false; model.portablePage = false; model.savesPage = false }; true }
+            Key.F1 -> { if (first) { model.drawer = !model.drawer; model.adding = false; model.editor = null; model.updatesPage = false; model.portablePage = false; model.savesPage = false; model.steamPage = false }; true }
             Key.Escape -> { if (first) {
                 if (model.adding || model.editor != null) { model.adding = false; model.editor = null }
                 else if (model.updatesPage) model.updatesPage = false
                 else if (model.portablePage) model.portablePage = false
                 else if (model.savesPage) model.savesPage = false
+                else if (model.steamPage) model.steamPage = false
                 else model.drawer = !model.drawer
             }; true }
             Key.DirectionLeft, Key.DirectionRight -> if (!model.drawer && items.isNotEmpty()) {
@@ -313,7 +316,8 @@ fun main(args: Array<String>) {
                 model.selectedId = items[next].id
                 true
             } else false
-            Key.DirectionUp, Key.DirectionDown -> if (model.drawer && !model.adding && model.editor == null && !model.portablePage && !model.savesPage) {
+            Key.DirectionUp, Key.DirectionDown -> if (model.drawer && !model.adding && model.editor == null &&
+                !model.portablePage && !model.savesPage && !model.steamPage) {
                 focusManager.moveFocus(if (event.key == Key.DirectionUp) FocusDirection.Up else FocusDirection.Down); true
             } else false
             Key.Enter, Key.NumPadEnter, Key.Spacebar -> if (!first) true else false
@@ -395,12 +399,14 @@ fun main(args: Array<String>) {
                 model.drawer = false
                 model.portablePage = false
                 model.savesPage = false
+                model.steamPage = false
             })
             Column(Modifier.align(Alignment.CenterEnd).width(500.dp).fillMaxHeight().background(Panel)
                 .padding(28.dp).focusGroup().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 val drawerFocus = remember { FocusRequester() }
-                LaunchedEffect(model.adding, model.editor?.id, model.updatesPage, model.portablePage, model.savesPage) {
-                    if (!model.adding && model.editor == null && !model.updatesPage && !model.portablePage && !model.savesPage) {
+                LaunchedEffect(model.adding, model.editor?.id, model.updatesPage, model.portablePage, model.savesPage, model.steamPage) {
+                    if (!model.adding && model.editor == null && !model.updatesPage && !model.portablePage && !model.savesPage &&
+                        !model.steamPage) {
                         withFrameNanos { }
                         runCatching { (drawerRequesters[drawerReturnKey] ?: drawerFocus).requestFocus() }
                     }
@@ -408,7 +414,15 @@ fun main(args: Array<String>) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(s["settings"].uppercase(), color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.Black, letterSpacing = 1.sp)
                     Spacer(Modifier.weight(1f))
-                    Action(s["close"], Modifier.focusRequester(drawerFocus)) { model.drawer = false; model.editor = null; model.adding = false; model.updatesPage = false; model.portablePage = false; model.savesPage = false }
+                    Action(s["close"], Modifier.focusRequester(drawerFocus)) {
+                        model.drawer = false
+                        model.editor = null
+                        model.adding = false
+                        model.updatesPage = false
+                        model.portablePage = false
+                        model.savesPage = false
+                        model.steamPage = false
+                    }
                 }
                 if (model.updatesPage) {
                     UpdatesSettings(model, s, chooseReport) { model.updatesPage = false }
@@ -416,6 +430,8 @@ fun main(args: Array<String>) {
                     PortableImportUi(model, s, chooseFile)
                 } else if (model.savesPage) {
                     PspSavesUi(model, s, chooseFile, chooseDirectory)
+                } else if (model.steamPage) {
+                    SteamLibraryUi(model, s, steamRoots, chooseDirectory)
                 } else if (model.adding || model.editor != null) {
                     AppEditor(model.editor, s, chooseFile, onCancel = { model.editor = null; model.adding = false }, onSave = { item ->
                         model.save({ old -> old.copy(items = if (old.items.any { it.id == item.id }) old.items.map { if (it.id == item.id) item else it } else old.items + item) }) {
@@ -439,6 +455,9 @@ fun main(args: Array<String>) {
                     Text(s["apps"].uppercase(), color = Lime, fontSize = 14.sp, fontFamily = FontFamily.Monospace)
                     Action(s["add_card"], Modifier.focusRequester(drawerRequesters.getOrPut("add") { FocusRequester() })) {
                         drawerReturnKey = "add"; model.adding = true
+                    }
+                    Action(s["steam_library"], Modifier.focusRequester(drawerRequesters.getOrPut("steam") { FocusRequester() })) {
+                        drawerReturnKey = "steam"; model.steamPage = true
                     }
                     Action(s["portable_import"], Modifier.focusRequester(drawerRequesters.getOrPut("portable") { FocusRequester() })) {
                         drawerReturnKey = "portable"; model.portablePage = true

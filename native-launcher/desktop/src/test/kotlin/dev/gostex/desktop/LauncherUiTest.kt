@@ -21,12 +21,14 @@ import dev.gostex.desktop.platform.PspSaveFixture
 import dev.gostex.desktop.platform.testPng
 import dev.gostex.desktop.platform.writePortableFixture
 import dev.gostex.desktop.platform.writeDiscFixture
+import dev.gostex.desktop.platform.writeSteamApp
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Image
 import java.io.DataInputStream
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -35,6 +37,70 @@ import kotlin.test.assertTrue
 /** Rendered Compose tests: no native OS input, window activation, or Deck claims. */
 @OptIn(ExperimentalTestApi::class)
 class LauncherUiTest {
+    @Test
+    fun `Steam import reviews installed cards across libraries pages and search`() {
+        val directory = Files.createTempDirectory("gostex-steam-import-ui-").toRealPath()
+        try {
+            val library = directory.resolve("Default Steam")
+            val custom = directory.resolve("Games on SD card")
+            for (index in 1..12) writeSteamApp(library, (100 + index).toUInt(), "Game ${index.toString().padStart(2, '0')}")
+            writeSteamApp(library, 100u, "Steam store title")
+            writeSteamApp(custom, 700u, "Extra library game")
+            val manual = ContentItem("my-steam-card", "My Steam title", "My notes", ContentKind.GAME, LaunchTarget.Steam(100u))
+            val initial = DesktopSettings(language = "en", showDemo = false, items = listOf(manual),
+                selectedId = manual.id, favorites = listOf(manual.id))
+            val launched = AtomicReference<ContentItem?>()
+            withLauncher(initial, chooseFolder = { custom.resolve("steamapps").toString() },
+                steamRoots = { listOf(library) }, onCardLaunch = launched::set) { model, _ ->
+                onRoot().performKeyInput { pressKey(Key.F1) }
+                val entry = onNodeWithText("Steam library")
+                entry.performScrollTo().performClick()
+                fun awaitText(text: String) = waitUntil(timeoutMillis = 5_000) {
+                    onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+                }
+                awaitText("Found: 13 · Already added: 1")
+                onNodeWithText("Choose Steam library folder").assertIsFocused()
+                onRoot().performKeyInput { pressKey(Key.DirectionDown) }
+                onNodeWithText("Rescan libraries").assertIsFocused()
+                onNodeWithText("○  Steam store title").assertDoesNotExist()
+                onNodeWithText("Page 1 / 2").assertExists()
+                onNodeWithText("Next page").performScrollTo().performClick()
+                onNodeWithText("Page 2 / 2").assertExists()
+                onNodeWithText("○  Game 11").performScrollTo().performClick()
+                val search = onNodeWithText("Find by name or App ID")
+                search.performScrollTo().performTextInput("101")
+                onNodeWithText("✓  Game 11").assertDoesNotExist()
+                onNodeWithText("○  Game 01").performScrollTo().performClick()
+                onNodeWithText("Add selected (2)").assertExists()
+                assertEquals(initial.items, model.store.load().items)
+
+                onNodeWithText("Choose Steam library folder").performScrollTo().performClick()
+                awaitText("Found: 14 · Already added: 1")
+                search.performScrollTo().performTextReplacement("extra")
+                onNodeWithText("○  Extra library game").performScrollTo().performClick()
+                onNodeWithText("Add selected (3)").performScrollTo().performClick()
+                awaitText("Cards added: 3")
+                awaitText("Found: 14 · Already added: 4")
+                val persisted = model.store.load()
+                assertEquals(manual, persisted.items.first())
+                assertEquals(initial.favorites, persisted.favorites)
+                assertEquals(listOf(100u, 700u, 101u, 111u), persisted.items.map { (it.target as LaunchTarget.Steam).appId })
+
+                onRoot().performKeyInput { pressKey(Key.Escape) }
+                entry.assertIsFocused()
+                onRoot().performKeyInput { pressKey(Key.Escape) }
+                card(manual).assertIsFocused()
+                onRoot().performKeyInput { pressKey(Key.DirectionRight) }
+                card(persisted.items[1]).assertIsFocused()
+                onRoot().performKeyInput { pressKey(Key.Enter) }
+                waitUntil(timeoutMillis = 5_000) { launched.get() != null }
+                assertEquals(LaunchTarget.Steam(700u), launched.get()?.target)
+            }
+        } finally {
+            directory.toFile().deleteRecursively()
+        }
+    }
+
     @Test
     fun `PPSSPP save page reviews before writing and returns focus to its drawer entry`() {
         val directory = Files.createTempDirectory("gostex-psp-save-ui-").toRealPath()
@@ -397,6 +463,8 @@ class LauncherUiTest {
         withUpdates: Boolean = false,
         choosePath: () -> String = { error("Native file dialog is outside this test") },
         chooseFolder: () -> String = { error("Native directory dialog is outside this test") },
+        steamRoots: () -> List<Path> = { emptyList() },
+        onCardLaunch: (ContentItem) -> Unit = { error("Unexpected process launch") },
         block: ComposeUiTest.(LauncherState, Path) -> Unit
     ) {
         val directory = Files.createTempDirectory("gostex-ui-settings-")
@@ -415,10 +483,11 @@ class LauncherUiTest {
                         Launcher(model, strings, active = true,
                             onLaunch = { item, items ->
                                 if (realLaunch) model.launch(item, items) {}
-                                else error("Unexpected process launch")
+                                else onCardLaunch(item)
                             },
                             chooseFile = { selected -> selected(choosePath()) },
                             chooseDirectory = { selected -> selected(chooseFolder()) },
+                            steamRoots = steamRoots,
                             onQuit = { error("Unexpected quit") })
                     }
                 }

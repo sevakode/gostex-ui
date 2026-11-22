@@ -17,6 +17,7 @@ import dev.gostex.desktop.platform.ArgvFixture
 import dev.gostex.desktop.platform.DesktopSettings
 import dev.gostex.desktop.platform.DesktopSettingsStore
 import dev.gostex.desktop.platform.DesktopUpdates
+import dev.gostex.desktop.platform.writePortableFixture
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Image
 import java.io.DataInputStream
@@ -31,6 +32,42 @@ import kotlin.test.assertTrue
 /** Rendered Compose tests: no native OS input, window activation, or Deck claims. */
 @OptIn(ExperimentalTestApi::class)
 class LauncherUiTest {
+    @Test
+    fun `portable import reviews games and appends verified cards without replacing existing items`() {
+        val directory = Files.createTempDirectory("gostex-portable-ui-")
+        try {
+            val backup = writePortableFixture(directory)
+            val initial = cards.take(1)
+            withLauncher(DesktopSettings(language = "en", showDemo = false, items = initial),
+                choosePath = { backup.commit.toString() }) { model, _ ->
+                onRoot().performKeyInput { pressKey(Key.F1) }
+                onNodeWithText("Import games from TV").performScrollTo().performClick()
+                onNodeWithText("Choose portable copy").assertIsFocused().performClick()
+                waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("PSP · 1").fetchSemanticsNodes().isNotEmpty() }
+                onNodeWithText("1 supported games · 1 skipped").assertExists()
+                onNodeWithText("PSP · 1").performScrollTo().performClick()
+                onNodeWithText("PSP test game").assertExists()
+                assertEquals(initial, model.store.load().items)
+                onNodeWithText("Flatpak").performScrollTo().performClick()
+                onNodeWithText("Flatpak application ID").performScrollTo().performTextInput("org.ppsspp.PPSSPP")
+                onNodeWithText("Verify and add 1 games").performScrollTo().performClick()
+                waitUntil(timeoutMillis = 5_000) { model.settings.items.size == 2 }
+                assertEquals(initial, model.store.load().items.take(1))
+                val imported = model.store.load().items.last()
+                assertEquals("game:psp-test", imported.id)
+                assertEquals(LaunchTarget.Rom(backup.rom.toRealPath().toString(),
+                    RomEmulator.Flatpak("org.ppsspp.PPSSPP")), imported.target)
+                onNodeWithText("0 new · 1 already in the library").assertExists()
+                onRoot().performKeyInput { pressKey(Key.Escape) }
+                onNodeWithText("Import games from TV").assertIsFocused()
+                onRoot().performKeyInput { pressKey(Key.Escape) }
+                card(initial.single()).assertIsFocused()
+            }
+        } finally {
+            directory.toFile().deleteRecursively()
+        }
+    }
+
     @Test
     fun `editor adds web and Steam cards and retains existing executable cards`() {
         val initial = DesktopSettings(language = "en", showDemo = false, items = cards.take(1))

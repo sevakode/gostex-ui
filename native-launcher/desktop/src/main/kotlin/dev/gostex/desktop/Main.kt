@@ -66,6 +66,7 @@ internal class LauncherState(val store: DesktopSettingsStore, initial: DesktopSe
     var editor by mutableStateOf<ContentItem?>(null)
     var adding by mutableStateOf(false)
     var updatesPage by mutableStateOf(false)
+    var portablePage by mutableStateOf(false)
     var busy by mutableStateOf(false)
     var notice by mutableStateOf<String?>(if (store.warnings.isEmpty()) null else "config_warning")
     var restore by mutableIntStateOf(0)
@@ -75,18 +76,27 @@ internal class LauncherState(val store: DesktopSettingsStore, initial: DesktopSe
 
     fun save(change: (DesktopSettings) -> DesktopSettings) = save(change, {})
     fun save(change: (DesktopSettings) -> DesktopSettings, after: () -> Unit) {
-        scope.launch {
-            writes.withLock {
-                try {
-                    val next = change(settings)
-                    withContext(Dispatchers.IO) { store.save(next) }
-                    settings = next
-                    after()
-                } catch (cancel: CancellationException) { throw cancel }
-                catch (_: Exception) { notice = "save_failed" }
+        scope.launch { if (saveSettings(change)) after() }
+    }
+
+    suspend fun saveSettings(change: (DesktopSettings) -> DesktopSettings): Boolean = writes.withLock {
+        try {
+            val next = change(settings)
+            // Once the atomic store write starts, update the in-memory snapshot even
+            // if the importing page is dismissed during the final write.
+            withContext(NonCancellable) {
+                withContext(Dispatchers.IO) { store.save(next) }
+                settings = next
             }
+            true
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            notice = "save_failed"
+            false
         }
     }
+
     fun close(onClose: () -> Unit) {
         scope.launch {
             writes.withLock {
@@ -270,10 +280,11 @@ fun main(args: Array<String>) {
         if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
         val first = pressed.add(event.key)
         when (event.key) {
-            Key.F1 -> { if (first) { model.drawer = !model.drawer; model.adding = false; model.editor = null; model.updatesPage = false }; true }
+            Key.F1 -> { if (first) { model.drawer = !model.drawer; model.adding = false; model.editor = null; model.updatesPage = false; model.portablePage = false }; true }
             Key.Escape -> { if (first) {
                 if (model.adding || model.editor != null) { model.adding = false; model.editor = null }
                 else if (model.updatesPage) model.updatesPage = false
+                else if (model.portablePage) model.portablePage = false
                 else model.drawer = !model.drawer
             }; true }
             Key.DirectionLeft, Key.DirectionRight -> if (!model.drawer && items.isNotEmpty()) {
@@ -282,7 +293,7 @@ fun main(args: Array<String>) {
                 model.selectedId = items[next].id
                 true
             } else false
-            Key.DirectionUp, Key.DirectionDown -> if (model.drawer && !model.adding && model.editor == null) {
+            Key.DirectionUp, Key.DirectionDown -> if (model.drawer && !model.adding && model.editor == null && !model.portablePage) {
                 focusManager.moveFocus(if (event.key == Key.DirectionUp) FocusDirection.Up else FocusDirection.Down); true
             } else false
             Key.Enter, Key.NumPadEnter, Key.Spacebar -> if (!first) true else false
@@ -353,12 +364,15 @@ fun main(args: Array<String>) {
         }
         if (model.drawer) {
             // A focus group owns all drawer controls; closing it restores the saved card.
-            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.6f)).focusProperties { canFocus = false }.clickable { model.drawer = false })
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.6f)).focusProperties { canFocus = false }.clickable {
+                model.drawer = false
+                model.portablePage = false
+            })
             Column(Modifier.align(Alignment.CenterEnd).width(500.dp).fillMaxHeight().background(Panel)
                 .padding(28.dp).focusGroup().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 val drawerFocus = remember { FocusRequester() }
-                LaunchedEffect(model.adding, model.editor?.id, model.updatesPage) {
-                    if (!model.adding && model.editor == null && !model.updatesPage) {
+                LaunchedEffect(model.adding, model.editor?.id, model.updatesPage, model.portablePage) {
+                    if (!model.adding && model.editor == null && !model.updatesPage && !model.portablePage) {
                         withFrameNanos { }
                         runCatching { (drawerRequesters[drawerReturnKey] ?: drawerFocus).requestFocus() }
                     }
@@ -366,10 +380,12 @@ fun main(args: Array<String>) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(s["settings"].uppercase(), color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.Black, letterSpacing = 1.sp)
                     Spacer(Modifier.weight(1f))
-                    Action(s["close"], Modifier.focusRequester(drawerFocus)) { model.drawer = false; model.editor = null; model.adding = false; model.updatesPage = false }
+                    Action(s["close"], Modifier.focusRequester(drawerFocus)) { model.drawer = false; model.editor = null; model.adding = false; model.updatesPage = false; model.portablePage = false }
                 }
                 if (model.updatesPage) {
                     UpdatesSettings(model, s, chooseReport) { model.updatesPage = false }
+                } else if (model.portablePage) {
+                    PortableImportUi(model, s, chooseFile)
                 } else if (model.adding || model.editor != null) {
                     AppEditor(model.editor, s, chooseFile, onCancel = { model.editor = null; model.adding = false }, onSave = { item ->
                         model.save({ old -> old.copy(items = if (old.items.any { it.id == item.id }) old.items.map { if (it.id == item.id) item else it } else old.items + item) }) {
@@ -391,6 +407,9 @@ fun main(args: Array<String>) {
                     Text(s["apps"].uppercase(), color = Lime, fontSize = 14.sp, fontFamily = FontFamily.Monospace)
                     Action(s["add_card"], Modifier.focusRequester(drawerRequesters.getOrPut("add") { FocusRequester() })) {
                         drawerReturnKey = "add"; model.adding = true
+                    }
+                    Action(s["portable_import"], Modifier.focusRequester(drawerRequesters.getOrPut("portable") { FocusRequester() })) {
+                        drawerReturnKey = "portable"; model.portablePage = true
                     }
                     if (settings.items.isEmpty()) Text(s["no_apps"], color = Muted)
                     settings.items.forEachIndexed { index, item ->
@@ -570,10 +589,10 @@ private enum class CardType(val label: String) {
     }
 }
 
-private fun isAbsolutePath(path: String): Boolean = runCatching { Path.of(path).isAbsolute }.getOrDefault(false)
+internal fun isAbsolutePath(path: String): Boolean = runCatching { Path.of(path).isAbsolute }.getOrDefault(false)
 
 @Composable
-private fun ArgumentFields(args: List<String>, s: Strings, title: String = "arguments", onChange: (List<String>) -> Unit) {
+internal fun ArgumentFields(args: List<String>, s: Strings, title: String = "arguments", onChange: (List<String>) -> Unit) {
     Text(s[title], color = Muted)
     args.forEachIndexed { index, value ->
         OutlinedTextField(value, { next -> onChange(args.toMutableList().apply { set(index, next) }) },

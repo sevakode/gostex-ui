@@ -118,7 +118,7 @@ class DesktopSettingsStoreTest {
             val store = DesktopSettingsStore(path)
             store.save(DesktopSettings())
             store.load()
-            val bytes = "schema.version=3\nitems.new-layout=preserve\n".toByteArray(UTF_8)
+            val bytes = "schema.version=4\nitems.new-layout=preserve\n".toByteArray(UTF_8)
             Files.write(path, bytes)
             assertFailsWith<IOException> { store.save(DesktopSettings(fullscreen = true)) }
             assertContentEquals(bytes, Files.readAllBytes(path))

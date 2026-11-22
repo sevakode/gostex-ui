@@ -4,6 +4,8 @@ import dev.gostex.core.ContentItem
 import dev.gostex.core.ContentKind
 import dev.gostex.core.LaunchTarget
 import dev.gostex.core.RomEmulator
+import dev.gostex.core.RomDiscFile
+import dev.gostex.core.RomDiscGuard
 import java.io.IOException
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.StandardCharsets.UTF_8
@@ -120,8 +122,9 @@ class DesktopSettingsStore(val path: Path = defaultConfigPath()) {
             "Invalid selected item identity"
         }
         val properties = Properties().apply {
-            // Older launchers refuse to overwrite v2, including after a rollback.
-            if (settings.items.any { it.target !is LaunchTarget.Process }) schema = TARGET_SCHEMA
+            // Older launchers must not discard disc guards on rollback.
+            if (settings.items.any { (it.target as? LaunchTarget.Rom)?.disc != null }) schema = DISC_SCHEMA
+            else if (schema == LEGACY_SCHEMA && settings.items.any { it.target !is LaunchTarget.Process }) schema = TARGET_SCHEMA
             setProperty("schema.version", schema)
             setProperty("language", settings.language)
             setProperty("fullscreen", settings.fullscreen.toString())
@@ -179,7 +182,8 @@ class DesktopSettingsStore(val path: Path = defaultConfigPath()) {
         val title = field("title").also { require(validText(it, 1024, false)) }
         val description = field("description").also { require(validText(it, 16_384)) }
         val kind = ContentKind.valueOf(field("kind"))
-        val target = when (field("target.type")) {
+        val targetType = field("target.type")
+        val target = when (targetType) {
             "process" -> {
                 val executable = field("target.executable").also { require(validPath(it)) }
                 val directory = properties.getProperty(prefix + "target.directory")?.also { require(validPath(it)) }
@@ -187,14 +191,22 @@ class DesktopSettingsStore(val path: Path = defaultConfigPath()) {
             }
             "web" -> LaunchTarget.Web(field("target.url").also { requireNotNull(webAddress(it)) })
             "steam" -> LaunchTarget.Steam(field("target.appId").toUInt().also { require(it != 0u) })
-            "rom" -> {
+            "rom", "disc" -> {
                 val path = field("target.path").also { require(validPath(it)) }
                 val emulator = when (field("target.emulator.type")) {
                     "native" -> RomEmulator.Native(field("target.emulator.executable").also { require(validPath(it)) })
                     "flatpak" -> RomEmulator.Flatpak(field("target.emulator.appId").also { require(validFlatpakId(it)) })
                     else -> error("Unsupported ROM emulator")
                 }
-                LaunchTarget.Rom(path, emulator, arguments())
+                val disc = if (targetType == "disc") {
+                    val count = field("target.disc.count").toInt().also { require(it in 1..MAX_DISC_FILES) }
+                    val files = List(count) { index ->
+                        val stem = "target.disc.$index."
+                        RomDiscFile(field(stem + "path").split('/'), field(stem + "bytes").toLong(), field(stem + "hash"))
+                    }
+                    RomDiscGuard(field("target.disc.root"), files).also { require(validDiscGuard(it, path)) }
+                } else null
+                LaunchTarget.Rom(path, emulator, arguments(), disc)
             }
             else -> error("Unsupported desktop launch target")
         }
@@ -239,7 +251,7 @@ class DesktopSettingsStore(val path: Path = defaultConfigPath()) {
             }
             is LaunchTarget.Rom -> {
                 require(validPath(target.path)) { "Invalid ROM path" }
-                field("target.type", "rom")
+                field("target.type", if (target.disc == null) "rom" else "disc")
                 field("target.path", target.path)
                 when (val emulator = target.emulator) {
                     is RomEmulator.Native -> {
@@ -253,6 +265,17 @@ class DesktopSettingsStore(val path: Path = defaultConfigPath()) {
                         field("target.emulator.appId", emulator.appId)
                     }
                 }
+                target.disc?.let { guard ->
+                    require(validDiscGuard(guard, target.path))
+                    field("target.disc.root", guard.root)
+                    field("target.disc.count", guard.files.size.toString())
+                    guard.files.forEachIndexed { index, file ->
+                        val stem = "target.disc.$index."
+                        field(stem + "path", file.path.joinToString("/"))
+                        field(stem + "bytes", file.bytes.toString())
+                        field(stem + "hash", file.hash)
+                    }
+                }
                 arguments(target.arguments)
             }
         }
@@ -263,7 +286,8 @@ class DesktopSettingsStore(val path: Path = defaultConfigPath()) {
     companion object {
         private const val LEGACY_SCHEMA = "1"
         private const val TARGET_SCHEMA = "2"
-        private val SUPPORTED_SCHEMAS = setOf(LEGACY_SCHEMA, TARGET_SCHEMA)
+        private const val DISC_SCHEMA = "3"
+        private val SUPPORTED_SCHEMAS = setOf(LEGACY_SCHEMA, TARGET_SCHEMA, DISC_SCHEMA)
         private const val MAX_ITEMS = 500
         private const val MAX_ARGUMENTS = 128
         private const val MAX_CONFIG_BYTES = 1_048_576L

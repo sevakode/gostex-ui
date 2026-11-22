@@ -18,6 +18,7 @@ import dev.gostex.desktop.platform.DesktopSettings
 import dev.gostex.desktop.platform.DesktopSettingsStore
 import dev.gostex.desktop.platform.DesktopUpdates
 import dev.gostex.desktop.platform.writePortableFixture
+import dev.gostex.desktop.platform.writeDiscFixture
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Image
 import java.io.DataInputStream
@@ -32,6 +33,35 @@ import kotlin.test.assertTrue
 /** Rendered Compose tests: no native OS input, window activation, or Deck claims. */
 @OptIn(ExperimentalTestApi::class)
 class LauncherUiTest {
+    @Test
+    fun `portable import prompts for a variant before enabling the batch`() {
+        val directory = Files.createTempDirectory("gostex-portable-variant-ui-")
+        try {
+            val backup = writeDiscFixture(directory)
+            withLauncher(DesktopSettings(language = "en", showDemo = false, items = cards.take(1)),
+                choosePath = { backup.commit.toString() }) { model, _ ->
+                onRoot().performKeyInput { pressKey(Key.F1) }
+                onNodeWithText("Import games from TV").performScrollTo().performClick()
+                onNodeWithText("Choose portable copy").performClick()
+                waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("PlayStation · 1").fetchSemanticsNodes().isNotEmpty() }
+                onNodeWithText("PlayStation · 1").performScrollTo().performClick()
+                onNodeWithText("Verify and add 1 games").assertDoesNotExist()
+                val choose = onNodeWithText("Choose a game file")
+                choose.performScrollTo().performClick()
+                onNodeWithText("1/2 · Set/Library.m3u").assertExists()
+                onNodeWithText("Flatpak").performScrollTo().performClick()
+                onNodeWithText("Flatpak application ID").performTextInput("org.libretro.RetroArch")
+                onNodeWithText("Verify and add 1 games").performScrollTo().performClick()
+                waitUntil(timeoutMillis = 5_000) { model.settings.items.size == 2 }
+                val imported = model.store.load().items.last().target as LaunchTarget.Rom
+                assertEquals(backup.entry.toRealPath().toString(), imported.path)
+                assertEquals(5, imported.disc?.files?.size)
+            }
+        } finally {
+            directory.toFile().deleteRecursively()
+        }
+    }
+
     @Test
     fun `portable import reviews games and appends verified cards without replacing existing items`() {
         val directory = Files.createTempDirectory("gostex-portable-ui-")

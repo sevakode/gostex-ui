@@ -30,6 +30,8 @@ internal fun PortableImportUi(model: LauncherState, s: Strings, chooseFile: ((St
     var appId by remember { mutableStateOf("") }
     var useFlatpak by remember { mutableStateOf(false) }
     var arguments by remember { mutableStateOf(emptyList<String>()) }
+    var variants by remember { mutableStateOf(emptyMap<String, List<String>>()) }
+    var variantPage by remember { mutableIntStateOf(0) }
     var operation by remember { mutableStateOf<String?>(null) }
     var progress by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
@@ -64,6 +66,8 @@ internal fun PortableImportUi(model: LauncherState, s: Strings, chooseFile: ((St
             chooseFile { path ->
                 preview = null
                 platform = null
+                variants = emptyMap()
+                variantPage = 0
                 message = null
                 operation = "portable_reading"
                 scope.launch {
@@ -94,6 +98,7 @@ internal fun PortableImportUi(model: LauncherState, s: Strings, chooseFile: ((St
                             executable = ""
                             appId = ""
                             arguments = emptyList()
+                            variantPage = 0
                             message = null
                         }
                     }
@@ -109,6 +114,33 @@ internal fun PortableImportUi(model: LauncherState, s: Strings, chooseFile: ((St
         if (games.isEmpty()) return@Column
         games.take(6).forEach { Text(it.title, color = GostexBrand.White, maxLines = 1) }
         if (games.size > 6) Text(s["portable_more"].format(games.size - 6), color = GostexBrand.Muted)
+        val multi = games.filter { it.variants.size > 1 }
+        if (multi.isNotEmpty()) {
+            Text(s["portable_variants_hint"], color = GostexBrand.Muted)
+            val pageSize = 12
+            val lastPage = (multi.size - 1) / pageSize
+            val page = variantPage.coerceIn(0, lastPage)
+            multi.subList(page * pageSize, minOf((page + 1) * pageSize, multi.size)).forEach { game ->
+                val current = game.variants.indexOfFirst { it.path == variants[game.id] }
+                Text(game.title, color = GostexBrand.White, maxLines = 1)
+                val label = if (current < 0) s["portable_choose_variant"] else {
+                    val selected = game.variants[current].path
+                    "${current + 1}/${game.variants.size} · ${selected.drop(3).ifEmpty { selected.takeLast(1) }.joinToString("/")}"
+                }
+                Action(label) {
+                    val next = (current + 1) % game.variants.size
+                    variants = variants + (game.id to game.variants[next].path)
+                }
+            }
+            if (lastPage > 0) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (page > 0) Action(s["portable_previous_variants"]) { variantPage = page - 1 }
+                    if (page < lastPage) Action(s["portable_next_variants"]) { variantPage = page + 1 }
+                }
+            }
+        }
+        val ready = games.filter { it.variants.size == 1 || it.id in variants }
+        if (ready.isEmpty()) return@Column
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Action(if (useFlatpak) s["emulator_native"] else "✓  ${s["emulator_native"]}") { useFlatpak = false }
             Action(if (useFlatpak) "✓  Flatpak" else "Flatpak") { useFlatpak = true }
@@ -122,7 +154,7 @@ internal fun PortableImportUi(model: LauncherState, s: Strings, chooseFile: ((St
             Action(s["choose_emulator"]) { chooseFile { executable = it } }
         }
         ArgumentFields(arguments, s, title = "rom_arguments") { arguments = it }
-        Action(s["portable_apply"].format(games.size)) {
+        Action(s["portable_apply"].format(ready.size)) {
             val emulator = if (useFlatpak) {
                 appId.trim().takeIf(::validFlatpakId)?.let { RomEmulator.Flatpak(it) }
             } else {
@@ -132,7 +164,8 @@ internal fun PortableImportUi(model: LauncherState, s: Strings, chooseFile: ((St
                 message = s[if (useFlatpak) "validation_flatpak" else "validation_emulator"]
                 return@Action
             }
-            val ids = games.mapTo(HashSet()) { it.id }
+            val ids = ready.mapTo(HashSet()) { it.id }
+            val selections = variants.filterKeys { it in ids }
             val args = arguments.toList()
             message = null
             operation = "portable_verifying"
@@ -140,7 +173,7 @@ internal fun PortableImportUi(model: LauncherState, s: Strings, chooseFile: ((St
                 try {
                     val cards = withContext(Dispatchers.IO) {
                         val worker = currentCoroutineContext()
-                        DesktopPortableImport.verifiedCards(review, ids, emulator, args, { worker.ensureActive() }) { n, total ->
+                        DesktopPortableImport.verifiedCards(review, ids, emulator, args, { worker.ensureActive() }, selections) { n, total ->
                             progress = n to total
                         }
                     }

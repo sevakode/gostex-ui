@@ -11,10 +11,8 @@ import java.nio.ByteBuffer
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
-import java.nio.file.attribute.BasicFileAttributes
 import java.security.MessageDigest
 import java.util.HexFormat
-import java.util.Locale
 import org.json.JSONObject
 import org.json.JSONParserConfiguration
 
@@ -24,12 +22,13 @@ private const val MAX_INDEX = 8 * 1024 * 1024
 private const val MAX_FILES = 32_768
 private const val MAX_GAMES = 8_192
 
-internal data class DesktopPortableFile(val path: List<String>, val bytes: Long, val hash: String)
+internal typealias DesktopPortableFile = dev.gostex.core.RomDiscFile
 internal data class DesktopPortableGame(
-    val id: String, val title: String, val platform: String, val description: String, val file: DesktopPortableFile
+    val id: String, val title: String, val platform: String, val description: String, val variants: List<DesktopPortableFile>
 )
 internal data class DesktopPortablePreview(
-    val commit: Path, val stateHash: String, val games: List<DesktopPortableGame>, val unsupportedCount: Int
+    val commit: Path, val stateHash: String, val games: List<DesktopPortableGame>, val unsupportedCount: Int,
+    val files: Map<List<String>, DesktopPortableFile>
 )
 
 /** Read the published Android envelope. This adapter never imports Android permissions,
@@ -41,8 +40,8 @@ internal object DesktopPortableImport {
     private val digestPattern = Regex("[a-f0-9]{64}")
     private val parser = JSONParserConfiguration().withStrictMode().withMaxNestingDepth(16)
     private val hex = HexFormat.of()
-    // Platform keys are the Android registry keys. Select only formats with a single
-    // directly launchable file, and keep descriptor sets for a later verified adapter.
+    // Platform keys are the Android registry keys. Descriptor extensions enter the
+    // same preview but their full dependency graph is checked before import.
     private val formats = mapOf(
         "PSP" to setOf("iso", "cso"),
         "NES" to setOf("nes"),
@@ -56,8 +55,8 @@ internal object DesktopPortableImport {
         "Master System" to setOf("sms"),
         "PC Engine" to setOf("pce"),
         "Neo Geo Pocket" to setOf("ngp", "ngc", "npc"),
-        "Dreamcast" to setOf("chd", "cdi"),
-        "PlayStation" to setOf("chd"),
+        "Dreamcast" to setOf("chd", "cdi", "cue", "gdi"),
+        "PlayStation" to setOf("chd", "pbp", "cue", "m3u"),
         "GameCube" to setOf("iso", "gcm", "gcz", "ciso", "rvz", "wia"),
         "Wii" to setOf("iso", "gcz", "ciso", "rvz", "wia", "wbfs"),
     )
@@ -110,7 +109,7 @@ internal object DesktopPortableImport {
                 val components = row.getJSONArray("path")
                 require(components.length() in 2..128)
                 val path = List(components.length()) { components.opt(it) as? String ?: error("Invalid path component") }
-                require(contentName.matches(path.first()) && path.all(::validComponent))
+                require(contentName.matches(path.first()) && path.all(::validPortableComponent))
                 if (root.fileSystem.separator == "\\") require(path.none { ':' in it })
                 generations += path.first()
                 require(generations.size == 1) { "Mixed content generations" }
@@ -136,14 +135,15 @@ internal object DesktopPortableImport {
                 require(title.isNotBlank() && title.length <= 1024 && '\u0000' !in title)
                 val description = row.string("description")
                 require(description.length <= 128 * 1024 && '\u0000' !in description)
-                val file = refs.singleOrNull()?.let(files::getValue) ?: return@repeat
-                val extension = file.path.last().substringAfterLast('.', "").lowercase(Locale.ROOT)
-                if (file.bytes > 0 && extension in formats[platform].orEmpty()) {
-                    add(DesktopPortableGame(gameContentKey(gameId), title, platform, description.take(16_384), file))
+                val supported = refs.map(files::getValue)
+                    .filter { it.bytes > 0 && it.extension in formats[platform].orEmpty() }
+                if (supported.isNotEmpty()) {
+                    add(DesktopPortableGame(gameContentKey(gameId), title, platform, description.take(16_384), supported))
                 }
             }
         }
-        return DesktopPortablePreview(commit, stateHash, playable, gameRows.length() - playable.size)
+        return DesktopPortablePreview(commit, stateHash, playable, gameRows.length() - playable.size,
+            files.values.associateBy { it.path })
     }
 
     /** All requested files are verified before producing any cards. Re-read the
@@ -154,6 +154,7 @@ internal object DesktopPortableImport {
         emulator: RomEmulator,
         arguments: List<String>,
         checkActive: () -> Unit = {},
+        variants: Map<String, List<String>> = emptyMap(),
         progress: (Int, Int) -> Unit = { _, _ -> }
     ): List<ContentItem> {
         val selected = preview.games.filter { it.id in gameIds }
@@ -161,46 +162,18 @@ internal object DesktopPortableImport {
         val current = inspect(preview.commit, checkActive)
         require(current == preview) { "Portable backup changed after preview" }
         val root = current.commit.parent
-        val verified = HashMap<DesktopPortableFile, Path>()
+        val verifier = PortableDiscVerifier(root, current.files, verifyPayload = true, checkActive)
         return selected.mapIndexed { position, game ->
             checkActive()
             progress(position + 1, selected.size)
-            val file = verified.getOrPut(game.file) { verifyFile(root, game.file, checkActive) }
+            val selectedPath = variants[game.id]
+            val file = requireNotNull(if (selectedPath == null) game.variants.singleOrNull()
+                else game.variants.singleOrNull { it.path == selectedPath }) { "Choose a game variant" }
+            val guard = if (file.isDescriptor) verifier.disc(file) else null
+            val path = if (guard == null) verifier.payload(file) else file.path.fold(root, Path::resolve)
             ContentItem(game.id, game.title, game.description, ContentKind.GAME,
-                LaunchTarget.Rom(file.toString(), emulator, arguments.toList()))
+                LaunchTarget.Rom(path.toString(), emulator, arguments.toList(), guard))
         }
-    }
-
-    private fun verifyFile(root: Path, file: DesktopPortableFile, checkActive: () -> Unit): Path {
-        var path = root
-        for (component in file.path.dropLast(1)) {
-            path = path.resolve(component)
-            require(Files.isDirectory(path, NOFOLLOW_LINKS)) { "Unavailable directory in portable backup" }
-        }
-        path = path.resolve(file.path.last())
-        val before = Files.readAttributes(path, BasicFileAttributes::class.java, NOFOLLOW_LINKS)
-        require(before.isRegularFile && before.size() == file.bytes) { "Invalid portable file size or type" }
-        require(path.toRealPath().startsWith(root)) { "Portable file escaped its root" }
-        val digest = MessageDigest.getInstance("SHA-256")
-        var read = 0L
-        Files.newInputStream(path, NOFOLLOW_LINKS).use { input ->
-            val buffer = ByteArray(128 * 1024)
-            while (true) {
-                checkActive()
-                val count = input.read(buffer)
-                if (count == -1) break
-                if (count <= 0 || count > file.bytes - read) throw IOException("Portable file changed while reading")
-                read += count
-                digest.update(buffer, 0, count)
-            }
-        }
-        val after = Files.readAttributes(path, BasicFileAttributes::class.java, NOFOLLOW_LINKS)
-        require(read == file.bytes && hex.formatHex(digest.digest()) == file.hash &&
-            after.isRegularFile && after.size() == before.size() && after.fileKey() == before.fileKey() &&
-            after.lastModifiedTime() == before.lastModifiedTime() && path.toRealPath().startsWith(root)) {
-            "Portable file changed or failed verification"
-        }
-        return path
     }
 
     private fun readSmall(path: Path, limit: Int, checkActive: () -> Unit): ByteArray {
@@ -233,7 +206,4 @@ internal object DesktopPortableImport {
     private fun String.checkedId(): String = also {
         require(length in 1..512 && isNotBlank() && trim() == this && none(Char::isISOControl))
     }
-    private fun validComponent(value: String): Boolean =
-        value.length in 1..255 && value != "." && value != ".." &&
-            value.none { it == '/' || it == '\\' || it.code < 32 || it.code == 127 }
 }

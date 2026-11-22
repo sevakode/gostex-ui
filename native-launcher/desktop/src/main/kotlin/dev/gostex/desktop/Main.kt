@@ -518,12 +518,15 @@ private enum class CardType(val label: String) {
             CardType.STEAM -> OutlinedTextField(steam, { steam = it }, label = { Text(s["steam_app_id"]) },
                 singleLine = true, modifier = Modifier.fillMaxWidth())
             CardType.ROM -> {
+                if (existingRom?.disc != null) Text(s["disc_verified_hint"], color = Muted)
                 OutlinedTextField(rom, { rom = it }, label = { Text(s["rom_path"]) },
-                    singleLine = true, modifier = Modifier.fillMaxWidth())
-                Action(s["choose_rom"]) {
-                    chooseFile { path ->
-                        rom = path
-                        if (title.isBlank()) title = Path.of(path).fileName.toString().substringBeforeLast('.')
+                    readOnly = existingRom?.disc != null, singleLine = true, modifier = Modifier.fillMaxWidth())
+                if (existingRom?.disc == null) {
+                    Action(s["choose_rom"]) {
+                        chooseFile { path ->
+                            rom = path
+                            if (title.isBlank()) title = Path.of(path).fileName.toString().substringBeforeLast('.')
+                        }
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -562,7 +565,7 @@ private enum class CardType(val label: String) {
                         } else {
                             emulatorExecutable.takeIf(::isAbsolutePath)?.let { RomEmulator.Native(it) }
                         }
-                        emulator?.takeIf { isAbsolutePath(rom) }?.let { LaunchTarget.Rom(rom, it, romArgs) }
+                        emulator?.takeIf { isAbsolutePath(rom) }?.let { LaunchTarget.Rom(rom, it, romArgs, existingRom?.disc) }
                     }
                 }
                 invalid = when {

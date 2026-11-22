@@ -10,7 +10,8 @@ sealed interface LaunchTarget {
     data class Rom(
         val path: String,
         val emulator: RomEmulator,
-        val arguments: List<String> = emptyList()
+        val arguments: List<String> = emptyList(),
+        val disc: RomDiscGuard? = null
     ) : LaunchTarget
 
     /** Arguments are separate values, never a shell command to concatenate or interpret. */
@@ -20,6 +21,11 @@ sealed interface LaunchTarget {
         val workingDirectory: String? = null
     ) : LaunchTarget
 }
+
+/** A disc descriptor and its verified companions in the selected local copy. */
+data class RomDiscGuard(val root: String, val files: List<RomDiscFile>)
+
+data class RomDiscFile(val path: List<String>, val bytes: Long, val hash: String)
 
 sealed interface RomEmulator {
     data class Native(val executable: String) : RomEmulator

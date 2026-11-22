@@ -3,8 +3,11 @@ package dev.gostex.desktop.platform
 import dev.gostex.core.LaunchTarget
 import dev.gostex.core.RomEmulator
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
@@ -26,6 +29,22 @@ class ProcessLauncher {
         val rom = runCatching { Path.of(target.path) }.getOrNull()
         if (rom == null || !rom.isAbsolute || !Files.isRegularFile(rom) || !Files.isReadable(rom)) {
             throw RomLaunchException("rom_unavailable")
+        }
+        target.disc?.let { guard ->
+            val worker = currentCoroutineContext()
+            try {
+                require(validDiscGuard(guard, target.path))
+                val verifier = PortableDiscVerifier(Path.of(guard.root), guard.files.associateBy { it.path },
+                    verifyPayload = false) { worker.ensureActive() }
+                require(verifier.disc(guard.files.first()) == guard)
+            } catch (_: IOException) {
+                throw RomLaunchException("disc_changed")
+            } catch (_: IllegalArgumentException) {
+                throw RomLaunchException("disc_changed")
+            } catch (_: IllegalStateException) {
+                worker.ensureActive()
+                throw RomLaunchException("disc_changed")
+            }
         }
         val request = when (val emulator = target.emulator) {
             is RomEmulator.Native -> {

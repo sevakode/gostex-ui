@@ -3,6 +3,7 @@ package dev.gostex.desktop.platform
 import dev.gostex.core.ContentItem
 import dev.gostex.core.ContentKind
 import dev.gostex.core.LaunchTarget
+import dev.gostex.core.RomEmulator
 import java.io.IOException
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.StandardCharsets.UTF_8
@@ -58,7 +59,7 @@ class DesktopSettingsStore(val path: Path = defaultConfigPath()) {
             warnings = listOf("config.malformed")
             return DesktopSettings()
         }
-        if (properties.getProperty("schema.version") != SCHEMA_VERSION) {
+        if (properties.getProperty("schema.version") !in SUPPORTED_SCHEMAS) {
             warnings = listOf("config.unsupported")
             return DesktopSettings()
         }
@@ -100,13 +101,15 @@ class DesktopSettingsStore(val path: Path = defaultConfigPath()) {
     @Synchronized
     fun save(settings: DesktopSettings) {
         // Recheck the current file: another app/version may have replaced it after load().
+        var schema = LEGACY_SCHEMA
         if (Files.exists(path)) {
             val existing = try {
                 readProperties()
             } catch (error: InvalidConfigException) {
                 throw IOException("Refusing to overwrite malformed desktop settings", error)
             }
-            if (existing.getProperty("schema.version") != SCHEMA_VERSION) {
+            schema = existing.getProperty("schema.version").orEmpty()
+            if (schema !in SUPPORTED_SCHEMAS) {
                 throw IOException("Refusing to overwrite an unsupported desktop settings version")
             }
         }
@@ -117,7 +120,9 @@ class DesktopSettingsStore(val path: Path = defaultConfigPath()) {
             "Invalid selected item identity"
         }
         val properties = Properties().apply {
-            setProperty("schema.version", SCHEMA_VERSION)
+            // Older launchers refuse to overwrite v2, including after a rollback.
+            if (settings.items.any { it.target !is LaunchTarget.Process }) schema = TARGET_SCHEMA
+            setProperty("schema.version", schema)
             setProperty("language", settings.language)
             setProperty("fullscreen", settings.fullscreen.toString())
             setProperty("showDemo", settings.showDemo.toString())
@@ -166,44 +171,99 @@ class DesktopSettingsStore(val path: Path = defaultConfigPath()) {
 
     private fun readItem(properties: Properties, prefix: String): ContentItem? = runCatching {
         fun field(name: String): String = requireNotNull(properties.getProperty(prefix + name))
+        fun arguments(): List<String> {
+            val count = field("target.arguments.count").toInt().also { require(it in 0..MAX_ARGUMENTS) }
+            return (0 until count).map { field("target.argument.$it").also { require(validText(it, 32_768)) } }
+        }
         val id = field("id").also { require(validText(it, 4096, false)) }
         val title = field("title").also { require(validText(it, 1024, false)) }
         val description = field("description").also { require(validText(it, 16_384)) }
         val kind = ContentKind.valueOf(field("kind"))
-        require(field("target.type") == "process")
-        val executable = field("target.executable").also { require(validPath(it)) }
-        val count = field("target.arguments.count").toInt().also { require(it in 0..MAX_ARGUMENTS) }
-        val arguments = (0 until count).map { field("target.argument.$it").also { require(validText(it, 32_768)) } }
-        val directory = properties.getProperty(prefix + "target.directory")?.also { require(validPath(it)) }
-        ContentItem(id, title, description, kind, LaunchTarget.Process(executable, arguments, directory))
+        val target = when (field("target.type")) {
+            "process" -> {
+                val executable = field("target.executable").also { require(validPath(it)) }
+                val directory = properties.getProperty(prefix + "target.directory")?.also { require(validPath(it)) }
+                LaunchTarget.Process(executable, arguments(), directory)
+            }
+            "web" -> LaunchTarget.Web(field("target.url").also { requireNotNull(webAddress(it)) })
+            "steam" -> LaunchTarget.Steam(field("target.appId").toUInt().also { require(it != 0u) })
+            "rom" -> {
+                val path = field("target.path").also { require(validPath(it)) }
+                val emulator = when (field("target.emulator.type")) {
+                    "native" -> RomEmulator.Native(field("target.emulator.executable").also { require(validPath(it)) })
+                    "flatpak" -> RomEmulator.Flatpak(field("target.emulator.appId").also { require(validFlatpakId(it)) })
+                    else -> error("Unsupported ROM emulator")
+                }
+                LaunchTarget.Rom(path, emulator, arguments())
+            }
+            else -> error("Unsupported desktop launch target")
+        }
+        ContentItem(id, title, description, kind, target)
     }.getOrNull()
 
     private fun writeItem(properties: Properties, prefix: String, item: ContentItem) {
         require(validText(item.id, 4096, false) && validText(item.title, 1024, false)) { "Invalid content title or identity" }
         require(validText(item.description, 16_384)) { "Invalid content description" }
-        val target = item.target as? LaunchTarget.Process ?: error("Unsupported desktop launch target")
-        require(validPath(target.executable)) { "Invalid executable path" }
-        val workingDirectory = target.workingDirectory
-        require(workingDirectory == null || validPath(workingDirectory)) { "Invalid working directory" }
-        require(target.arguments.size <= MAX_ARGUMENTS && target.arguments.all { validText(it, 32_768) }) {
-            "Invalid process arguments"
-        }
         fun field(name: String, value: String) { properties.setProperty(prefix + name, value) }
+        fun arguments(values: List<String>) {
+            require(values.size <= MAX_ARGUMENTS && values.all { validText(it, 32_768) }) {
+                "Invalid process arguments"
+            }
+            field("target.arguments.count", values.size.toString())
+            values.forEachIndexed { index, value -> field("target.argument.$index", value) }
+        }
         field("id", item.id)
         field("title", item.title)
         field("description", item.description)
         field("kind", item.kind.name)
-        field("target.type", "process")
-        field("target.executable", target.executable)
-        field("target.arguments.count", target.arguments.size.toString())
-        target.arguments.forEachIndexed { index, value -> field("target.argument.$index", value) }
-        target.workingDirectory?.let { field("target.directory", it) }
+        when (val target = item.target) {
+            is LaunchTarget.Process -> {
+                require(validPath(target.executable)) { "Invalid executable path" }
+                target.workingDirectory?.let {
+                    require(validPath(it)) { "Invalid working directory" }
+                }
+                field("target.type", "process")
+                field("target.executable", target.executable)
+                arguments(target.arguments)
+                target.workingDirectory?.let { field("target.directory", it) }
+            }
+            is LaunchTarget.Web -> {
+                requireNotNull(webAddress(target.url)) { "Invalid web address" }
+                field("target.type", "web")
+                field("target.url", target.url)
+            }
+            is LaunchTarget.Steam -> {
+                require(target.appId != 0u) { "Invalid Steam App ID" }
+                field("target.type", "steam")
+                field("target.appId", target.appId.toString())
+            }
+            is LaunchTarget.Rom -> {
+                require(validPath(target.path)) { "Invalid ROM path" }
+                field("target.type", "rom")
+                field("target.path", target.path)
+                when (val emulator = target.emulator) {
+                    is RomEmulator.Native -> {
+                        require(validPath(emulator.executable)) { "Invalid emulator path" }
+                        field("target.emulator.type", "native")
+                        field("target.emulator.executable", emulator.executable)
+                    }
+                    is RomEmulator.Flatpak -> {
+                        require(validFlatpakId(emulator.appId)) { "Invalid Flatpak application ID" }
+                        field("target.emulator.type", "flatpak")
+                        field("target.emulator.appId", emulator.appId)
+                    }
+                }
+                arguments(target.arguments)
+            }
+        }
     }
 
     private class InvalidConfigException(cause: Throwable? = null) : Exception(cause)
 
     companion object {
-        private const val SCHEMA_VERSION = "1"
+        private const val LEGACY_SCHEMA = "1"
+        private const val TARGET_SCHEMA = "2"
+        private val SUPPORTED_SCHEMAS = setOf(LEGACY_SCHEMA, TARGET_SCHEMA)
         private const val MAX_ITEMS = 500
         private const val MAX_ARGUMENTS = 128
         private const val MAX_CONFIG_BYTES = 1_048_576L

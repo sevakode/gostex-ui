@@ -12,6 +12,7 @@ import dev.gostex.core.ContentItem
 import dev.gostex.core.ContentKind
 import dev.gostex.core.LaunchTarget
 import dev.gostex.core.ReturnAnchor
+import dev.gostex.core.RomEmulator
 import dev.gostex.desktop.platform.ArgvFixture
 import dev.gostex.desktop.platform.DesktopSettings
 import dev.gostex.desktop.platform.DesktopSettingsStore
@@ -30,6 +31,74 @@ import kotlin.test.assertTrue
 /** Rendered Compose tests: no native OS input, window activation, or Deck claims. */
 @OptIn(ExperimentalTestApi::class)
 class LauncherUiTest {
+    @Test
+    fun `editor adds web and Steam cards and retains existing executable cards`() {
+        val initial = DesktopSettings(language = "en", showDemo = false, items = cards.take(1))
+        withLauncher(initial) { model, _ ->
+            onRoot().performKeyInput { pressKey(Key.F1) }
+            onNodeWithText("Add card").performScrollTo().performClick()
+            onNodeWithText("✓  Application").assertIsFocused()
+            onRoot().performKeyInput { pressKey(Key.DirectionDown) }
+            onNodeWithText("Web link").assertIsFocused()
+            onNodeWithText("Web link").performClick()
+            onNodeWithText("Name").performTextInput("Video")
+            val address = onNodeWithText("Web address (HTTP or HTTPS)")
+            address.performTextInput("file:///tmp/video")
+            onNodeWithText("Save").performScrollTo().performClick()
+            onNodeWithText("Enter a valid HTTP or HTTPS address.").assertExists()
+            address.performTextReplacement("https://example.org/watch?v=123")
+            onNodeWithText("Save").performScrollTo().performClick()
+            waitUntil(timeoutMillis = 5_000) { model.settings.items.size == 2 }
+            onNodeWithText("Add card").assertIsFocused().performClick()
+            onNodeWithText("Steam game").performClick()
+            onNodeWithText("Name").performTextInput("My Steam game")
+            val steamAddress = onNodeWithText("Steam App ID or store link")
+            steamAddress.performTextInput("steam://run/12345//-console")
+            onNodeWithText("Save").performScrollTo().performClick()
+            onNodeWithText("Enter a Steam App ID or a link to a Steam game.").assertExists()
+            steamAddress.performTextReplacement("https://store.steampowered.com/app/12345/Example/")
+            onNodeWithText("Save").performScrollTo().performClick()
+            waitUntil(timeoutMillis = 5_000) { model.settings.items.size == 3 }
+            val persisted = model.store.load().items
+            assertEquals(initial.items.single(), persisted[0])
+            assertEquals(LaunchTarget.Web("https://example.org/watch?v=123"), persisted[1].target)
+            assertEquals(LaunchTarget.Steam(12345u), persisted[2].target)
+            onRoot().performKeyInput { pressKey(Key.Escape) }
+            card(initial.items.single()).assertIsFocused()
+        }
+    }
+
+    @Test
+    fun `ROM card saves the selected file and Flatpak emulator and can be edited`() {
+        val rom = "/games/Folder with spaces/Example.cso"
+        withLauncher(DesktopSettings(language = "en", showDemo = false, items = cards.take(1)),
+            choosePath = { rom }) { model, _ ->
+            onRoot().performKeyInput { pressKey(Key.F1) }
+            onNodeWithText("Add card").performScrollTo().performClick()
+            repeat(3) { onRoot().performKeyInput { pressKey(Key.DirectionDown) } }
+            onNodeWithText("Emulator game").assertIsFocused().performClick()
+            onNodeWithText("Choose game file").performScrollTo().performClick()
+            onNodeWithText("Flatpak").performScrollTo().performClick()
+            val application = onNodeWithText("Flatpak application ID")
+            application.performTextInput("--command=sh")
+            onNodeWithText("Save").performScrollTo().performClick()
+            onNodeWithText("Enter a Flatpak application ID", substring = true).assertExists()
+            application.performTextReplacement("org.ppsspp.PPSSPP")
+            onNodeWithText("Save").performScrollTo().performClick()
+            waitUntil(timeoutMillis = 5_000) { model.settings.items.size == 2 }
+            val item = model.store.load().items.last()
+            assertEquals("Example", item.title)
+            assertEquals(ContentKind.GAME, item.kind)
+            assertEquals(LaunchTarget.Rom(rom, RomEmulator.Flatpak("org.ppsspp.PPSSPP")), item.target)
+            onAllNodesWithText("Edit")[1].performScrollTo().performClick()
+            onNodeWithText("✓  Flatpak").assertExists()
+            onNodeWithText("Executable file").performScrollTo().performClick()
+            onRoot().performKeyInput { pressKey(Key.Escape) }
+            onAllNodesWithText("Edit")[1].assertIsFocused()
+            assertEquals(item, model.store.load().items.last())
+        }
+    }
+
     @Test fun `diagnostic choice persists and Back returns through the update panel`() {
         withLauncher(DesktopSettings(showDemo = false, items = cards, selectedId = cards[0].id), withUpdates = true) { model, _ ->
             onRoot().performKeyInput { pressKey(Key.F1) }
@@ -136,15 +205,17 @@ class LauncherUiTest {
     }
 
     @Test
-    fun `Enter launches a real child JVM and exit restores focused card`() {
+    fun `Enter launches the selected ROM with a real child process and exit restores focus`() {
         val directory = Files.createTempDirectory("gostex-ui-child-")
         try {
             val result = directory.resolve("argv.bin")
+            val rom = Files.writeString(directory.resolve("Example игра with spaces;.rom"), "fixture")
             val classpath = listOf(ArgvFixture::class.java, Unit::class.java)
                 .map { Path.of(it.protectionDomain.codeSource.location.toURI()).toString() }
                 .distinct().joinToString(File.pathSeparator)
-            val launched = cards[8].copy(target = LaunchTarget.Process(javaExecutable(),
-                listOf("-cp", classpath, ArgvFixture::class.java.name, "argv", result.toString(), "UI return test")))
+            val launched = cards[8].copy(kind = ContentKind.GAME,
+                target = LaunchTarget.Rom(rom.toString(), RomEmulator.Native(javaExecutable()),
+                    listOf("-cp", classpath, ArgvFixture::class.java.name, "argv", result.toString(), "UI return test")))
             val items = cards.toMutableList().apply { set(8, launched) }
             withLauncher(DesktopSettings(language = "en", showDemo = false,
                 selectedId = launched.id, items = items), realLaunch = true) { model, _ ->
@@ -159,9 +230,14 @@ class LauncherUiTest {
                 assertTrue(Files.isRegularFile(result), "The child JVM must actually run")
                 DataInputStream(Files.newInputStream(result)).use {
                     it.readUTF() // Child working directory.
-                    assertEquals(1, it.readInt())
+                    assertEquals(2, it.readInt())
                     assertEquals("UI return test", it.readUTF())
+                    assertEquals(rom.toString(), it.readUTF())
                 }
+                Files.delete(rom)
+                onRoot().performKeyInput { pressKey(Key.Enter) }
+                waitUntil(timeoutMillis = 5_000) { model.notice == "rom_unavailable" && !model.busy }
+                card(launched).assertIsFocused()
             }
         } finally {
             directory.toFile().deleteRecursively()
@@ -173,6 +249,7 @@ class LauncherUiTest {
         realLaunch: Boolean = false,
         rawConfig: String? = null,
         withUpdates: Boolean = false,
+        choosePath: () -> String = { error("Native file dialog is outside this test") },
         block: ComposeUiTest.(LauncherState, Path) -> Unit
     ) {
         val directory = Files.createTempDirectory("gostex-ui-settings-")
@@ -193,7 +270,7 @@ class LauncherUiTest {
                                 if (realLaunch) model.launch(item, items) {}
                                 else error("Unexpected process launch")
                             },
-                            chooseFile = { error("Native file dialog is outside this test") },
+                            chooseFile = { selected -> selected(choosePath()) },
                             onQuit = { error("Unexpected quit") })
                     }
                 }

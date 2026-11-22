@@ -107,18 +107,42 @@ internal class LauncherState(val store: DesktopSettingsStore, initial: DesktopSe
         notice = "opening"
         updates?.log?.event("app.launch")
         scope.launch {
+            var requestWindowFocus = true
             try {
-                val process = launcher.launch(item.target as LaunchTarget.Process)
-                notice = "running"
-                notice = if (launcher.awaitExit(process) == 0) "returned" else "failed"
+                suspend fun track(process: Process) {
+                    notice = "running"
+                    notice = if (launcher.awaitExit(process) == 0) "returned" else "failed"
+                }
+                when (val target = item.target) {
+                    is LaunchTarget.Process -> track(launcher.launch(target))
+                    is LaunchTarget.Rom -> {
+                        val process = launcher.launch(target)
+                        when (target.emulator) {
+                            is RomEmulator.Native -> track(process)
+                            is RomEmulator.Flatpak -> {
+                                if (!launcher.awaitDispatch(process)) throw RomLaunchException("flatpak_launch_failed")
+                                requestWindowFocus = false
+                                notice = "link_dispatched"
+                            }
+                        }
+                    }
+                    is LaunchTarget.Web, is LaunchTarget.Steam -> {
+                        DesktopLinkLauncher.open(target)
+                        requestWindowFocus = false
+                        notice = "link_dispatched"
+                    }
+                }
             } catch (cancel: CancellationException) { throw cancel }
-            catch (error: Exception) { notice = "failed"; updates?.log?.failure("app.launch", error) }
+            catch (error: Exception) {
+                notice = (error as? RomLaunchException)?.messageKey ?: "failed"
+                updates?.log?.failure("app.launch", error)
+            }
             finally {
                 busy = false
                 if (currentCoroutineContext().isActive) {
                     returnAnchor = anchor
                     restore++
-                    onReturn()
+                    if (requestWindowFocus) onReturn()
                 }
             }
         }
@@ -365,7 +389,7 @@ fun main(args: Array<String>) {
                     }
                     HorizontalDivider()
                     Text(s["apps"].uppercase(), color = Lime, fontSize = 14.sp, fontFamily = FontFamily.Monospace)
-                    Action(s["add_app"], Modifier.focusRequester(drawerRequesters.getOrPut("add") { FocusRequester() })) {
+                    Action(s["add_card"], Modifier.focusRequester(drawerRequesters.getOrPut("add") { FocusRequester() })) {
                         drawerReturnKey = "add"; model.adding = true
                     }
                     if (settings.items.isEmpty()) Text(s["no_apps"], color = Muted)
@@ -412,34 +436,149 @@ private fun moved(items: List<ContentItem>, id: String, delta: Int): List<Conten
     Action("${if (value) "✓" else "○"}  $label", Modifier.fillMaxWidth(), onClick)
 }
 
+private enum class CardType(val label: String) {
+    APPLICATION("type_application"), WEB("type_web"), STEAM("type_steam"), ROM("type_rom")
+}
+
 @Composable private fun AppEditor(item: ContentItem?, s: Strings, chooseFile: ((String) -> Unit) -> Unit, onCancel: () -> Unit, onSave: (ContentItem) -> Unit) {
+    var type by remember(item?.id) { mutableStateOf(when (item?.target) {
+        is LaunchTarget.Web -> CardType.WEB
+        is LaunchTarget.Steam -> CardType.STEAM
+        is LaunchTarget.Rom -> CardType.ROM
+        else -> CardType.APPLICATION
+    }) }
     var title by remember(item?.id) { mutableStateOf(item?.title.orEmpty()) }
     var executable by remember(item?.id) { mutableStateOf((item?.target as? LaunchTarget.Process)?.executable.orEmpty()) }
     var args by remember(item?.id) { mutableStateOf((item?.target as? LaunchTarget.Process)?.arguments.orEmpty()) }
+    var url by remember(item?.id) { mutableStateOf((item?.target as? LaunchTarget.Web)?.url.orEmpty()) }
+    var steam by remember(item?.id) { mutableStateOf((item?.target as? LaunchTarget.Steam)?.appId?.toString().orEmpty()) }
+    val existingRom = item?.target as? LaunchTarget.Rom
+    var rom by remember(item?.id) { mutableStateOf(existingRom?.path.orEmpty()) }
+    var flatpak by remember(item?.id) { mutableStateOf(existingRom?.emulator is RomEmulator.Flatpak) }
+    var emulatorExecutable by remember(item?.id) {
+        mutableStateOf((existingRom?.emulator as? RomEmulator.Native)?.executable.orEmpty())
+    }
+    var flatpakId by remember(item?.id) { mutableStateOf((existingRom?.emulator as? RomEmulator.Flatpak)?.appId.orEmpty()) }
+    var romArgs by remember(item?.id) { mutableStateOf(existingRom?.arguments.orEmpty()) }
     var description by remember(item?.id) { mutableStateOf(item?.description.orEmpty()) }
-    var invalid by remember { mutableStateOf(false) }
-    val titleFocus = remember { FocusRequester() }
-    LaunchedEffect(item?.id) { withFrameNanos { }; runCatching { titleFocus.requestFocus() } }
-    Text(s["add_hint"], color = Muted, fontSize = 14.sp)
-    OutlinedTextField(title, { title = it }, label = { Text(s["name"]) }, singleLine = true, modifier = Modifier.fillMaxWidth().focusRequester(titleFocus))
-    OutlinedTextField(executable, { executable = it }, label = { Text(s["executable"]) }, singleLine = true, modifier = Modifier.fillMaxWidth())
-    Action(s["choose"]) { chooseFile { executable = it; if (title.isBlank()) title = Path.of(it).fileName.toString() } }
-    Text(s["arguments"], color = Muted)
-    args.forEachIndexed { index, value ->
-        OutlinedTextField(value, { next -> args = args.toMutableList().apply { set(index, next) } },
-            label = { Text("${s["argument"]} ${index + 1}") }, modifier = Modifier.fillMaxWidth())
-        Action(s["remove"]) { args = args.toMutableList().apply { removeAt(index) } }
-    }
-    Action(s["add_argument"]) { args = args + "" }
-    OutlinedTextField(description, { description = it }, label = { Text(s["description"]) }, modifier = Modifier.fillMaxWidth())
-    if (invalid) Text(s["validation"], color = Color(0xFFFFAD99))
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Action(s["save"]) {
-            val valid = title.isNotBlank() && runCatching { Path.of(executable).isAbsolute }.getOrDefault(false)
-            if (!valid) invalid = true
-            else onSave(ContentItem(item?.id ?: "app:desktop:${UUID.randomUUID()}", title.trim(), description, ContentKind.APP,
-                LaunchTarget.Process(executable, args, (item?.target as? LaunchTarget.Process)?.workingDirectory)))
+    var invalid by remember(item?.id) { mutableStateOf<String?>(null) }
+    val firstFocus = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
+    LaunchedEffect(item?.id) { withFrameNanos { }; runCatching { firstFocus.requestFocus() } }
+    Column(Modifier.onPreviewKeyEvent { event ->
+        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+        when (event.key) {
+            Key.DirectionUp -> focusManager.moveFocus(FocusDirection.Previous)
+            Key.DirectionDown -> focusManager.moveFocus(FocusDirection.Next)
+            else -> false
         }
-        Action(s["cancel"], onClick = onCancel)
+    }, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        CardType.entries.chunked(2).forEach { choices ->
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                choices.forEach { choice ->
+                    val label = s[choice.label]
+                    Action(if (choice == type) "✓  $label" else label,
+                        if (choice == CardType.APPLICATION) Modifier.focusRequester(firstFocus) else Modifier) {
+                        type = choice
+                        invalid = null
+                    }
+                }
+            }
+        }
+        OutlinedTextField(title, { title = it }, label = { Text(s["name"]) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        when (type) {
+            CardType.APPLICATION -> {
+                Text(s["add_hint"], color = Muted, fontSize = 14.sp)
+                OutlinedTextField(executable, { executable = it }, label = { Text(s["executable"]) },
+                    singleLine = true, modifier = Modifier.fillMaxWidth())
+                Action(s["choose"]) { chooseFile { executable = it; if (title.isBlank()) title = Path.of(it).fileName.toString() } }
+                ArgumentFields(args, s) { args = it }
+            }
+            CardType.WEB -> OutlinedTextField(url, { url = it }, label = { Text(s["web_address"]) },
+                singleLine = true, modifier = Modifier.fillMaxWidth())
+            CardType.STEAM -> OutlinedTextField(steam, { steam = it }, label = { Text(s["steam_app_id"]) },
+                singleLine = true, modifier = Modifier.fillMaxWidth())
+            CardType.ROM -> {
+                OutlinedTextField(rom, { rom = it }, label = { Text(s["rom_path"]) },
+                    singleLine = true, modifier = Modifier.fillMaxWidth())
+                Action(s["choose_rom"]) {
+                    chooseFile { path ->
+                        rom = path
+                        if (title.isBlank()) title = Path.of(path).fileName.toString().substringBeforeLast('.')
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Action(if (flatpak) s["emulator_native"] else "✓  ${s["emulator_native"]}") {
+                        flatpak = false
+                        invalid = null
+                    }
+                    Action(if (flatpak) "✓  Flatpak" else "Flatpak") {
+                        flatpak = true
+                        invalid = null
+                    }
+                }
+                if (flatpak) {
+                    OutlinedTextField(flatpakId, { flatpakId = it }, label = { Text(s["flatpak_id"]) },
+                        singleLine = true, modifier = Modifier.fillMaxWidth())
+                } else {
+                    OutlinedTextField(emulatorExecutable, { emulatorExecutable = it }, label = { Text(s["emulator_path"]) },
+                        singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Action(s["choose_emulator"]) { chooseFile { emulatorExecutable = it } }
+                }
+                ArgumentFields(romArgs, s, title = "rom_arguments") { romArgs = it }
+            }
+        }
+        OutlinedTextField(description, { description = it }, label = { Text(s["description"]) }, modifier = Modifier.fillMaxWidth())
+        invalid?.let { Text(s[it], color = Color(0xFFFFAD99)) }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Action(s["save"]) {
+                val target = when (type) {
+                    CardType.APPLICATION -> executable.takeIf(::isAbsolutePath)
+                        ?.let { LaunchTarget.Process(it, args, (item?.target as? LaunchTarget.Process)?.workingDirectory) }
+                    CardType.WEB -> url.trim().takeIf { webAddress(it) != null }?.let { LaunchTarget.Web(it) }
+                    CardType.STEAM -> steamAppId(steam.trim())?.let { LaunchTarget.Steam(it) }
+                    CardType.ROM -> {
+                        val emulator = if (flatpak) {
+                            flatpakId.trim().takeIf(::validFlatpakId)?.let { RomEmulator.Flatpak(it) }
+                        } else {
+                            emulatorExecutable.takeIf(::isAbsolutePath)?.let { RomEmulator.Native(it) }
+                        }
+                        emulator?.takeIf { isAbsolutePath(rom) }?.let { LaunchTarget.Rom(rom, it, romArgs) }
+                    }
+                }
+                invalid = when {
+                    title.isBlank() -> "validation_name"
+                    target != null -> null
+                    type == CardType.WEB -> "validation_web"
+                    type == CardType.STEAM -> "validation_steam"
+                    type == CardType.ROM && !isAbsolutePath(rom) -> "validation_rom"
+                    type == CardType.ROM && flatpak -> "validation_flatpak"
+                    type == CardType.ROM -> "validation_emulator"
+                    else -> "validation"
+                }
+                if (target != null && invalid == null) {
+                    val kind = when (target) {
+                        is LaunchTarget.Process -> item?.kind?.takeIf { item.target is LaunchTarget.Process } ?: ContentKind.APP
+                        is LaunchTarget.Web -> ContentKind.MEDIA
+                        is LaunchTarget.Steam, is LaunchTarget.Rom -> ContentKind.GAME
+                    }
+                    onSave(ContentItem(item?.id ?: "app:desktop:${UUID.randomUUID()}", title.trim(), description, kind, target))
+                }
+            }
+            Action(s["cancel"], onClick = onCancel)
+        }
     }
+}
+
+private fun isAbsolutePath(path: String): Boolean = runCatching { Path.of(path).isAbsolute }.getOrDefault(false)
+
+@Composable
+private fun ArgumentFields(args: List<String>, s: Strings, title: String = "arguments", onChange: (List<String>) -> Unit) {
+    Text(s[title], color = Muted)
+    args.forEachIndexed { index, value ->
+        OutlinedTextField(value, { next -> onChange(args.toMutableList().apply { set(index, next) }) },
+            label = { Text("${s["argument"]} ${index + 1}") }, modifier = Modifier.fillMaxWidth())
+        Action(s["remove"]) { onChange(args.toMutableList().apply { removeAt(index) }) }
+    }
+    Action(s["add_argument"]) { onChange(args + "") }
 }

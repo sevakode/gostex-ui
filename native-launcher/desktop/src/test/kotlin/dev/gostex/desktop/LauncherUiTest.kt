@@ -17,6 +17,7 @@ import dev.gostex.desktop.platform.ArgvFixture
 import dev.gostex.desktop.platform.DesktopSettings
 import dev.gostex.desktop.platform.DesktopSettingsStore
 import dev.gostex.desktop.platform.DesktopUpdates
+import dev.gostex.desktop.platform.PspSaveFixture
 import dev.gostex.desktop.platform.testPng
 import dev.gostex.desktop.platform.writePortableFixture
 import dev.gostex.desktop.platform.writeDiscFixture
@@ -34,6 +35,70 @@ import kotlin.test.assertTrue
 /** Rendered Compose tests: no native OS input, window activation, or Deck claims. */
 @OptIn(ExperimentalTestApi::class)
 class LauncherUiTest {
+    @Test
+    fun `PPSSPP save page reviews before writing and returns focus to its drawer entry`() {
+        val directory = Files.createTempDirectory("gostex-psp-save-ui-").toRealPath()
+        try {
+            val fixture = PspSaveFixture(directory)
+            val choices = ArrayDeque(listOf(fixture.iso, fixture.sfo))
+            val folders = ArrayDeque(listOf(fixture.copies, fixture.savedata))
+            val initial = cards.take(1)
+            withLauncher(DesktopSettings(language = "en", showDemo = false, items = initial),
+                choosePath = { choices.removeFirst().toString() },
+                chooseFolder = { folders.removeFirst().toString() }) { _, _ ->
+                onRoot().performKeyInput { pressKey(Key.F1) }
+                onNodeWithText("PPSSPP saves").performScrollTo().performClick()
+                onNodeWithText("Make a copy").assertIsFocused()
+                onRoot().performKeyInput { pressKey(Key.DirectionDown) }
+                onNodeWithText("Restore a copy").assertIsFocused()
+                onNodeWithText("Choose game ISO").performScrollTo().performClick()
+                onNodeWithText("Choose save PARAM.SFO").performScrollTo().performClick()
+                onNodeWithText("Choose copy folder").performScrollTo().performClick()
+                onNodeWithText("Review save").assertDoesNotExist()
+                onNodeWithText("○  PPSSPP is closed").performScrollTo().performClick()
+                onNodeWithText("Review save").performScrollTo().performClick()
+                waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Create save copy").fetchSemanticsNodes().isNotEmpty() }
+                onNodeWithText("Back").assertIsFocused()
+                onNodeWithText("ULUS12345 · ULUS12345DATA").assertExists()
+                Files.list(fixture.copies).use { assertEquals(0L, it.count()) }
+                onNodeWithText("Create save copy").performScrollTo().performClick()
+                waitUntil(timeoutMillis = 5_000) {
+                    onAllNodesWithText("Copy saved to", substring = true).fetchSemanticsNodes().isNotEmpty()
+                }
+                val archive = Files.list(fixture.copies).use { it.toList().single() }
+                choices.addLast(archive)
+                onNodeWithText("Restore a copy").performScrollTo().performClick()
+                onNodeWithText("Choose save copy").performScrollTo().performClick()
+                onNodeWithText("Choose SAVEDATA folder").performScrollTo().performClick()
+                val closed = onNodeWithText("○  PPSSPP is closed")
+                closed.performScrollTo().performClick()
+                val review = onNodeWithText("Review save")
+                review.performScrollTo().performClick()
+                waitUntil(timeoutMillis = 5_000) {
+                    onAllNodesWithText("Restore into free slot").fetchSemanticsNodes().isNotEmpty()
+                }
+                Files.list(fixture.savedata).use { assertEquals(0L, it.count()) }
+                onNodeWithText("Restore into free slot").performScrollTo().performClick()
+                waitUntil(timeoutMillis = 5_000) {
+                    onAllNodesWithText("Save restored to", substring = true).fetchSemanticsNodes().isNotEmpty()
+                }
+                Files.list(fixture.savedata).use { assertEquals(1L, it.count()) }
+                closed.performScrollTo().performClick()
+                review.performScrollTo().performClick()
+                waitUntil(timeoutMillis = 5_000) {
+                    onAllNodesWithText("This save is already in the destination folder.").fetchSemanticsNodes().isNotEmpty()
+                }
+                onNodeWithText("Restore into free slot").assertDoesNotExist()
+                onRoot().performKeyInput { pressKey(Key.Escape) }
+                onNodeWithText("PPSSPP saves").assertIsFocused()
+                onRoot().performKeyInput { pressKey(Key.Escape) }
+                card(initial.single()).assertIsFocused()
+            }
+        } finally {
+            directory.toFile().deleteRecursively()
+        }
+    }
+
     @Test
     fun `portable import prompts for a variant before enabling the batch`() {
         val directory = Files.createTempDirectory("gostex-portable-variant-ui-")
@@ -331,6 +396,7 @@ class LauncherUiTest {
         rawConfig: String? = null,
         withUpdates: Boolean = false,
         choosePath: () -> String = { error("Native file dialog is outside this test") },
+        chooseFolder: () -> String = { error("Native directory dialog is outside this test") },
         block: ComposeUiTest.(LauncherState, Path) -> Unit
     ) {
         val directory = Files.createTempDirectory("gostex-ui-settings-")
@@ -352,6 +418,7 @@ class LauncherUiTest {
                                 else error("Unexpected process launch")
                             },
                             chooseFile = { selected -> selected(choosePath()) },
+                            chooseDirectory = { selected -> selected(chooseFolder()) },
                             onQuit = { error("Unexpected quit") })
                     }
                 }

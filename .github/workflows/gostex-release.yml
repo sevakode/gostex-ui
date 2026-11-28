@@ -11,7 +11,7 @@ on:
         required: true
         default: false
       bundle_torrserver:
-        description: Build an Android preview with the built-in TorrServer and corresponding source
+        description: Include the built-in TorrServer in a preview (always included when publishing)
         type: boolean
         default: false
 permissions:
@@ -23,12 +23,9 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-24.04
+    env:
+      BUNDLE_TORRSERVER: ${{ github.event_name == 'workflow_dispatch' && (inputs.publish || inputs.bundle_torrserver) }}
     steps:
-      - name: Keep the bundled-engine preview separate from the update feed
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.bundle_torrserver && inputs.publish }}
-        run: |
-          printf '%s\n' 'Bundled-engine preview requires publish=false.' >&2
-          exit 1
       - uses: actions/checkout@v7.0.1
       - name: Check whether VLC policy inputs changed
         id: vlc_policy
@@ -55,12 +52,12 @@ jobs:
         with:
           gradle-version: '9.8.2'
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.bundle_torrserver }}
+        if: ${{ env.BUNDLE_TORRSERVER == 'true' }}
         with:
           go-version: '1.25.14'
           cache: false
       - name: Build and test the authenticated TorrServer from pinned source
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.bundle_torrserver }}
+        if: ${{ env.BUNDLE_TORRSERVER == 'true' }}
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'ndk;28.2.13676358'
@@ -89,7 +86,6 @@ jobs:
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           RUN_VLC_POLICY: ${{ steps.vlc_policy.outputs.run }}
-          BUNDLE_TORRSERVER: ${{ inputs.bundle_torrserver }}
         run: |
           test -n "$ANDROID_KEYSTORE_BASE64"
           export GOSTEX_ANDROID_KEYSTORE="$RUNNER_TEMP/gostex-android.keystore"
@@ -176,14 +172,12 @@ jobs:
       # unchecked APK, even when no GitHub Release is being published.
       - name: Check candidate before any artifact upload
         if: ${{ github.event_name == 'workflow_dispatch' }}
-        env:
-          BUNDLE_TORRSERVER: ${{ inputs.bundle_torrserver }}
         run: |
           python3 native-launcher/checks/check_public_release.py --apk release-assets/gostex-android-arm64-*.apk
           if [[ "$BUNDLE_TORRSERVER" == true ]]; then
             python3 native-launcher/tools/release/package_torrserver.py verify-apk \
               --apk release-assets/gostex-android-arm64-*.apk \
-              --source-archive release-assets/TorrServer-MatriX.151-gostex.1-source.tar.gz
+              --source-archive release-assets/TorrServer-*-source.tar.gz
           else
             python3 native-launcher/tools/release/package_torrserver.py verify-external-apk \
               --apk release-assets/gostex-android-arm64-*.apk
@@ -197,7 +191,7 @@ jobs:
   publish:
     # Normal pushes only build and validate. Publishing updates the live feed,
     # so it requires a separate explicit workflow dispatch.
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish && !inputs.bundle_torrserver }}
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish }}
     needs: build
     runs-on: ubuntu-24.04
     steps:
@@ -206,12 +200,35 @@ jobs:
         with:
           name: release-android-arm64
           path: release-assets
-      - name: Block known private content in public APK
+      - name: Verify public APK, signed feed and matching TorrServer source
         run: |
           python3 native-launcher/checks/test_public_release.py
           python3 native-launcher/checks/check_public_release.py --apk release-assets/gostex-android-arm64-*.apk
-          python3 native-launcher/tools/release/package_torrserver.py verify-external-apk \
-            --apk release-assets/gostex-android-arm64-*.apk
+          python3 native-launcher/tools/release/package_torrserver.py verify-apk \
+            --apk release-assets/gostex-android-arm64-*.apk \
+            --source-archive release-assets/TorrServer-*-source.tar.gz
+          openssl dgst -sha256 -keyform DER \
+            -verify native-launcher/release-runtime/src/main/resources/gostex-release-public.der \
+            -signature release-assets/android-arm64.properties.sig release-assets/android-arm64.properties
+          python3 - <<'PY'
+          from hashlib import sha256
+          import os
+          from pathlib import Path
+          release = Path('release-assets')
+          number = int(os.environ['GITHUB_RUN_NUMBER'])
+          repo = os.environ['GITHUB_REPOSITORY']
+          version = f'0.33.{number}'
+          apk = release / f'gostex-android-arm64-{version}.apk'
+          lines = (release / 'android-arm64.properties').read_text(encoding='utf-8').splitlines()
+          expected = {
+              'schema.version': '1', 'platform': 'android-arm64',
+              'versionCode': str(100010 + number), 'versionName': version,
+              'url': f'https\\://github.com/{repo}/releases/download/build-{number}/{apk.name}',
+              'sha256': sha256(apk.read_bytes()).hexdigest(), 'size': str(apk.stat().st_size),
+          }
+          if len(lines) != len(expected) or dict(line.split('=', 1) for line in lines) != expected:
+              raise SystemExit('The signed Android feed does not describe this release APK')
+          PY
       - name: Preserve the current Linux channel unchanged
         env:
           GH_TOKEN: ${{ github.token }}
@@ -237,5 +254,7 @@ jobs:
           # but must never replace a newer update feed as the latest release.
           latest=false
           if (( 10#$GITHUB_RUN_NUMBER > 10#${previous_tag#build-} )); then latest=true; fi
-          printf '%s\n' 'GOSTEX Android TV update. The previous Linux release assets are retained unchanged.' '' 'Android uses system installation confirmation.' > "$RUNNER_TEMP/release-body.md"
+          printf '%s\n' 'GOSTEX Android TV update. The previous Linux release assets are retained unchanged.' \
+            '' 'Android uses system installation confirmation.' \
+            '' 'The corresponding source archive for the optional TorrServer engine is attached below.' > "$RUNNER_TEMP/release-body.md"
           gh release create "build-$GITHUB_RUN_NUMBER" release-assets/* --target "$GITHUB_SHA" --title "GOSTEX 0.33.$GITHUB_RUN_NUMBER" --notes-file "$RUNNER_TEMP/release-body.md" --latest="$latest"

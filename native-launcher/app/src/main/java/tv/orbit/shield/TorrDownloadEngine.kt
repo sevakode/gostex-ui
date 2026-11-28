@@ -63,6 +63,7 @@ internal object TorrDownloadEngine {
     private const val PROGRESS_NANOS = 500_000_000L
     private const val BUFFER_BYTES = 64 * 1024
     private const val PLAYBACK_TAIL_BYTES = 64 * 1024
+    private const val TORRENT_METADATA_TIMEOUT = "{\"error\":\"torrent connection timeout\"}"
 
     private class ClosedRangeUnavailable : IOException()
     internal data class PlaybackTail(val sourceUrl: String, val start: Long, val data: ByteArray, val etag: String)
@@ -125,8 +126,7 @@ internal object TorrDownloadEngine {
         }
         val range = if (offset > 0) "bytes=$offset-" else null
         return withTorrentResponse(url, readTimeoutMs, range, checkpoint.etag, authorize) { connection ->
-            val status = sourceIo { connection.responseCode }
-            if (status == 401 || status == 403) throw TorrSourceFailure("source_auth")
+            val status = torrentResponseStatus(connection)
             if (status != if (offset == 0L) 200 else 206) throw TorrSourceFailure("source_response")
             val encoding = connection.getHeaderField("Content-Encoding")
             if (encoding != null && !encoding.equals("identity", ignoreCase = true)) throw TorrSourceFailure("source_response")
@@ -177,8 +177,7 @@ internal object TorrDownloadEngine {
         end: Long,
         expectedEtag: String?,
     ): String {
-        val status = sourceIo { connection.responseCode }
-        if (status == 401 || status == 403) throw TorrSourceFailure("source_auth")
+        val status = torrentResponseStatus(connection)
         if (status !in setOf(200, 206)) throw TorrSourceFailure("source_response")
         fun header(name: String): String? = try {
             connection.singleDownloadHeader(name, HttpDownloadAdmissionError.RESPONSE)
@@ -195,6 +194,30 @@ internal object TorrDownloadEngine {
             throw TorrSourceFailure("source_response")
         }
         return requireNotNull(etag)
+    }
+
+    private fun torrentResponseStatus(connection: HttpURLConnection): Int {
+        val status = sourceIo { connection.responseCode }
+        when (status) {
+            401, 403 -> throw TorrSourceFailure("source_auth")
+            503 -> throw TorrSourceFailure("source_io")
+            500 -> if (isTorrentMetadataTimeout(connection)) throw TorrSourceFailure("source_timeout")
+        }
+        return status
+    }
+
+    private fun isTorrentMetadataTimeout(connection: HttpURLConnection): Boolean {
+        // TorrServe uses 500 for both its metadata timeout and unrelated errors.
+        val contentType = connection.contentType?.substringBefore(';')?.trim()
+        val encoding = connection.contentEncoding
+        if (!contentType.equals("application/json", ignoreCase = true) ||
+            encoding != null && !encoding.equals("identity", ignoreCase = true) ||
+            connection.contentLengthLong != TORRENT_METADATA_TIMEOUT.length.toLong()) return false
+        return try {
+            connection.errorStream?.use { input -> TORRENT_METADATA_TIMEOUT.all { input.read() == it.code } } == true
+        } catch (_: IOException) {
+            false
+        }
     }
 
     private fun fetchPlaybackTail(

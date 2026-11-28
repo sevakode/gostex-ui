@@ -16,14 +16,43 @@ BROKEN_SIZE = 18 * 1024 * 1024 + 123
 PLAY_TAIL = len(PLAY_DATA) - 64 * 1024
 RETRY_CUT = 256 * 1024
 play_requests = []
+status_requests = []
+timeout_body = b'{"error":"torrent connection timeout"}'
+metadata_timeout = (500, timeout_body, 'application/json; charset=utf-8', None)
+temporarily_unavailable = (503, b'', None, None)
+status_responses = {
+    '5': [metadata_timeout, temporarily_unavailable],
+    '6': [temporarily_unavailable, metadata_timeout],
+    '7': [(500, timeout_body.replace(b'timeout', b'failure'), 'application/json', None)],
+    '8': [(500, timeout_body, 'text/plain', None)],
+    '9': [(500, timeout_body, 'application/json', 'gzip')],
+    '10': [(500, timeout_body + b'\n', 'application/json', None)],
+}
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args): pass
     def do_GET(self):
         query = parse_qs(urlparse(self.path).query)
         assert urlparse(self.path).path == '/stream'
-        mode = {'2': 'g', '3': 'h', '4': 'i'}.get(query['index'][0], query['link'][0][-1])
+        index = query['index'][0]
+        range_header = self.headers.get('Range')
+        if index in status_responses:
+            status_requests.append((index, range_header, self.headers.get('If-Range')))
+            if status_responses[index]:
+                status, body, media_type, encoding = status_responses[index].pop(0)
+                self.send_response(status)
+                self.send_header('Content-Length', str(len(body)))
+                if media_type:
+                    self.send_header('Content-Type', media_type)
+                if encoding:
+                    self.send_header('Content-Encoding', encoding)
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            if index == '6':
+                self.growing_response('j', range_header)
+                return
+        mode = {'2': 'g', '3': 'h', '4': 'i'}.get(index, query['link'][0][-1])
         if mode in 'cdefghi0':
-            range_header = self.headers.get('Range')
             if mode != '0' or range_header and not range_header.endswith('-'):
                 self.growing_response(mode, range_header)
                 return
@@ -331,10 +360,60 @@ fun main(args: Array<String>) {
         }.exceptionOrNull()
         check(brokenSave is IOException && brokenSave !is TorrSourceFailure && beforeBrokenSave.offset == hardBytes && brokenSaveAttempts == 2)
         check(runCatching { TorrDownloadSource("invalid", 1, 1) }.isFailure)
+        checkRetryableStatus(path, file, port)
         checkGrowing(path, file, port)
         println("PASS: pause/resume, range/identity, crash tail, bounded checkpoint cadence, independent progress/space checks, source-tail recovery and sync/save failures")
       }
     } finally { Files.deleteIfExists(path) }
+}
+
+private fun checkRetryableStatus(path: java.nio.file.Path, file: RandomAccessFile, port: Int) {
+    val size = 1048576L
+    val durable = TorrDownloadCheckpoint(256 * 1024L, "\"original\"")
+    fun source(index: Int) = TorrDownloadSource("0".repeat(40), index, size)
+    fun expected(position: Int, growing: Boolean): Byte =
+        if (growing) (position xor (position shr 9) xor (position shr 16)).toByte() else position.toByte()
+    fun seed(growing: Boolean): ByteArray {
+        val prefix = ByteArray(durable.offset.toInt()) { expected(it, growing) }
+        file.setLength(0)
+        file.seek(0)
+        file.write(prefix)
+        return prefix
+    }
+    for (index in 5..6) {
+        val growing = index == 6
+        val prefix = seed(growing)
+        val readable: ((Long, Long) -> Unit)? = if (growing) { _, _ -> } else null
+        val reasons = if (growing) listOf("source_io", "source_timeout") else listOf("source_timeout", "source_io")
+        val retry = TorrDownloadRetry(durable.offset)
+        val target = ObservedTarget(file)
+        for ((attempt, reason) in reasons.withIndex()) {
+            val error = runCatching {
+                TorrDownloadEngine.transfer(source(index), target, durable, port, readable = readable,
+                    saveCheckpoint = { error("error response committed a checkpoint") })
+            }.exceptionOrNull()
+            check(error is TorrSourceFailure && error.reason == reason)
+            check(retry.delayAfterFailure(error.reason, durable.offset, enabled = true) == listOf(2000L, 5000L)[attempt])
+            check(target.syncs == 0 && target.truncates.isEmpty() && Files.readAllBytes(path).contentEquals(prefix))
+        }
+        var committed = durable
+        val completed = TorrDownloadEngine.transfer(source(index), target, durable, port,
+            readable = readable, saveCheckpoint = { committed = it })
+        check(completed == committed && completed.offset == size && completed.etag == durable.etag)
+        val actual = Files.readAllBytes(path)
+        check(actual.size.toLong() == size && actual.indices.all { actual[it] == expected(it, growing) })
+    }
+    val prefix = seed(false)
+    for (index in 7..10) {
+        val error = runCatching {
+            TorrDownloadEngine.transfer(source(index), TorrFileTarget(file), durable, port,
+                saveCheckpoint = { error("unexpected error response checkpoint") })
+        }.exceptionOrNull()
+        check(error is TorrSourceFailure && error.reason == "source_response")
+        check(TorrDownloadRetry(durable.offset).delayAfterFailure(error.reason, durable.offset, enabled = true) == null)
+        check(Files.readAllBytes(path).contentEquals(prefix))
+    }
+    println("PASS: transient TorrServe 500 and 503 resume exact sequential and closed ranges; other 500 responses stay terminal")
 }
 
 private fun checkGrowing(path: java.nio.file.Path, file: RandomAccessFile, port: Int) {
@@ -465,7 +544,7 @@ private fun checkGrowing(path: java.nio.file.Path, file: RandomAccessFile, port:
                     readable = { _, _ -> error("new worker unexpectedly changed coverage") },
                     playbackRetry = TorrDownloadEngine.PlaybackRetry())
             }.exceptionOrNull()
-            check(noCache is TorrSourceFailure && noCache.reason == "source_response")
+            check(noCache is TorrSourceFailure && noCache.reason == "source_io")
             check(retryTarget.syncs == 2 && Files.readAllBytes(path).contentEquals(beforeRetry))
         }
         if (mode == 'i') {
@@ -522,13 +601,18 @@ try:
         source = ROOT / 'native-launcher/app/src/main/java/tv/orbit/shield/TorrDownloadEngine.kt'
         result = subprocess.run([str(JAVA), '-cp', ':'.join(map(str, compiler)), 'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler',
             '-no-stdlib', '-no-reflect', '-classpath', cp, '-d', str(folder / 'classes'), str(source),
-            str(source.with_name('HttpDownloadAdmission.kt')), str(folder / 'Checks.kt')], capture_output=True, text=True)
+            str(source.with_name('HttpDownloadAdmission.kt')), str(source.with_name('TorrDownloadRetry.kt')),
+            str(folder / 'Checks.kt')], capture_output=True, text=True)
         if result.returncode: raise SystemExit(result.stderr)
         result = subprocess.run([str(JAVA), '-cp', f'{folder / "classes"}:{cp}', 'tv.orbit.shield.ChecksKt', str(server.server_port)], capture_output=True, text=True)
         print(result.stdout, end='')
         if result.returncode: raise SystemExit(result.stderr)
         tail = f'bytes={PLAY_TAIL}-{len(PLAY_DATA)-1}'
         prefix = f'bytes=0-{PLAY_TAIL-1}'
+        resumed_middle = f'bytes={RETRY_CUT}-{PLAY_TAIL - 1}'
+        assert status_requests == ([('5', f'bytes={RETRY_CUT}-', '"original"')] * 3 +
+                                   [('6', tail, '"original"')] * 3 + [('6', resumed_middle, '"original"')] +
+                                   [(str(index), f'bytes={RETRY_CUT}-', '"original"') for index in range(7, 11)])
         staged = [(range_header, tag) for mode, range_header, tag in play_requests if mode == '0']
         assert len(staged) == 12 and staged[:3] == [(tail, None), (prefix, '"original"'), (tail, '"original"')]
         resumed_prefix, resumed_tag = staged[3]
@@ -536,7 +620,6 @@ try:
         assert 0 < int(start) < PLAY_TAIL and int(end) == PLAY_TAIL-1 and resumed_tag == '"original"'
         assert staged[4:] == [(tail, None), (prefix, '"original"')] * 4
         assert [(range_header, tag) for mode, range_header, tag in play_requests if mode == 'c'] == [(tail, None), (None, None)]
-        resumed_middle = f'bytes={RETRY_CUT}-{PLAY_TAIL - 1}'
         assert [(header, tag) for mode, header, tag in play_requests if mode == 'g'] == [
             (tail, None), (prefix, '"original"'), (tail, '"original"'), (resumed_middle, '"original"'),
         ]

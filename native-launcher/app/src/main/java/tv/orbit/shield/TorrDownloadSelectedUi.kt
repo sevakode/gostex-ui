@@ -33,6 +33,7 @@ import kotlinx.coroutines.withContext
 @Composable @NonRestartableComposable
 internal fun TorrDownloadSelectedUi(
     activity: MainActivity,
+    backend: TorrBackend,
     current: TorrCatalogEntry,
     scope: CoroutineScope,
     fileFocus: FocusRequester,
@@ -57,14 +58,15 @@ internal fun TorrDownloadSelectedUi(
     var metadataRetryGeneration by metadataRetryGenerationState
     val journalLoading by journalLoadingState
     val journalFailed by journalFailedState
-    LaunchedEffect(current.hash, current.files.isEmpty()) { runCatching { fileFocus.requestFocus() } }
+    val external = backend == TorrBackend.EXTERNAL
+    LaunchedEffect(backend, current.hash, current.files.isEmpty()) { runCatching { fileFocus.requestFocus() } }
     SettingRow(tr(R.string.torr_download_back), modifier = Modifier.focusRequester(fileFocus), onClick = { leaveSelected() })
     Text(current.title, color = Color.White, fontSize = 16.sp)
     val coverId = remember(current.hash) { TorrentArtwork.id(current.hash) }
     val cover = activity.managedCovers[coverId]
     CoverArtwork(cover?.manual?.takeIf { it.isNotEmpty() } ?: cover?.original.orEmpty(), Modifier.width(180.dp).height(102.dp), fallbackTitle = current.title)
     SettingRow(tr(R.string.downloads_choose_cover), onClick = { activity.chooseCover(coverId) })
-    SettingRow(tr(R.string.movies_add_torrent_media), onClick = {
+    if (external) SettingRow(tr(R.string.movies_add_torrent_media), onClick = {
         activity.startActivity(android.content.Intent(activity, MovieLibraryActivity::class.java).apply {
             putExtra(MovieLibraryActivity.EXTRA_TORRENT_HASH, current.hash)
             putExtra(MovieLibraryActivity.EXTRA_TORRENT_TITLE, current.title)
@@ -82,9 +84,12 @@ internal fun TorrDownloadSelectedUi(
             busy = true
             scope.launch {
                 try {
-                    val snapshot = withContext(Dispatchers.IO) { TorrServerCatalog.get(current.hash) }
+                    val snapshot = withDownloadTorrServer(activity, backend) { port, authorize ->
+                        TorrServerCatalog.get(current.hash, port, authorize)
+                    }
                     if (selected?.hash == current.hash) selected = current.copy(downloadBytesPerSecond = snapshot.downloadBytesPerSecond, connectedSeeders = snapshot.connectedSeeders)
-                } catch (_: Exception) { activity.torrDownloadMessage = activity.getString(R.string.torr_download_failed) }
+                } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                catch (_: Exception) { activity.torrDownloadMessage = activity.getString(R.string.torr_download_failed) }
                 finally { busy = false }
             }
         }
@@ -96,7 +101,9 @@ internal fun TorrDownloadSelectedUi(
             busy = true
             scope.launch {
                 val linked = try {
-                    withContext(Dispatchers.IO) { linkedTorrentMovieCount(MovieLibraryStore.read(activity), current.hash) }
+                    if (external) withContext(Dispatchers.IO) {
+                        linkedTorrentMovieCount(MovieLibraryStore.read(activity), current.hash)
+                    } else 0
                 } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
                 catch (_: Exception) { null }
                 finally { busy = false }
@@ -113,12 +120,9 @@ internal fun TorrDownloadSelectedUi(
                     dialog.show()
                     return@launch
                 }
-                val extra = ""
-                val message = listOf(activity.getString(R.string.torr_remove_server_message), extra)
-                    .filter { it.isNotEmpty() }.joinToString("\n\n")
                 android.app.AlertDialog.Builder(activity)
                     .setTitle(R.string.torr_remove_server_title)
-                    .setMessage(message)
+                    .setMessage(R.string.torr_remove_server_message)
                     .setPositiveButton(R.string.torr_remove_server) { _, _ ->
                         if (!busy) {
                             busy = true
@@ -128,16 +132,20 @@ internal fun TorrDownloadSelectedUi(
                                 var removed = false
                                 try {
                                     if (journalLoading || journalFailed) throw IllegalStateException("Queue unavailable")
-                                    acquired = TorrDownloadStore.beginTorrentRemoval(activity, current.hash)
+                                    acquired = TorrDownloadStore.beginTorrentRemoval(activity, current.hash, backend)
                                     if (!acquired) activity.torrDownloadMessage = activity.getString(R.string.torr_remove_server_pending)
                                     else {
                                         // Reserve the media relationship without holding a lock across HTTP.
-                                        withContext(Dispatchers.IO + NonCancellable) {
+                                        if (external) withContext(Dispatchers.IO + NonCancellable) {
                                             mediaReserved = MovieLibraryStore.reserveTorrentRemoval(activity.applicationContext, current.hash)
                                         }
-                                        if (!mediaReserved) activity.torrDownloadMessage = activity.getString(R.string.torr_media_protected_message)
+                                        if (external && !mediaReserved) activity.torrDownloadMessage = activity.getString(R.string.torr_media_protected_message)
                                         else {
-                                            withContext(Dispatchers.IO + NonCancellable) { TorrServerCatalog.remove(current.hash) }
+                                            withContext(NonCancellable) {
+                                                withDownloadTorrServer(activity, backend) { port, authorize ->
+                                                    TorrServerCatalog.remove(current.hash, port, authorize)
+                                                }
+                                            }
                                             selected = null; chosenFiles = emptySet(); filePage = 0
                                             activity.torrDownloadMessage = activity.getString(R.string.torr_remove_server_done)
                                             removed = true
@@ -147,7 +155,7 @@ internal fun TorrDownloadSelectedUi(
                                 catch (_: Exception) { activity.torrDownloadMessage = activity.getString(R.string.torr_download_failed) }
                                 finally {
                                     if (mediaReserved) MovieLibraryStore.endTorrentRemoval(current.hash)
-                                    if (acquired) TorrDownloadStore.endTorrentRemoval(current.hash)
+                                    if (acquired) TorrDownloadStore.endTorrentRemoval(current.hash, backend)
                                     busy = false
                                 }
                                 if (removed) refresh()
@@ -168,7 +176,9 @@ internal fun TorrDownloadSelectedUi(
                 activity.torrDownloadMessage = ""
                 scope.launch {
                     try {
-                        val loaded = withContext(Dispatchers.IO) { TorrServerCatalog.loadFiles(current.hash) }
+                        val loaded = withDownloadTorrServer(activity, backend) { port, authorize ->
+                            TorrServerCatalog.loadFiles(current.hash, port, authorize = authorize)
+                        }
                         if (generation == metadataRetryGeneration && selected?.hash == current.hash) { selected = loaded; filePage = 0; chosenFiles = emptySet() }
                     } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
                     catch (_: TorrMetadataTimeout) {
@@ -186,10 +196,10 @@ internal fun TorrDownloadSelectedUi(
     } else {
         Text(tr(R.string.torr_download_choose_file), color = Color.LightGray, fontSize = 13.sp)
         if (chosenFiles.isNotEmpty()) SettingRow(tr(R.string.torr_download_selected, chosenFiles.size), onClick = {
-            if (!busy) activity.chooseTorrDestination(current, current.files.filter { it.id in chosenFiles })
+            if (!busy) activity.chooseTorrDestination(current, current.files.filter { it.id in chosenFiles }, backend)
         })
         if (current.files.size in 2..100) SettingRow(tr(R.string.torr_download_all, current.files.size), onClick = {
-            if (!busy) activity.chooseTorrDestination(current, current.files)
+            if (!busy) activity.chooseTorrDestination(current, current.files, backend)
         })
         current.files.drop(filePage * 20).take(20).forEach { file ->
             val checked = file.id in chosenFiles
@@ -197,7 +207,7 @@ internal fun TorrDownloadSelectedUi(
                 chosenFiles = if (checked) chosenFiles - file.id else chosenFiles + file.id
             })
             if (TorrPlayback.isVideo(file.path)) SettingRow(tr(R.string.torr_play_file), file.path, onClick = {
-                activity.prepareTorrPlayback(current.hash, file.id, file.size)
+                activity.playDownloadTorrent(current, file, backend)
             })
         }
         if (filePage > 0) SettingRow("‹", onClick = { filePage-- })

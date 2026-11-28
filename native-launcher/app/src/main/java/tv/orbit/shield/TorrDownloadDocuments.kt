@@ -61,7 +61,10 @@ internal object TorrDownloadDocuments {
             TorrDownloadStore.endDiscard(id)
         }
     }
-    @Synchronized fun enqueueAll(context: Context, tree: Uri, entry: TorrCatalogEntry, files: List<TorrCatalogFile>): List<TorrDownloadJob> {
+    @Synchronized fun enqueueAll(
+        context: Context, tree: Uri, entry: TorrCatalogEntry, files: List<TorrCatalogFile>,
+        backend: TorrBackend = TorrBackend.EXTERNAL,
+    ): List<TorrDownloadJob> {
         require(files.isNotEmpty() && files.size <= 100 && files.all { it in entry.files })
         require(files.map { it.id }.distinct().size == files.size)
         val paths = files.map { TorrDownloadPaths.components(it.path).joinToString("/").lowercase() }
@@ -81,7 +84,7 @@ internal object TorrDownloadDocuments {
         }
         val prepared = mutableListOf<TorrDownloadJob>()
         for (file in ordered) {
-            try { prepared += enqueue(context, tree, entry, file) }
+            try { prepared += enqueue(context, tree, entry, file, backend = backend) }
             catch (error: Exception) {
                 if (prepared.isNotEmpty()) throw TorrDownloadPartialBatch(prepared.size, error)
                 throw error
@@ -112,7 +115,10 @@ internal object TorrDownloadDocuments {
     }
 
     /** Creates a new uniquely named partial document; never opens or replaces an existing file. */
-    @Synchronized fun enqueue(context: Context, tree: Uri, entry: TorrCatalogEntry, file: TorrCatalogFile, prefetchMovieId: String = ""): TorrDownloadJob {
+    @Synchronized fun enqueue(
+        context: Context, tree: Uri, entry: TorrCatalogEntry, file: TorrCatalogFile,
+        prefetchMovieId: String = "", backend: TorrBackend = TorrBackend.EXTERNAL,
+    ): TorrDownloadJob {
         require(file in entry.files && file.size >= 0 && tree.scheme == "content")
         prepareTree(context, tree)
         val id = UUID.randomUUID().toString()
@@ -121,7 +127,7 @@ internal object TorrDownloadDocuments {
         val parentId = TorrDownloadGroups.parent(context, tree, entry, parts)
         return createPartial(context, tree, id, parentId, base) { document ->
             TorrDownloadJob(id, entry.hash, file.id, file.size, base, tree.toString(), document.toString(), base,
-                parentId = parentId, grouped = true, prefetchMovieId = prefetchMovieId)
+                parentId = parentId, grouped = true, prefetchMovieId = prefetchMovieId, backend = backend)
         }
     }
 

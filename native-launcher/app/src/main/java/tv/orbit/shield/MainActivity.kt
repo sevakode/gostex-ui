@@ -257,7 +257,12 @@ class MainActivity : ComponentActivity() {
     private sealed interface DownloadFolderRequest {
         data object ChangeDefault : DownloadFolderRequest
         data object ExpiredHttp : DownloadFolderRequest
-        class Torrent(val entry: TorrCatalogEntry, val files: List<TorrCatalogFile>) : DownloadFolderRequest
+        class Torrent(
+            val entry: TorrCatalogEntry,
+            val files: List<TorrCatalogFile>,
+            val backend: TorrBackend,
+            val playWhenReady: Boolean,
+        ) : DownloadFolderRequest
         class Http(val admission: HttpDownloadAdmissionResult, val name: String) : DownloadFolderRequest
     }
     private var pendingDownloadFolderRequest: DownloadFolderRequest? = null
@@ -265,10 +270,11 @@ class MainActivity : ComponentActivity() {
         if (uri != null) importTorrentUri(uri)
     }
     internal fun importTorrentUri(uri: Uri, openMedia: Boolean = false) {
+        val backend = if (openMedia) TorrBackend.EXTERNAL else TorrDownloadBackendOptions.read(this)
         if (!PortableMaintenance.running) importScope.launch {
             try {
-                val entry = withContext(Dispatchers.IO) {
-                    contentResolver.openInputStream(uri)?.use { TorrServerCatalog.upload(it) }
+                val entry = withDownloadTorrServer(this@MainActivity, backend) { port, authorize ->
+                    contentResolver.openInputStream(uri)?.use { TorrServerCatalog.upload(it, port, authorize) }
                         ?: throw java.io.IOException("Cannot open torrent")
                 }
                 onTorrentImported(entry, openMedia)
@@ -280,9 +286,12 @@ class MainActivity : ComponentActivity() {
         val magnet = uri.toString()
         if (PortableMaintenance.running || !MovieLibraryStore.validSource(magnet) ||
             !uri.scheme.equals("magnet", ignoreCase = true) || magnet.contains('\r') || magnet.contains('\n')) return
+        val backend = if (openMedia) TorrBackend.EXTERNAL else TorrDownloadBackendOptions.read(this)
         importScope.launch {
             try {
-                val entry = withContext(Dispatchers.IO) { TorrServerCatalog.addMagnet(magnet) }
+                val entry = withDownloadTorrServer(this@MainActivity, backend) { port, authorize ->
+                    TorrServerCatalog.addMagnet(magnet, port, authorize)
+                }
                 onTorrentImported(entry, openMedia)
             } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
             catch (_: Exception) { torrDownloadMessage = getString(R.string.torr_download_failed) }
@@ -304,20 +313,41 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    internal fun prepareTorrPlayback(hash: String, fileId: Int, fileSize: Long, startPreload: Boolean = true) {
+    internal fun playDownloadTorrent(entry: TorrCatalogEntry, file: TorrCatalogFile, backend: TorrBackend) {
+        if (PortableMaintenance.running) return
+        if (backend == TorrBackend.EXTERNAL) {
+            prepareTorrPlayback(entry.hash, file.id, file.size)
+            return
+        }
+        val job = TorrPreparationDialog.matchingDownload(this, entry.hash, file.id, file.size, backend)
+        if (job != null) playTorrentJob(job)
+        else chooseTorrDestination(entry, listOf(file), backend, playWhenReady = true)
+    }
+
+    internal fun playTorrentJob(job: TorrDownloadJob) {
         if (PortableMaintenance.running) return
         torrentPlaybackDialog?.dismiss()
         var dialog: android.app.AlertDialog? = null
+        dialog = TorrPreparationDialog.showGrowing(this, job, onOpen = { uri ->
+            videoPlayer.open(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "video/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
+                onError = { torrDownloadMessage = getString(R.string.torr_play_failed) },
+                resumeIdentity = TorrPlayback.url(job.hash, job.index),
+                askResume = true,
+                onClosed = { TorrGrowingVideo.close(this, uri) })
+        }, onDismiss = { if (torrentPlaybackDialog === dialog) torrentPlaybackDialog = null })
+        torrentPlaybackDialog = dialog
+    }
+
+    internal fun prepareTorrPlayback(hash: String, fileId: Int, fileSize: Long, startPreload: Boolean = true) {
+        if (PortableMaintenance.running) return
         val local = TorrPreparationDialog.matchingDownload(this, hash, fileId, fileSize)
         if (local != null) {
-            dialog = TorrPreparationDialog.showGrowing(this, local, onOpen = { uri ->
-                videoPlayer.open(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "video/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
-                    onError = { torrDownloadMessage = getString(R.string.torr_play_failed) },
-                    resumeIdentity = TorrPlayback.url(hash, fileId),
-                    askResume = true,
-                    onClosed = { TorrGrowingVideo.close(this, uri) })
-            }, onDismiss = { if (torrentPlaybackDialog === dialog) torrentPlaybackDialog = null })
-        } else dialog = TorrPreparationDialog.show(this, hash, fileId, onOpen = {
+            playTorrentJob(local)
+            return
+        }
+        torrentPlaybackDialog?.dismiss()
+        var dialog: android.app.AlertDialog? = null
+        dialog = TorrPreparationDialog.show(this, hash, fileId, onOpen = {
             runCatching {
                 val url = Uri.parse(TorrPlayback.url(hash, fileId))
                 videoPlayer.open(Intent(Intent.ACTION_VIEW).setDataAndType(url, "video/*"),
@@ -391,19 +421,25 @@ class MainActivity : ComponentActivity() {
                 contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
                 if (!getSharedPreferences("orbit", MODE_PRIVATE).edit().putString("downloads.folder", uri.toString()).commit()) throw java.io.IOException("Cannot save folder")
                 torrDownloadFolder = uri.toString()
-                if (request is DownloadFolderRequest.Torrent) enqueueTorrDownload(uri, request.entry, request.files)
+                if (request is DownloadFolderRequest.Torrent) enqueueTorrDownload(uri, request)
             } catch (_: Exception) { torrDownloadMessage = getString(R.string.torr_download_failed) }
         }
     }
-    private fun enqueueTorrDownload(uri: Uri, entry: TorrCatalogEntry, files: List<TorrCatalogFile>) {
+    private fun enqueueTorrDownload(uri: Uri, request: DownloadFolderRequest.Torrent) {
         if (torrPreparing) return
         torrPreparing = true
         torrDownloadMessage = getString(R.string.torr_download_preparing)
         importScope.launch {
             try {
-                val jobs = withContext(Dispatchers.IO) { TorrDownloadDocuments.enqueueAll(this@MainActivity, uri, entry, files) }
+                val jobs = withContext(Dispatchers.IO) {
+                    TorrDownloadDocuments.enqueueAll(this@MainActivity, uri, request.entry, request.files, request.backend)
+                }
                 startTorrDownloads(jobs.map { it.id })
                 torrDownloadMessage = getString(R.string.torr_download_added)
+                if (request.playWhenReady && !isFinishing && !isDestroyed &&
+                    lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
+                    jobs.singleOrNull()?.let(::playTorrentJob)
+                }
             } catch (error: TorrDownloadPartialBatch) {
                 torrDownloadMessage = getString(R.string.torr_download_partial_batch, error.prepared)
             } catch (_: TorrDownloadDestinationExists) {
@@ -474,12 +510,18 @@ class MainActivity : ComponentActivity() {
         torrDownloadMessage = ""
         if (!launchDocumentPicker(Intent.ACTION_OPEN_DOCUMENT, "*/*") { torrFilePicker.launch(arrayOf("application/x-bittorrent", "application/octet-stream", "*/*")) }) torrDownloadMessage = getString(R.string.document_picker_unavailable)
     }
-    internal fun chooseTorrDestination(entry: TorrCatalogEntry, files: List<TorrCatalogFile>) {
-        if (torrPreparing || pendingDownloadFolderRequest != null) return
+    internal fun chooseTorrDestination(
+        entry: TorrCatalogEntry,
+        files: List<TorrCatalogFile>,
+        backend: TorrBackend = TorrBackend.EXTERNAL,
+        playWhenReady: Boolean = false,
+    ) {
+        if (torrPreparing || pendingDownloadFolderRequest != null || PortableMaintenance.running) return
         torrDownloadMessage = ""
+        val request = DownloadFolderRequest.Torrent(entry, files, backend, playWhenReady)
         val existing = grantedDownloadFolder()
-        if (existing != null) enqueueTorrDownload(existing, entry, files)
-        else requestDownloadFolder(DownloadFolderRequest.Torrent(entry, files))
+        if (existing != null) enqueueTorrDownload(existing, request)
+        else requestDownloadFolder(request)
     }
     private fun grantedDownloadFolder(): Uri? = runCatching {
         val existing = Uri.parse(torrDownloadFolder)
@@ -2297,6 +2339,7 @@ private fun settingsTitle(section: String): Int = when {
             } else if (section == "services") {
                 SettingRow(tr(R.string.app_catalog_title), tr(R.string.app_catalog_summary), rowFocus("appCatalog"), onClick = { onSection("appCatalog") })
                 VlcGostexInstallSetting(activity, rowFocus("vlcGostex"))
+                TorrDownloadBackendSetting(activity, rowFocus("torrBackend"))
                 TorrServerStatusSetting(rowFocus("torrServer"))
                 TorrServeInstallSetting(activity, rowFocus("torrServeInstall"))
                 ReVancedInstallSetting(activity, rowFocus("revancedManager"))

@@ -48,7 +48,8 @@ fun main(args: Array<String>) {
     if (args[0] == "reload") {
         TorrDownloadStore.recover(ctx)
         val jobs = TorrDownloadStore.jobs.value
-        check(jobs.size == 7 && jobs.first().hash == legacyHash && jobs.first().http == null)
+        check(jobs.size == 7 && jobs.first().hash == legacyHash && jobs.first().http == null &&
+            jobs.first().backend == TorrBackend.EXTERNAL)
         check(row(ACTIVE_ID) == pending.copy(offset = 17, etag = tag, state = "paused"))
         check(row(DONE_ID) == finalize.copy(offset = 1024, etag = tag, state = "done", document = "$TREE/document/done", http = finalize.http!!.copy(url = null)))
         check(!encode(row(DONE_ID)).contains("finish-fixture") && !encode(row(DONE_ID)).contains("example.invalid"))
@@ -82,11 +83,12 @@ fun main(args: Array<String>) {
         val failed = torrent("10").copy(state = "error", error = "storage")
         val prefetch = torrent("11").copy(state = "queued", prefetchMovieId = "movie:one")
         val noValidator = torrent("12").copy(offset = 1, state = "running")
+        val bundled = torrent("13").copy(offset = 31, etag = tag, state = "running", backend = TorrBackend.BUNDLED)
         val finalizing = finalize.copy(state = "finalizing", offset = finalize.total, etag = tag)
         if (args[0] == "resume-create") {
             check(!TorrDownloadResumeOptions.read(ctx))
             TorrDownloadResumeOptions.write(ctx, true)
-            listOf(interruptedHttp, interruptedTorrent, manuallyPaused, failed, prefetch, noValidator, finalizing,
+            listOf(interruptedHttp, interruptedTorrent, manuallyPaused, failed, prefetch, noValidator, bundled, finalizing,
                 restart.copy(state = "running")).forEach { TorrDownloadStore.add(ctx, it) }
             TorrDownloadStore.add(ctx, sessionJob, admitted)
             TorrDownloadStore.queue(ctx, listOf(SESSION_ID))
@@ -99,14 +101,16 @@ fun main(args: Array<String>) {
         check(row(manuallyPaused.id) == manuallyPaused && row(failed.id) == failed)
         check(row(prefetch.id) == prefetch.copy(state = "paused"))
         check(row(noValidator.id) == noValidator.copy(state = "paused"))
+        check(row(bundled.id) == bundled.copy(state = "queued"))
         check(row(finalizing.id) == finalizing.copy(state = "error", error = "finalizing"))
         check(row(RESTART_ID) == restart && row(SESSION_ID) == sessionJob)
         check(TorrDownloadStore.claimWorker(ctx, legacy.id))
         val recoveredIds = TorrDownloadStore.takeRecoveredQueue()
-        check(recoveredIds == listOf(ACTIVE_ID))
+        check(recoveredIds == listOf(ACTIVE_ID, bundled.id))
         TorrDownloadStore.pauseRecovered(ctx, recoveredIds + legacy.id)
         check(row(ACTIVE_ID) == interruptedHttp.copy(state = "paused", error = ""))
         check(row(legacy.id) == interruptedTorrent)
+        check(row(bundled.id) == bundled.copy(state = "paused"))
         TorrDownloadStore.recover(ctx)
         check(TorrDownloadStore.takeRecoveredQueue().isEmpty())
         println("PASS: opt-in cold recovery queues resumable work once, preserves checkpoints and excludes manual pauses, errors, unsafe or claimed work")
@@ -114,11 +118,27 @@ fun main(args: Array<String>) {
     }
 
     val legacyWire = JSONObject(encode(legacy))
-    check(legacyWire.getString("hash") == legacyHash && legacyWire.getInt("index") == 3 && !legacyWire.has("http"))
+    check(legacyWire.getString("hash") == legacyHash && legacyWire.getInt("index") == 3 &&
+        !legacyWire.has("http") && !legacyWire.has("torrent"))
     check(TorrDownloadJournalCodec.readLegacy(JSONArray().put(legacyWire).toString(), "[]") == listOf(legacy))
+    val bundled = legacy.copy(backend = TorrBackend.BUNDLED)
+    val bundledWire = JSONObject(encode(bundled))
+    check(!bundledWire.has("hash") && !bundledWire.has("index"))
+    check(bundledWire.getJSONObject("torrent").getString("backend") == "bundled")
+    check(TorrDownloadJournalCodec.decode(bundledWire.toString()) == bundled)
+    check(runCatching { TorrDownloadJournalCodec.readLegacy(JSONArray().put(bundledWire).toString(), "[]") }.isFailure)
+    fun rejectsBundled(change: JSONObject.() -> Unit) {
+        check(runCatching { TorrDownloadJournalCodec.decode(JSONObject(bundledWire.toString()).apply(change).toString()) }.isFailure)
+    }
+    rejectsBundled { put("hash", legacyHash) }
+    rejectsBundled { put("torrent", JSONObject.NULL) }
+    rejectsBundled { getJSONObject("torrent").put("backend", "unknown") }
+    rejectsBundled { getJSONObject("torrent").put("backend", "external") }
+    rejectsBundled { getJSONObject("torrent").remove("backend") }
+    rejectsBundled { getJSONObject("torrent").put("index", "3") }
 
     val httpWire = JSONObject(encode(pending))
-    check(!httpWire.has("hash") && !httpWire.has("index")) // Old readers require both; can't mistake this for a torrent.
+    check(!httpWire.has("hash") && !httpWire.has("index") && !httpWire.has("torrent"))
     check(httpWire.getJSONObject("http").let { it.getString("url") == FILE && it.getString("expectedEtag") == tag && !it.has("restartOnly") })
     check(TorrDownloadJournalCodec.decode(httpWire.toString()) == pending)
     check("private-fixture" !in pending.toString() && "private-fixture" !in pending.copy(etag = tag).toString())
@@ -133,6 +153,8 @@ fun main(args: Array<String>) {
     }
     rejects { put("hash", "") }
     rejects { put("index", 0) }
+    rejects { put("torrent", bundledWire.getJSONObject("torrent")) }
+    check(runCatching { TorrDownloadJournalCodec.validate(listOf(pending.copy(backend = TorrBackend.BUNDLED))) }.isFailure)
     rejects { put("http", JSONObject.NULL) }
     rejects { put("http", FILE) }
     rejects { put("unexpected", FILE) }

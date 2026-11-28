@@ -21,14 +21,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Text
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 /** TorrServer entries below the queue. Part of [TorrDownloadUi] without its own restart scope. */
 @Composable @NonRestartableComposable
 internal fun TorrDownloadCatalogUi(
     activity: MainActivity,
+    backend: TorrBackend,
     scope: CoroutineScope,
     entriesState: State<List<TorrCatalogEntry>>,
     linkedHashesState: State<Set<String>?>,
@@ -60,16 +59,20 @@ internal fun TorrDownloadCatalogUi(
         SettingRow(tr(R.string.torr_download_refresh), if (busy) tr(R.string.torr_download_loading) else "", modifier = Modifier.width(150.dp), onClick = { refresh() })
     }
     if (busy) Text(tr(R.string.torr_download_loading), color = Color.LightGray, fontSize = 13.sp)
-    val visibleEntries = remember(entries, linkedHashes, showMediaTorrents, linkCheckFailed) {
-        if (showMediaTorrents || linkCheckFailed) entries
-        else if (linkedHashes == null) emptyList()
-        else entries.filterNot { it.hash.lowercase(java.util.Locale.ROOT) in linkedHashes!! }
+    val external = backend == TorrBackend.EXTERNAL
+    val filterMedia = external && !showMediaTorrents && !linkCheckFailed
+    val waitingForMedia = filterMedia && linkedHashes == null
+    val visibleEntries = remember(entries, linkedHashes, filterMedia) {
+        val hidden = linkedHashes
+        if (!filterMedia) entries
+        else if (hidden == null) emptyList()
+        else entries.filterNot { it.hash.lowercase(java.util.Locale.ROOT) in hidden }
     }
     LaunchedEffect(visibleEntries.size) { page = page.coerceAtMost(((visibleEntries.size - 1).coerceAtLeast(0)) / 20) }
-    if (linkCheckFailed) Text(tr(R.string.torr_media_check_failed), color = Color.LightGray, fontSize = 12.sp)
-    if (linkedHashes == null && !linkCheckFailed && !showMediaTorrents) Text(tr(R.string.torr_download_loading), color = Color.LightGray, fontSize = 13.sp)
-    if (visibleEntries.isEmpty() && !busy && !failed && (linkedHashes != null || linkCheckFailed || showMediaTorrents)) Text(
-        tr(if (entries.isNotEmpty() && linkedHashes != null && !showMediaTorrents) R.string.torr_media_all_hidden else R.string.torr_download_empty),
+    if (external && linkCheckFailed) Text(tr(R.string.torr_media_check_failed), color = Color.LightGray, fontSize = 12.sp)
+    if (waitingForMedia) Text(tr(R.string.torr_download_loading), color = Color.LightGray, fontSize = 13.sp)
+    if (visibleEntries.isEmpty() && !busy && !failed && !waitingForMedia) Text(
+        tr(if (entries.isNotEmpty()) R.string.torr_media_all_hidden else R.string.torr_download_empty),
         color = Color.LightGray, fontSize = 13.sp)
     visibleEntries.drop(page * 20).take(20).forEach { entry ->
         Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
@@ -86,7 +89,13 @@ internal fun TorrDownloadCatalogUi(
                 preparingHash = entry.hash
                 activity.torrDownloadMessage = ""
                 scope.launch {
-                    try { selected = withContext(Dispatchers.IO) { TorrServerCatalog.loadFiles(entry.hash) }; filePage = 0; chosenFiles = emptySet() }
+                    try {
+                        selected = withDownloadTorrServer(activity, backend) { port, authorize ->
+                            TorrServerCatalog.loadFiles(entry.hash, port, authorize = authorize)
+                        }
+                        filePage = 0
+                        chosenFiles = emptySet()
+                    }
                     catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
                     catch (_: TorrMetadataTimeout) {
                         selected = entry; activity.torrDownloadMessage = activity.getString(R.string.movies_torrent_timeout)
@@ -98,13 +107,15 @@ internal fun TorrDownloadCatalogUi(
                 }
             }
         })
-        Spacer(Modifier.width(8.dp))
-        CompactIconButton(CompactIcon.Add, tr(R.string.movies_add_torrent_media), enabled = !busy, onClick = {
-            activity.startActivity(android.content.Intent(activity, MovieLibraryActivity::class.java).apply {
-                putExtra(MovieLibraryActivity.EXTRA_TORRENT_HASH, entry.hash)
-                putExtra(MovieLibraryActivity.EXTRA_TORRENT_TITLE, entry.title)
+        if (external) {
+            Spacer(Modifier.width(8.dp))
+            CompactIconButton(CompactIcon.Add, tr(R.string.movies_add_torrent_media), enabled = !busy, onClick = {
+                activity.startActivity(android.content.Intent(activity, MovieLibraryActivity::class.java).apply {
+                    putExtra(MovieLibraryActivity.EXTRA_TORRENT_HASH, entry.hash)
+                    putExtra(MovieLibraryActivity.EXTRA_TORRENT_TITLE, entry.title)
+                })
             })
-        })
+        }
         }
     }
     if (page > 0) SettingRow("‹", onClick = { page-- })

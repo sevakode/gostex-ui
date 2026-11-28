@@ -20,4 +20,8 @@
     <string name="torr_install_cancelled">Installation canceled.</string>
     <string name="torr_install_incomplete">TorrServe is still unavailable.</string>
     <string name="torr_install_failed">Could not download, verify or open the installer. Check the connection and try again.</string>
+    <string name="torr_backend_title">Torrent engine for downloads</string>
+    <string name="torr_backend_external">External TorrServe</string>
+    <string name="torr_backend_bundled">Built into GOSTEX</string>
+    <string name="torr_backend_unavailable">Built-in engine unavailable</string>
 </resources>

@@ -36,20 +36,20 @@ internal object TorrServerCatalog {
     private const val MAX_FILES = 5000
     private val HASH = Regex("[0-9a-fA-F]{40}")
 
-    fun list(port: Int = 8090): List<TorrCatalogEntry> {
-        val data = request(port, "/torrents", "application/json", "{\"action\":\"list\"}".toByteArray())
+    fun list(port: Int = 8090, authorize: ((HttpURLConnection) -> Unit)? = null): List<TorrCatalogEntry> {
+        val data = request(port, "/torrents", "application/json", "{\"action\":\"list\"}".toByteArray(), authorize = authorize)
         val array = JSONArray(data)
         if (array.length() > MAX_ITEMS) throw IOException("Too many torrents")
         return (0 until array.length()).map { parseEntry(array.getJSONObject(it)) }
     }
 
-    fun get(hash: String, port: Int = 8090): TorrCatalogEntry {
+    fun get(hash: String, port: Int = 8090, authorize: ((HttpURLConnection) -> Unit)? = null): TorrCatalogEntry {
         require(HASH.matches(hash))
         val body = JSONObject().put("action", "get").put("hash", hash).toString().toByteArray()
-        val data = try { request(port, "/torrents", "application/json", body) }
+        val data = try { request(port, "/torrents", "application/json", body, authorize = authorize) }
         catch (missing: TorrHttpNotFound) {
             // Verify that the catalog endpoint itself works before claiming a missing entry.
-            val entries = list(port)
+            val entries = list(port, authorize)
             if (entries.none { it.hash.equals(hash, ignoreCase = true) }) throw TorrEntryMissing()
             throw IOException("Server could not retrieve a listed torrent", missing)
         }
@@ -69,14 +69,14 @@ internal object TorrServerCatalog {
     }
 
     /** Removes only the server entry; downloaded documents are never touched here. */
-    fun remove(hash: String, port: Int = 8090) {
+    fun remove(hash: String, port: Int = 8090, authorize: ((HttpURLConnection) -> Unit)? = null) {
         require(HASH.matches(hash))
         val body = JSONObject().put("action", "rem").put("hash", hash).toString().toByteArray()
-        request(port, "/torrents", "application/json", body)
+        request(port, "/torrents", "application/json", body, authorize = authorize)
     }
 
     /** Explicitly opens the torrent to obtain metadata; can contact peers. */
-    fun loadFiles(hash: String, port: Int = 8090, readTimeoutMs: Int = 45000): TorrCatalogEntry {
+    fun loadFiles(hash: String, port: Int = 8090, readTimeoutMs: Int = 45000, authorize: ((HttpURLConnection) -> Unit)? = null): TorrCatalogEntry {
         require(HASH.matches(hash) && port in 1..65535 && readTimeoutMs in 1..120000)
         val connection = URL("http://127.0.0.1:$port/stream?link=$hash&stat=1").openConnection(Proxy.NO_PROXY) as HttpURLConnection
         try {
@@ -84,6 +84,7 @@ internal object TorrServerCatalog {
             connection.readTimeout = readTimeoutMs
             connection.instanceFollowRedirects = false
             connection.useCaches = false
+            authorize?.invoke(connection)
             if (connection.responseCode != 200) throw IOException("Cannot obtain torrent metadata")
             if (connection.contentLengthLong > MAX_RESPONSE) throw IOException("Server response too large")
             return parseEntry(JSONObject(connection.inputStream.use { String(readLimited(it, MAX_RESPONSE), Charsets.UTF_8) })).also {
@@ -178,10 +179,10 @@ internal object TorrServerCatalog {
         } catch (_: IOException) { false }
     }
 
-    fun addMagnet(magnet: String, port: Int = 8090): TorrCatalogEntry {
+    fun addMagnet(magnet: String, port: Int = 8090, authorize: ((HttpURLConnection) -> Unit)? = null): TorrCatalogEntry {
         require(magnet.length <= 8192 && magnet.startsWith("magnet:?", ignoreCase = true))
         require(!magnet.contains('\r') && !magnet.contains('\n'))
-        return addLink(magnet, port)
+        return addLink(magnet, port, authorize)
     }
 
     /** Called only after explicit user action; hash alone does not preserve private trackers. */
@@ -212,12 +213,12 @@ internal object TorrServerCatalog {
         return addLink(value, port)
     }
 
-    private fun addLink(link: String, port: Int): TorrCatalogEntry {
+    private fun addLink(link: String, port: Int, authorize: ((HttpURLConnection) -> Unit)? = null): TorrCatalogEntry {
         val body = JSONObject().put("action", "add").put("link", link).put("save_to_db", true).toString().toByteArray()
-        return parseEntry(JSONObject(request(port, "/torrents", "application/json", body)))
+        return parseEntry(JSONObject(request(port, "/torrents", "application/json", body, authorize = authorize)))
     }
 
-    fun upload(input: InputStream, port: Int = 8090): TorrCatalogEntry {
+    fun upload(input: InputStream, port: Int = 8090, authorize: ((HttpURLConnection) -> Unit)? = null): TorrCatalogEntry {
         val torrent = readLimited(input, MAX_TORRENT)
         if (torrent.isEmpty()) throw IOException("Empty torrent")
         val boundary = "gostex-" + UUID.randomUUID().toString()
@@ -227,7 +228,7 @@ internal object TorrServerCatalog {
         line("--$boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"upload.torrent\"\r\nContent-Type: application/x-bittorrent\r\n\r\n")
         out.write(torrent)
         line("\r\n--$boundary--\r\n")
-        val response = request(port, "/torrent/upload", "multipart/form-data; boundary=$boundary", out.toByteArray()).trim()
+        val response = request(port, "/torrent/upload", "multipart/form-data; boundary=$boundary", out.toByteArray(), authorize = authorize).trim()
         val obj = if (response.startsWith("[")) JSONArray(response).getJSONObject(0) else JSONObject(response)
         return parseEntry(obj)
     }
@@ -261,7 +262,8 @@ internal object TorrServerCatalog {
         return TorrCatalogEntry(hash, title, entries, rate, seeds, cached, preload, state)
     }
 
-    private fun request(port: Int, path: String, type: String, body: ByteArray, timeoutMs: Int = 30000): String {
+    private fun request(port: Int, path: String, type: String, body: ByteArray, timeoutMs: Int = 30000,
+                        authorize: ((HttpURLConnection) -> Unit)? = null): String {
         require(port in 1..65535)
         val connection = URL("http://127.0.0.1:$port$path").openConnection(Proxy.NO_PROXY) as HttpURLConnection
         try {
@@ -272,6 +274,7 @@ internal object TorrServerCatalog {
             connection.requestMethod = "POST"
             connection.doOutput = true
             connection.setRequestProperty("Content-Type", type)
+            authorize?.invoke(connection)
             connection.setFixedLengthStreamingMode(body.size)
             connection.outputStream.use { it.write(body) }
             val status = connection.responseCode

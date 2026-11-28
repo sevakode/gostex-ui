@@ -39,6 +39,15 @@ fun main(args: Array<String>) {
  check(TorrDownloadStore.beginTorrentRemoval(ctx,a.uppercase()))
  check(!TorrDownloadStore.beginTorrentRemoval(ctx,a))
  check(runCatching { TorrDownloadStore.add(ctx,job(a)) }.isFailure)
+ val bundled=job(a).copy(backend=TorrBackend.BUNDLED)
+ TorrDownloadStore.add(ctx,bundled)
+ check(!TorrDownloadStore.beginTorrentRemoval(ctx,a,TorrBackend.BUNDLED))
+ check(runCatching { TorrDownloadStore.update(ctx,bundled.id) { it.copy(backend=TorrBackend.EXTERNAL) } }.isFailure)
+ check(TorrDownloadStore.jobs.value.single { it.id==bundled.id }==bundled)
+ TorrDownloadStore.removeRecord(ctx,bundled.id)
+ check(TorrDownloadStore.beginTorrentRemoval(ctx,a,TorrBackend.BUNDLED))
+ TorrDownloadStore.endTorrentRemoval(a,TorrBackend.BUNDLED)
+ check(!TorrDownloadStore.beginTorrentRemoval(ctx,a))
  TorrDownloadStore.queue(ctx,listOf(pending.id))
  check(TorrDownloadStore.jobs.value.single { it.id==pending.id }.state=="queued")
  TorrDownloadStore.update(ctx,pending.id) { it.copy(state="paused") }
@@ -86,7 +95,7 @@ fun main(args: Array<String>) {
    if (removed.get()) TorrDownloadStore.endTorrentRemoval(hash) else TorrDownloadStore.removeRecord(ctx,candidate.id)
  }
  check(TorrDownloadStore.jobs.value.single().id==finished.id)
- println("PASS: active worker protection, 100 queue/discard races and 100 add/torrent-removal races")
+ println("PASS: active worker protection, engine-scoped removal, 100 queue/discard races and 100 add/torrent-removal races")
 }
 '''
 with tempfile.TemporaryDirectory(prefix='gostex-store-race-') as td:

@@ -174,12 +174,24 @@ internal class TorrDownloadService : Service() {
                                             val readable: ((Long, Long) -> Unit)? = if (growing) { prefix, tail ->
                                                 TorrGrowingVideo.update(job, prefix, tail)
                                             } else null
-                                            if (http == null) TorrDownloadEngine.transfer(
-                                                TorrDownloadSource(job.hash, job.index, job.total), target, checkpoint,
-                                                cancelled = cancelled, saveCheckpoint = save, spaceAllowance = space,
-                                                beforeWrite = beforeWrite, reportProgress = progress, readable = readable,
-                                                playbackRetry = playbackRetry,
-                                            ) else TorrDownloadEngine.transfer(
+                                            if (http == null) {
+                                                val lease = if (job.backend == TorrBackend.BUNDLED) {
+                                                    try { ManagedTorrServer.acquire(this@TorrDownloadService) }
+                                                    catch (_: java.io.IOException) {
+                                                        if (cancelled()) throw kotlinx.coroutines.CancellationException()
+                                                        throw TorrSourceFailure("source_connect")
+                                                    }
+                                                } else null
+                                                lease.use { server ->
+                                                    TorrDownloadEngine.transfer(
+                                                        TorrDownloadSource(job.hash, job.index, job.total), target, checkpoint,
+                                                        port = server?.port ?: 8090,
+                                                        cancelled = cancelled, saveCheckpoint = save, spaceAllowance = space,
+                                                        beforeWrite = beforeWrite, reportProgress = progress, readable = readable,
+                                                        playbackRetry = playbackRetry, authorize = server?.let { it::authorize },
+                                                    )
+                                                }
+                                            } else TorrDownloadEngine.transfer(
                                                 http, job.total, target, checkpoint, cancelled = cancelled,
                                                 saveCheckpoint = save, spaceAllowance = space, beforeWrite = beforeWrite,
                                                 reportProgress = progress, abort = transfer.http,

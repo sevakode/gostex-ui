@@ -19,6 +19,7 @@ internal data class TorrDownloadJob(
     val parentId: String = "", val grouped: Boolean = false,
     val prefetchMovieId: String = "",
     val http: HttpDownloadOrigin? = null,
+    val backend: TorrBackend = TorrBackend.EXTERNAL,
 ) {
     val requiresHttpRestart: Boolean get() = http != null && http.expectedEtag == null && offset > 0 && offset < total
     val requiresHttpSession: Boolean get() = http?.sessionBound == true && offset < total
@@ -27,19 +28,25 @@ internal data class TorrDownloadJob(
     override fun toString(): String = "TorrDownloadJob(id=$id, state=$state, offset=$offset, total=$total)"
 }
 
+internal enum class TorrBackend(val wireName: String) {
+    EXTERNAL("external"),
+    BUNDLED("bundled"),
+}
+
 /** Download records are durable operational state, not a second settings store. */
 internal object TorrDownloadStore {
     private const val MAX_ACTIVE_JOBS = TorrDownloadJournalCodec.MAX_ACTIVE_JOBS
     private const val MAX_RECORDS = TorrDownloadJournalCodec.MAX_RECORDS
     private const val SESSION_LIFETIME_NANOS = 30L * 60 * 1_000_000_000
     private class SessionGrant(val session: HttpDownloadSession, val createdAt: Long = System.nanoTime())
+    private data class TorrentKey(val backend: TorrBackend, val normalizedHash: String)
     private var journal: TorrDownloadJournal? = null
     private val mutable = MutableStateFlow<List<TorrDownloadJob>>(emptyList())
     val jobs: StateFlow<List<TorrDownloadJob>> = mutable
     private var initialized = false
     private var recovered = false
     private var recoveredQueue = emptySet<String>()
-    private val removingTorrents = mutableSetOf<String>()
+    private val removingTorrents = mutableSetOf<TorrentKey>()
     private val activeJobs = mutableSetOf<String>()
     private val discardingJobs = mutableSetOf<String>()
     private val sessions = ConcurrentHashMap<String, SessionGrant>()
@@ -85,17 +92,22 @@ internal object TorrDownloadStore {
 
     @Synchronized fun endDiscard(id: String) { discardingJobs.remove(id) }
 
-    /** Reserve the hash while a confirmed removal is in flight, without holding the store lock over I/O. */
-    @Synchronized fun beginTorrentRemoval(context: Context, hash: String): Boolean {
+    /** Reserve the source while a confirmed removal is in flight, without holding the store lock over I/O. */
+    @Synchronized fun beginTorrentRemoval(context: Context, hash: String, backend: TorrBackend = TorrBackend.EXTERNAL): Boolean {
         init(context)
         require(hash.matches(Regex("[0-9a-fA-F]{40}")))
-        val key = hash.lowercase(Locale.ROOT)
-        if (key in removingTorrents || mutable.value.any { it.http == null && it.hash.equals(hash, ignoreCase = true) && (it.state != "done" || it.id in activeJobs || it.id in discardingJobs) }) return false
+        val key = TorrentKey(backend, hash.lowercase(Locale.ROOT))
+        if (key in removingTorrents || mutable.value.any {
+            it.http == null && it.backend == backend && it.hash.equals(hash, ignoreCase = true) &&
+                (it.state != "done" || it.id in activeJobs || it.id in discardingJobs)
+        }) return false
         removingTorrents += key
         return true
     }
 
-    @Synchronized fun endTorrentRemoval(hash: String) { removingTorrents.remove(hash.lowercase(Locale.ROOT)) }
+    @Synchronized fun endTorrentRemoval(hash: String, backend: TorrBackend = TorrBackend.EXTERNAL) {
+        removingTorrents.remove(TorrentKey(backend, hash.lowercase(Locale.ROOT)))
+    }
 
     @Synchronized fun init(context: Context) {
         if (initialized) return
@@ -181,7 +193,8 @@ internal object TorrDownloadStore {
         if (mutable.value.any { it.tree == tree && it.http?.resourceKey == resourceKey }) throw HttpDownloadDuplicate()
     }
 
-    private fun canUseSource(job: TorrDownloadJob): Boolean = job.http != null || job.hash.lowercase(Locale.ROOT) !in removingTorrents
+    private fun canUseSource(job: TorrDownloadJob): Boolean =
+        job.http != null || TorrentKey(job.backend, job.hash.lowercase(Locale.ROOT)) !in removingTorrents
 
     @Synchronized fun add(context: Context, job: TorrDownloadJob, admission: HttpDownloadAdmissionResult? = null) {
         init(context)
@@ -236,7 +249,8 @@ internal object TorrDownloadStore {
         val updated = transform(old)
         if (updated == old) return old
         require(updated.id == old.id && updated.hash == old.hash && updated.index == old.index && updated.total == old.total &&
-            updated.tree == old.tree && updated.parentId == old.parentId && updated.grouped == old.grouped && updated.finalName == old.finalName && updated.prefetchMovieId == old.prefetchMovieId)
+            updated.tree == old.tree && updated.parentId == old.parentId && updated.grouped == old.grouped &&
+            updated.finalName == old.finalName && updated.prefetchMovieId == old.prefetchMovieId && updated.backend == old.backend)
         if (old.http == null) require(updated.http == null)
         else {
             require(updated.name == old.name)

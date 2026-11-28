@@ -126,6 +126,7 @@ internal fun TorrDownloadAddButtonsUi(
 @Composable @NonRestartableComposable
 internal fun TorrDownloadMagnetUi(
     activity: MainActivity,
+    backend: TorrBackend,
     scope: CoroutineScope,
     magnetState: MutableState<String>,
     busyState: MutableState<Boolean>,
@@ -142,10 +143,13 @@ internal fun TorrDownloadMagnetUi(
             activity.torrDownloadMessage = ""
             scope.launch {
                 try {
-                    val entry = withContext(Dispatchers.IO) { TorrServerCatalog.addMagnet(magnet.trim()) }
+                    val entry = withDownloadTorrServer(activity, backend) { port, authorize ->
+                        TorrServerCatalog.addMagnet(magnet.trim(), port, authorize)
+                    }
                     magnet = ""; activity.torrCatalogChanged(); activity.torrDownloadMessage = activity.getString(R.string.torr_download_torrent_added)
                     activity.findTorrentCover(entry)
-                } catch (_: Exception) { activity.torrDownloadMessage = activity.getString(R.string.torr_download_failed) }
+                } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                catch (_: Exception) { activity.torrDownloadMessage = activity.getString(R.string.torr_download_failed) }
                 finally { busy = false }
             }
         }

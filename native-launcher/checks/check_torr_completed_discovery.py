@@ -165,7 +165,9 @@ object TorrServerCatalog {
 }
 internal data class TorrDownloadJob(val id:String,val hash:String,val index:Int,val total:Long,val name:String,
  val tree:String,val document:String,val finalName:String,val offset:Long=0,val state:String="paused",
- val parentId:String="",val grouped:Boolean=false,val prefetchMovieId:String="",val http:HttpDownloadOrigin?=null)
+ val parentId:String="",val grouped:Boolean=false,val prefetchMovieId:String="",val http:HttpDownloadOrigin?=null,
+ val backend:TorrBackend=TorrBackend.EXTERNAL)
+internal enum class TorrBackend { EXTERNAL, BUNDLED }
 internal object TorrDownloadStore {
  val jobs=MutableStateFlow<List<TorrDownloadJob>>(emptyList())
  var broken=false
@@ -233,7 +235,9 @@ fun main()=runBlocking {
  var ctx=fixture()
  TorrPrefetch.recoverSaved(ctx,"movie",listOf(hash,hash.uppercase()))
  check(TorrServerCatalog.cachedRequests==1 && TorrServerCatalog.peerRequests==0)
- check(TorrDownloadStore.jobs.value.size==40 && TorrDownloadStore.jobs.value.all { it.state=="done" && it.prefetchMovieId=="movie" })
+ check(TorrDownloadStore.jobs.value.size==40 && TorrDownloadStore.jobs.value.all {
+  it.state=="done" && it.prefetchMovieId=="movie" && it.backend==TorrBackend.EXTERNAL
+ })
  check(ctx.contentResolver.lists==mapOf("root" to 1,"group" to 1,"season" to 1,"disc" to 1)) { ctx.contentResolver.lists }
  check(ctx.contentResolver.opens==40 && ctx.contentResolver.creates==0 && ctx.contentResolver.deletes==0)
  val before=ctx.contentResolver.lists.toMap()
@@ -341,6 +345,15 @@ fun main()=runBlocking {
   }
  }
  fun enqueueHttp(download:Context)=TorrDownloadDocuments.enqueueHttp(download,tree,admission,"movie.mkv")
+ val newFile=TorrCatalogFile(41,"Season/Disc/new-episode.mkv",100)
+ for (backend in TorrBackend.entries) {
+  ctx=downloadFixture()
+  val entry=TorrServerCatalog.entry.copy(files=listOf(newFile))
+  val jobs=if(backend==TorrBackend.EXTERNAL) TorrDownloadDocuments.enqueueAll(ctx,tree,entry,listOf(newFile))
+    else TorrDownloadDocuments.enqueueAll(ctx,tree,entry,listOf(newFile),backend)
+  val job=jobs.single()
+  check(TorrDownloadStore.jobs.value==jobs && job.backend==backend && job.parentId=="disc" && job.document==partialUri.toString())
+ }
  fun rejectBeforeOwnership(download:Context) {
   check(runCatching { enqueueHttp(download) }.isFailure)
   check(download.contentResolver.writeOpens==0 && download.contentResolver.deletes==0 && TorrDownloadStore.jobs.value.isEmpty())

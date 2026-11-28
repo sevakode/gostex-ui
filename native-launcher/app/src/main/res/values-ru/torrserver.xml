@@ -20,4 +20,8 @@
     <string name="torr_install_cancelled">Установка отменена.</string>
     <string name="torr_install_incomplete">TorrServe всё ещё недоступен.</string>
     <string name="torr_install_failed">Не удалось скачать, проверить или открыть установку. Проверьте сеть и повторите.</string>
+    <string name="torr_backend_title">Торрент-движок для загрузок</string>
+    <string name="torr_backend_external">Внешний TorrServe</string>
+    <string name="torr_backend_bundled">Встроенный в GOSTEX</string>
+    <string name="torr_backend_unavailable">Встроенный движок недоступен</string>
 </resources>

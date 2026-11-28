@@ -23,6 +23,7 @@ import androidx.compose.runtime.NonRestartableComposable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.rememberUpdatedState
@@ -54,6 +55,12 @@ import kotlinx.coroutines.withContext
 // The screen is split into non-restartable children so ART can compile each method; the parent
 // keeps every remembered state, so the children read and write the same state objects as before.
 @Composable internal fun TorrDownloadUi(activity: MainActivity, initialFocus: FocusRequester, wide: Boolean = false) {
+    val backend = TorrDownloadBackendOptions.observe(activity)
+    key(backend) { TorrentDownloads(activity, backend, initialFocus, wide) }
+}
+
+@Composable
+private fun TorrentDownloads(activity: MainActivity, backend: TorrBackend, initialFocus: FocusRequester, wide: Boolean) {
     val scope = rememberCoroutineScope()
     val jobsState = TorrDownloadStore.jobs.collectAsState()
     val liveProgressState = TorrDownloadLiveProgress.current.collectAsStateWithLifecycle()
@@ -277,7 +284,7 @@ import kotlinx.coroutines.withContext
     val showMediaTorrents = rememberTorrMediaVisibility()
     val mediaPrefs = remember(activity) { activity.getSharedPreferences("orbit", android.content.Context.MODE_PRIVATE) }
     var mediaRevision by remember { mutableIntStateOf(0) }
-    DisposableEffect(mediaPrefs) {
+    if (backend == TorrBackend.EXTERNAL) DisposableEffect(mediaPrefs) {
         val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
             if (key == null || key == MovieLibraryStore.KEY) mediaRevision++
         }
@@ -291,6 +298,7 @@ import kotlinx.coroutines.withContext
     LaunchedEffect(activity.resumeVersion, activity.torrCatalogRevision, mediaRevision) {
         linkedHashes = null
         linkCheckFailed = false
+        if (backend != TorrBackend.EXTERNAL) return@LaunchedEffect
         linkedHashes = try {
             withContext(Dispatchers.IO) { linkedTorrentHashes(MovieLibraryStore.read(activity.applicationContext)) }
         } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
@@ -312,10 +320,11 @@ import kotlinx.coroutines.withContext
         busy = true
         scope.launch {
             try {
-                entries = withContext(Dispatchers.IO) { TorrServerCatalog.list() }
+                entries = withDownloadTorrServer(activity, backend, TorrServerCatalog::list)
                 failed = false
                 page = page.coerceAtMost(((entries.size - 1).coerceAtLeast(0)) / 20)
-            } catch (_: Exception) { entries = emptyList(); failed = true }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (_: Exception) { entries = emptyList(); failed = true }
             finally { busy = false }
         }
     }
@@ -372,7 +381,7 @@ import kotlinx.coroutines.withContext
 
     val current = selected
     if (current != null) {
-        TorrDownloadSelectedUi(activity, current, scope, fileFocus, busyState, selectedState, filePageState, chosenFilesState,
+        TorrDownloadSelectedUi(activity, backend, current, scope, fileFocus, busyState, selectedState, filePageState, chosenFilesState,
             preparingHashState, metadataRetryInFlightState, metadataRetryGenerationState, journalLoadingState, journalFailedState,
             leaveSelected = { leaveSelected() }, refresh = { refresh() })
         return
@@ -391,14 +400,14 @@ import kotlinx.coroutines.withContext
         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = Color.LightGray, fontSize = 13.sp)
     if (showOptions) {
         TorrDownloadOptionsUi(activity, scope, reserveMiBState, prefetchCountState, prefetchQuotaState, autoRetryState,
-            showMediaTorrents, autoCover)
+            showMediaTorrents, autoCover, backend == TorrBackend.EXTERNAL)
     }
     if (showMagnet) {
-        TorrDownloadMagnetUi(activity, scope, magnetState, busyState, magnetSubmitFocus)
+        TorrDownloadMagnetUi(activity, backend, scope, magnetState, busyState, magnetSubmitFocus)
     }
     if (failed) {
         Text(tr(R.string.torr_download_unavailable), color = Color.LightGray, fontSize = 13.sp)
-        SettingRow(tr(R.string.torr_download_open), onClick = activity::openTorrServer)
+        if (backend == TorrBackend.EXTERNAL) SettingRow(tr(R.string.torr_download_open), onClick = activity::openTorrServer)
     }
     val visibleJobs = torrDownloadQueueHeader(activity, initialFocus, jobsState, journalLoadingState, journalFailedState,
         hiddenFinishedState, folderAccessReturnFocusState, folderAccessBusyState, folderAccessRequestState, showFinishedState,
@@ -415,7 +424,7 @@ import kotlinx.coroutines.withContext
     }
     TorrDownloadJobPagerUi(jobPageState, visibleJobs.size, firstJobFocus)
     if (visibleJobs.any { it.state == "done" }) Text(tr(R.string.torr_download_keep_file), color = Color.LightGray, fontSize = 13.sp)
-    TorrDownloadCatalogUi(activity, scope, entriesState, linkedHashesState, linkCheckFailedState, showMediaTorrents, failedState,
+    TorrDownloadCatalogUi(activity, backend, scope, entriesState, linkedHashesState, linkCheckFailedState, showMediaTorrents, failedState,
         busyState, pageState, preparingHashState, metadataRetryInFlightState, selectedState, filePageState, chosenFilesState,
         refresh = { refresh() })
 }
@@ -431,6 +440,7 @@ private fun TorrDownloadOptionsUi(
     autoRetryState: MutableState<Boolean>,
     showMediaTorrents: Boolean,
     autoCover: Boolean,
+    showMediaControls: Boolean,
 ) {
     var reserveMiB by reserveMiBState
     var prefetchCount by prefetchCountState
@@ -508,10 +518,12 @@ private fun TorrDownloadOptionsUi(
         }
     })
     Text(tr(R.string.torr_download_resume_on_open_hint), color = Color.LightGray, fontSize = 12.sp)
-    SettingRow(tr(R.string.torr_media_show_setting), tr(if (showMediaTorrents) R.string.enabled else R.string.disabled), onClick = {
-        TorrMediaVisibility.write(activity, !showMediaTorrents)
-    })
-    Text(tr(R.string.torr_media_show_hint), color = Color.LightGray, fontSize = 12.sp)
+    if (showMediaControls) {
+        SettingRow(tr(R.string.torr_media_show_setting), tr(if (showMediaTorrents) R.string.enabled else R.string.disabled), onClick = {
+            TorrMediaVisibility.write(activity, !showMediaTorrents)
+        })
+        Text(tr(R.string.torr_media_show_hint), color = Color.LightGray, fontSize = 12.sp)
+    }
     SettingRow(tr(R.string.downloads_auto_cover), tr(if (autoCover) R.string.enabled else R.string.disabled), onClick = {
         TorrentArtwork.enabled(activity, !autoCover)
     })
@@ -798,6 +810,12 @@ private fun TorrDownloadJobRowUi(
                 }
             }.onFailure { activity.torrDownloadMessage = activity.getString(R.string.torr_download_failed) }
         })
+        if (job.backend == TorrBackend.BUNDLED && TorrPlayback.isVideo(job.finalName) &&
+            !restoreAccess && job.error != "video_invalid") {
+            CompactIconButton(CompactIcon.Play, tr(R.string.torr_play_file), enabled = !folderAccessBusy, onClick = {
+                activity.playTorrentJob(job)
+            })
+        }
         val hideDescription = tr(R.string.torr_download_hide_finished)
         if (job.state == "done") SettingRow("×", modifier = Modifier.width(72.dp).semantics { contentDescription = hideDescription }, trailing = "", onClick = { hideFinished(job) })
     }

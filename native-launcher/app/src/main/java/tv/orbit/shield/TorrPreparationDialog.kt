@@ -19,10 +19,16 @@ import kotlinx.coroutines.withContext
 
 /** Shared preparation UI for the media library and direct torrent playback. */
 internal object TorrPreparationDialog {
-    fun matchingDownload(activity: ComponentActivity, hash: String, fileId: Int, fileSize: Long): TorrDownloadJob? {
+    fun matchingDownload(
+        activity: ComponentActivity,
+        hash: String,
+        fileId: Int,
+        fileSize: Long,
+        backend: TorrBackend = TorrBackend.EXTERNAL,
+    ): TorrDownloadJob? {
         val folder = activity.getSharedPreferences("orbit", Context.MODE_PRIVATE).getString("downloads.folder", "")
         return TorrDownloadStore.jobs.value.filter {
-            it.http == null && it.hash.equals(hash, true) && it.index == fileId && it.total == fileSize
+            it.http == null && it.backend == backend && it.hash.equals(hash, true) && it.index == fileId && it.total == fileSize
         }.let { jobs -> jobs.singleOrNull { it.tree == folder } ?: jobs.singleOrNull() }
     }
 

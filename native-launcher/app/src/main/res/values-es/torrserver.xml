@@ -20,4 +20,8 @@
     <string name="torr_install_cancelled">Instalación cancelada.</string>
     <string name="torr_install_incomplete">TorrServe sigue sin estar disponible.</string>
     <string name="torr_install_failed">No se pudo descargar, verificar o abrir el instalador. Comprueba la conexión e inténtalo de nuevo.</string>
+    <string name="torr_backend_title">Motor de torrents para descargas</string>
+    <string name="torr_backend_external">TorrServe externo</string>
+    <string name="torr_backend_bundled">Integrado en GOSTEX</string>
+    <string name="torr_backend_unavailable">Motor integrado no disponible</string>
 </resources>

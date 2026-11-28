@@ -1,0 +1,80 @@
+--- a/server/web/auth/auth.go
++++ b/server/web/auth/auth.go
+@@ -3,0 +4,1 @@
++	"crypto/subtle"
+@@ -21,5 +22,3 @@
+-	accs := getAccounts()
+-	if accs == nil {
+-		return
+-	}
+-	engine.Use(BasicAuth(accs))
++	// Managed clients authenticate all traffic, including media requests.
++	// An unreadable or empty accounts file must leave the server closed.
++	engine.Use(BasicAuth(getAccounts()), CheckAuth())
+@@ -36,0 +36,1 @@
++		return nil
+@@ -52,1 +52,1 @@
+-		if pair.value == authValue {
++		if subtle.ConstantTimeCompare([]byte(pair.value), []byte(authValue)) == 1 {
+--- a/server/web/server.go
++++ b/server/web/server.go
+@@ -100,1 +100,1 @@
+-	route.Use(log.WebLogger(), waf.WAF(), gin.Recovery(), cors.New(corsCfg), location.Default())
++	route.Use(log.WebLogger(), gin.Recovery())
+@@ -101,0 +102,1 @@
++	route.Use(waf.WAF(), cors.New(corsCfg), location.Default())
+--- /dev/null
++++ b/server/web/auth/managed_auth_test.go
+@@ -0,0 +1,52 @@
++package auth
++
++import (
++	"net/http"
++	"net/http/httptest"
++	"os"
++	"path/filepath"
++	"testing"
++
++	"github.com/gin-gonic/gin"
++
++	"server/settings"
++)
++
++func TestManagedAuthAllRoutes(t *testing.T) {
++	oldPath, oldEnabled := settings.Path, settings.HttpAuth
++	t.Cleanup(func() { settings.Path, settings.HttpAuth = oldPath, oldEnabled })
++	settings.Path, settings.HttpAuth = t.TempDir(), true
++	gin.SetMode(gin.TestMode)
++
++	check := func(accounts string, authorized bool) {
++		t.Helper()
++		if accounts != "" {
++			if err := os.WriteFile(filepath.Join(settings.Path, "accs.db"), []byte(accounts), 0600); err != nil {
++				t.Fatal(err)
++			}
++		}
++		router := gin.New()
++		SetupAuth(router)
++		for _, path := range []string{"/echo", "/stream", "/play"} {
++			router.GET(path, func(c *gin.Context) { c.Status(http.StatusOK) })
++		}
++		for _, path := range []string{"/echo", "/stream?play", "/play"} {
++			for _, header := range []string{"", authorizationHeader("client", "wrong"), authorizationHeader("client", "secret")} {
++				want := http.StatusUnauthorized
++				if authorized && header == authorizationHeader("client", "secret") {
++					want = http.StatusOK
++				}
++				req := httptest.NewRequest("GET", path, nil)
++				req.Header.Set("Authorization", header)
++				res := httptest.NewRecorder()
++				router.ServeHTTP(res, req)
++				if res.Code != want {
++					t.Errorf("%s: got status %d, want %d", path, res.Code, want)
++				}
++			}
++		}
++	}
++	check("", false)
++	check(`{"client":"secret"}`, true)
++	check(`{"client":"secret","invalid":1}`, false)
++}

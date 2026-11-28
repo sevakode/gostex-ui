@@ -14,6 +14,7 @@ internal object TorrDownloadJournalCodec {
     const val MAX_RECORDS = 2000
     const val MAX_JOURNAL_BYTES = 8 * 1024 * 1024
     private val HTTP_RESOURCE_KEY = Regex("[0-9a-f]{64}")
+    private val TORRENT_SOURCE_KEYS = setOf("backend", "hash", "index")
     private val HTTP_RECORD_KEYS = setOf("id", "http", "total", "name", "tree", "document", "finalName", "offset", "etag",
         "state", "error", "parentId", "grouped", "prefetchMovieId")
 
@@ -21,8 +22,17 @@ internal object TorrDownloadJournalCodec {
 
     fun encode(job: TorrDownloadJob): String = JSONObject().apply {
         put("id", job.id)
-        if (job.http == null) { put("hash", job.hash); put("index", job.index) }
-        else put("http", JSONObject().apply {
+        if (job.http == null) {
+            if (job.backend == TorrBackend.EXTERNAL) {
+                put("hash", job.hash)
+                put("index", job.index)
+            } else put("torrent", JSONObject().apply {
+                // Older readers require top-level hash/index and cannot route this job to their external server.
+                put("backend", job.backend.wireName)
+                put("hash", job.hash)
+                put("index", job.index)
+            })
+        } else put("http", JSONObject().apply {
             put("resourceKey", job.http.resourceKey)
             val validator = job.http.expectedEtag
             if (validator == null) put("restartOnly", true) else put("expectedEtag", validator)
@@ -66,11 +76,22 @@ internal object TorrDownloadJournalCodec {
     }
 
     private fun decodeJob(obj: JSONObject, http: HttpDownloadOrigin?): TorrDownloadJob {
-        val job = TorrDownloadJob(obj.getString("id"), if (http == null) obj.getString("hash") else "",
-            if (http == null) obj.getInt("index") else 0, obj.getLong("total"),
+        require(!obj.has("backend"))
+        val torrent = if (obj.has("torrent")) {
+            require(http == null && !obj.has("hash") && !obj.has("index"))
+            obj.getJSONObject("torrent").also {
+                require(it.keys().asSequence().all(TORRENT_SOURCE_KEYS::contains) &&
+                    it.opt("backend") == TorrBackend.BUNDLED.wireName &&
+                    it.opt("hash") is String && it.opt("index") is Int)
+            }
+        } else null
+        val source = torrent ?: obj
+        val job = TorrDownloadJob(obj.getString("id"), if (http == null) source.getString("hash") else "",
+            if (http == null) source.getInt("index") else 0, obj.getLong("total"),
             obj.getString("name"), obj.getString("tree"), obj.getString("document"), obj.getString("finalName"),
             obj.getLong("offset"), if (obj.isNull("etag")) null else obj.getString("etag"), obj.getString("state"), obj.optString("error", ""),
-            obj.optString("parentId", ""), obj.optBoolean("grouped", false), obj.optString("prefetchMovieId", ""), http)
+            obj.optString("parentId", ""), obj.optBoolean("grouped", false), obj.optString("prefetchMovieId", ""),
+            http, if (torrent == null) TorrBackend.EXTERNAL else TorrBackend.BUNDLED)
         validateJob(job)
         return job
     }
@@ -101,7 +122,7 @@ internal object TorrDownloadJournalCodec {
             require(array.length() <= limit)
             return (0 until array.length()).map {
                 val record = array.getJSONObject(it)
-                require(!record.has("http")) { "HTTP downloads are not supported in legacy preferences" }
+                require(!record.has("http") && !record.has("torrent")) { "Unsupported download source in legacy preferences" }
                 decode(record.toString())
             }
         }
@@ -116,7 +137,8 @@ internal object TorrDownloadJournalCodec {
         val http = job.http
         if (http == null) TorrDownloadSource(job.hash, job.index, job.total)
         else {
-            require(job.hash.isEmpty() && job.index == 0 && job.total > 0 && !job.grouped && job.prefetchMovieId.isEmpty())
+            require(job.hash.isEmpty() && job.index == 0 && job.total > 0 && !job.grouped &&
+                job.prefetchMovieId.isEmpty() && job.backend == TorrBackend.EXTERNAL)
             require(validHttpResourceKey(http.resourceKey))
             require(if (job.state == "done" || http.sessionBound) http.url == null else http.url != null)
             val validator = http.expectedEtag

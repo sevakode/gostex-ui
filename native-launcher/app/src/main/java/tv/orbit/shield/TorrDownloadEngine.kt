@@ -86,6 +86,7 @@ internal object TorrDownloadEngine {
         reportProgress: (Long) -> Unit = {},
         readable: ((prefix: Long, tailStart: Long) -> Unit)? = null,
         playbackRetry: PlaybackRetry? = null,
+        authorize: ((HttpURLConnection) -> Unit)? = null,
     ): TorrDownloadCheckpoint {
         require(port in 1..65535 && readTimeoutMs in 1..120000)
         val offset = checkpoint.offset
@@ -109,10 +110,10 @@ internal object TorrDownloadEngine {
                 val cachedTail = playbackRetry?.tail?.takeIf {
                     offset > 0 && it.sourceUrl == sourceUrl && it.start == tailStart && it.etag == checkpoint.etag
                 }
-                val tail = cachedTail ?: fetchPlaybackTail(url, source.size, tailStart, checkpoint.etag, readTimeoutMs, cancelled)
+                val tail = cachedTail ?: fetchPlaybackTail(url, source.size, tailStart, checkpoint.etag, readTimeoutMs, cancelled, authorize)
                 if (tail == null || cancelled()) { reportProgress(offset); return checkpoint }
                 playbackRetry?.tail = tail
-                return withTorrentResponse(url, readTimeoutMs, "bytes=$offset-${tail.start - 1}", tail.etag) { connection ->
+                return withTorrentResponse(url, readTimeoutMs, "bytes=$offset-${tail.start - 1}", tail.etag, authorize) { connection ->
                     val etag = requireClosedRange(connection, source.size, offset, tail.start, tail.etag)
                     copyValidated(source.size, target, checkpoint, etag, { connection.inputStream }, cancelled,
                         saveCheckpoint, spaceAllowance, beforeWrite, nowNanos, reportProgress, abortable = true,
@@ -123,7 +124,7 @@ internal object TorrDownloadEngine {
             }
         }
         val range = if (offset > 0) "bytes=$offset-" else null
-        return withTorrentResponse(url, readTimeoutMs, range, checkpoint.etag) { connection ->
+        return withTorrentResponse(url, readTimeoutMs, range, checkpoint.etag, authorize) { connection ->
             val status = sourceIo { connection.responseCode }
             if (status == 401 || status == 403) throw TorrSourceFailure("source_auth")
             if (status != if (offset == 0L) 200 else 206) throw TorrSourceFailure("source_response")
@@ -148,6 +149,7 @@ internal object TorrDownloadEngine {
         readTimeoutMs: Int,
         range: String?,
         etag: String?,
+        noinline authorize: ((HttpURLConnection) -> Unit)?,
         consume: (HttpURLConnection) -> T,
     ): T {
         val connection = url.openConnection(Proxy.NO_PROXY) as HttpURLConnection
@@ -157,6 +159,7 @@ internal object TorrDownloadEngine {
             connection.readTimeout = readTimeoutMs
             connection.useCaches = false
             connection.setRequestProperty("Accept-Encoding", "identity")
+            if (authorize != null) sourceIo { authorize(connection) }
             if (range != null) {
                 connection.setRequestProperty("Range", range)
                 if (etag != null) connection.setRequestProperty("If-Range", etag)
@@ -201,7 +204,8 @@ internal object TorrDownloadEngine {
         expectedEtag: String?,
         readTimeoutMs: Int,
         cancelled: () -> Boolean,
-    ): PlaybackTail? = withTorrentResponse(url, readTimeoutMs, "bytes=$start-${size - 1}", expectedEtag) { connection ->
+        authorize: ((HttpURLConnection) -> Unit)?,
+    ): PlaybackTail? = withTorrentResponse(url, readTimeoutMs, "bytes=$start-${size - 1}", expectedEtag, authorize) { connection ->
         val etag = requireClosedRange(connection, size, start, size, expectedEtag)
         if (cancelled()) return@withTorrentResponse null
         val data = ByteArray((size - start).toInt())

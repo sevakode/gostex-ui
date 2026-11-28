@@ -152,7 +152,9 @@ def build(args):
         if pinned != [file_hash(lock) for lock in locks]:
             raise ValueError('Go dependency resolution changed the pinned upstream module files')
         offline = dict(env, GOPROXY='off', CGO_ENABLED='0')
-        subprocess.run(['go', 'test', '-mod=vendor', '-tags=nosqlite', './web/auth'],
+        subprocess.run(['go', 'test', '-mod=vendor', '-tags=nosqlite',
+                        '-run', 'TestManagedAuthAllRoutes|TestGostexTorrentSourceSurvivesNoMetadataAndReopen',
+                        './web/auth', './settings'],
                        cwd=server, env=offline, check=True)
 
         created = work / 'TorrServer'

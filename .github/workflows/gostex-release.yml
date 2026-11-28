@@ -17,7 +17,7 @@ on:
 permissions:
   contents: write
 concurrency:
-  group: gostex-releases
+  group: ${{ (github.event_name == 'workflow_dispatch' && inputs.bundle_torrserver && !inputs.publish) && format('gostex-engine-preview-{0}', github.sha) || 'gostex-releases' }}
   cancel-in-progress: false
   queue: max
 jobs:

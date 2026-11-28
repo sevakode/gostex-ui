@@ -78,3 +78,269 @@
 +	check(`{"client":"secret"}`, true)
 +	check(`{"client":"secret","invalid":1}`, false)
 +}
+--- a/server/settings/db.go
++++ b/server/settings/db.go
+@@ -82,5 +82,8 @@
+-	spath := strings.Split(xpath, "/")
+-	if len(spath) == 0 {
+-		return
+-	}
+-	err := v.db.Update(func(tx *bolt.Tx) error {
++	if err := v.set(xpath, name, value); err != nil {
++		log.TLogln("Error put sets", xpath+"/"+name, ", error:", err)
++	}
++}
++
++func (v *TDB) set(xpath, name string, value []byte) error {
++	spath := strings.Split(xpath, "/")
++	return v.db.Update(func(tx *bolt.Tx) error {
+@@ -104,4 +106,0 @@
+-	if err != nil {
+-		log.TLogln("Error put sets", xpath+"/"+name, ", error:", err)
+-		log.TLogln("value:", value)
+-	}
+--- a/server/settings/torrent.go
++++ b/server/settings/torrent.go
+@@ -4,0 +5 @@
++	"errors"
+@@ -6,0 +8,2 @@
++
++	"server/log"
+@@ -18,0 +22,4 @@
++
++	// An accepted source survives the process that may still be waiting for peer metadata.
++	SourceAccepted bool   `json:"source_accepted,omitempty"`
++	SourceLink     string `json:"source_link,omitempty"`
+@@ -33 +40,14 @@
+-	list := ListTorrent()
++	if err := writeTorrent(torr, false); err != nil {
++		log.TLogln("Error saving torrent", err)
++	}
++}
++
++// SaveTorrentSource is the last step before acknowledging an add. The torrent
++// descriptor is available immediately, even when peers have not sent metadata.
++func SaveTorrentSource(torr *TorrentDB) error {
++	return writeTorrent(torr, true)
++}
++
++func writeTorrent(torr *TorrentDB, acceptance bool) error {
++	dbMigrationLock.RLock()
++	defer dbMigrationLock.RUnlock()
+@@ -35,5 +55,48 @@
+-	find := -1
+-	for i, db := range list {
+-		if db.InfoHash.HexString() == torr.InfoHash.HexString() {
+-			find = i
+-			break
++	defer mu.Unlock()
++
++	store, ok := globalBboltDB.(*TDB)
++	cache, cached := tdb.(*DBReadCache)
++	if ReadOnly || !ok || store.db == nil || !cached {
++		return errors.New("torrent storage unavailable")
++	}
++	key := torr.InfoHash.HexString()
++	data := *torr
++	spec := *torr.TorrentSpec
++	data.TorrentSpec = &spec
++	data.SourceAccepted = acceptance
++
++	if before := store.Get("Torrents", key); len(before) > 0 {
++		var existing TorrentDB
++		if err := json.Unmarshal(before, &existing); err != nil || existing.TorrentSpec == nil {
++			return errors.New("invalid stored torrent descriptor")
++		}
++		if spec.DisplayName == "" {
++			spec.DisplayName = existing.DisplayName
++		}
++		if len(spec.InfoBytes) == 0 {
++			spec.InfoBytes = existing.InfoBytes
++		}
++		if acceptance {
++			// A re-add may change the source but cannot erase known metadata.
++			if existing.Title != "" {
++				data.Title = existing.Title
++			}
++			if existing.Poster != "" {
++				data.Poster = existing.Poster
++			}
++			if existing.Data != "" {
++				data.Data = existing.Data
++			}
++			if existing.Category != "" {
++				data.Category = existing.Category
++			}
++			data.Timestamp, data.Size = existing.Timestamp, existing.Size
++		} else if existing.SourceAccepted {
++			// The live client can append or replace trackers; the durable source
++			// retains the input trackers and exact link for the next process.
++			data.SourceAccepted = true
++			data.SourceLink = existing.SourceLink
++			spec.Trackers = existing.Trackers
++			if data.Title == "" {
++				data.Title = existing.Title
++			}
+@@ -42,4 +105,3 @@
+-	if find != -1 {
+-		list[find] = torr
+-	} else {
+-		list = append(list, torr)
++	value, err := json.Marshal(&data)
++	if err != nil {
++		return err
+@@ -47,5 +109,2 @@
+-	for _, db := range list {
+-		buf, err := json.Marshal(db)
+-		if err == nil {
+-			tdb.Set("Torrents", db.InfoHash.HexString(), buf)
+-		}
++	if err := store.set("Torrents", key, value); err != nil {
++		return err
+@@ -53 +112,2 @@
+-	mu.Unlock()
++	cache.invalidate("Torrents", key)
++	return nil
+--- a/server/settings/dbreadcache.go
++++ b/server/settings/dbreadcache.go
+@@ -88,0 +89,10 @@
++}
++
++func (v *DBReadCache) invalidate(xPath, name string) {
++	v.dataCacheMutex.Lock()
++	delete(v.dataCache, v.makeDataCacheKey(xPath, name))
++	v.dataCacheMutex.Unlock()
++
++	v.listCacheMutex.Lock()
++	delete(v.listCache, xPath)
++	v.listCacheMutex.Unlock()
+--- a/server/torr/apihelper.go
++++ b/server/torr/apihelper.go
+@@ -89,0 +90,14 @@
++}
++
++// SaveTorrentSource snapshots the admitted request rather than the live client's tracker policy.
++func SaveTorrentSource(torr *Torrent, spec *torrent.TorrentSpec, link string) error {
++	status := torr.Status()
++	title := status.Title
++	if title == "" {
++		title = spec.DisplayName
++	}
++	return sets.SaveTorrentSource(&sets.TorrentDB{
++		TorrentSpec: spec, SourceLink: link,
++		Title: title, Poster: status.Poster, Category: status.Category, Data: status.Data,
++		Timestamp: status.Timestamp, Size: status.TorrentSize,
++	})
+--- a/server/web/api/torrents.go
++++ b/server/web/api/torrents.go
+@@ -128,0 +129 @@
++	original := *torrSpec
+@@ -135,0 +137,7 @@
++	if req.SaveToDB {
++		if err := torr.SaveTorrentSource(tor, &original, req.Link); err != nil {
++			log.TLogln("Error accepting torrent source", err)
++			c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "cannot save torrent source"})
++			return
++		}
++	}
+--- a/server/web/api/upload.go
++++ b/server/web/api/upload.go
+@@ -83,0 +84 @@
++		original := *spec
+@@ -94,0 +96,8 @@
++		}
++
++		if save {
++			if err := torr.SaveTorrentSource(tor, &original, ""); err != nil {
++				log.TLogln("Error accepting torrent file", err)
++				c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "cannot save torrent file"})
++				return
++			}
+--- /dev/null
++++ b/server/settings/gostex_torrent_accept_test.go
+@@ -0,0 +1,85 @@
++package settings
++
++import (
++	"reflect"
++	"testing"
++
++	"github.com/anacrolix/torrent"
++)
++
++func TestGostexTorrentSourceSurvivesNoMetadataAndReopen(t *testing.T) {
++	oldPath, oldBbolt, oldJSON, oldDB, oldReadOnly := Path, globalBboltDB, globalJsonDB, tdb, ReadOnly
++	t.Cleanup(func() {
++		if tdb != nil && tdb != oldDB {
++			tdb.CloseDB()
++		}
++		Path, globalBboltDB, globalJsonDB, tdb, ReadOnly = oldPath, oldBbolt, oldJSON, oldDB, oldReadOnly
++	})
++
++	Path = t.TempDir()
++	open := func() {
++		t.Helper()
++		globalBboltDB, globalJsonDB, tdb = nil, nil, nil
++		ReadOnly = false
++		database := NewTDB()
++		if database == nil {
++			t.Fatal("could not open bbolt")
++		}
++		setupDatabaseRouting(database, NewJsonDB(), true, false)
++	}
++	reopen := func() {
++		t.Helper()
++		tdb.CloseDB()
++		open()
++	}
++	open()
++
++	const first = "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=short&tr=http%3A%2F%2F127.0.0.1%3A1%2Foriginal"
++	const next = "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=short&tr=http%3A%2F%2F127.0.0.1%3A1%2Freplacement"
++	const fullTitle = "The existing complete display title"
++	read := func() *TorrentDB {
++		t.Helper()
++		torrents := ListTorrent()
++		if len(torrents) != 1 {
++			t.Fatalf("wanted one durable row, got %d", len(torrents))
++		}
++		return torrents[0]
++	}
++	accept := func(link, title string) *torrent.TorrentSpec {
++		t.Helper()
++		spec, err := torrent.TorrentSpecFromMagnetURI(link)
++		if err != nil || len(spec.InfoBytes) != 0 {
++			t.Fatalf("expected a magnet with no peer metadata: %v", err)
++		}
++		if err := SaveTorrentSource(&TorrentDB{TorrentSpec: spec, SourceLink: link, Title: title}); err != nil {
++			t.Fatal(err)
++		}
++		return spec
++	}
++
++	original := accept(first, fullTitle)
++	reopen()
++	stored := read()
++	if !stored.SourceAccepted || stored.SourceLink != first || stored.Title != fullTitle ||
++		len(stored.InfoBytes) != 0 || !reflect.DeepEqual(stored.Trackers, original.Trackers) {
++		t.Fatal("accepted magnet or tracker did not survive cold reopen before GotInfo")
++	}
++
++	enriched := *original
++	enriched.InfoBytes = []byte("metadata bytes supplied later")
++	enriched.Trackers = [][]string{{"http://127.0.0.1:1/runtime-only"}}
++	AddTorrent(&TorrentDB{TorrentSpec: &enriched, Size: 64, Data: "complete file metadata"})
++	replacement := accept(next, "short")
++	reopen()
++	stored = read()
++	if stored.SourceLink != next || stored.Title != fullTitle || stored.Size != 64 ||
++		stored.Data != "complete file metadata" || string(stored.InfoBytes) != string(enriched.InfoBytes) ||
++		!reflect.DeepEqual(stored.Trackers, replacement.Trackers) {
++		t.Fatal("source update failed to preserve metadata and the new exact tracker")
++	}
++
++	ReadOnly = true
++	if err := SaveTorrentSource(&TorrentDB{TorrentSpec: original, SourceLink: first}); err == nil {
++		t.Fatal("read-only state acknowledged a non-durable update")
++	}
++}

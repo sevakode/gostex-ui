@@ -145,6 +145,23 @@ internal object MovieLibraryStore {
         return write(context, existing.map { if (it.id == movieId) it.copy(sources = remaining) else it })
     }
 
+    /** Relink the selected source after the same torrent is ready on the other engine. */
+    @Synchronized fun switchTorrentSource(context: Context, movieId: String, expected: MovieSource, target: MovieTorrentRef): Boolean {
+        val original = MovieTorrentRef.parse(expected.uri) ?: return false
+        val destination = target.copy(hash = target.hash.lowercase(Locale.ROOT))
+        if (original.hash != destination.hash || original.backend == destination.backend ||
+            original in torrentRemovals || destination in torrentRemovals) return false
+
+        val existing = read(context)
+        val movie = existing.firstOrNull { it.id == movieId } ?: return false
+        val sourceIndex = movie.sources.indices.singleOrNull { movie.sources[it] == expected } ?: return false
+        if (movie.sources.any { MovieTorrentRef.parse(it.uri) == destination }) return false
+
+        val sources = movie.sources.toMutableList()
+        sources[sourceIndex] = expected.copy(uri = destination.uri)
+        return write(context, existing.map { if (it.id == movieId) movie.copy(sources = sources) else it })
+    }
+
     private fun write(context: Context, updated: List<SavedMovie>): Boolean {
         val array = JSONArray()
         updated.forEach { entry ->

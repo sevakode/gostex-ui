@@ -23,6 +23,12 @@
     <string name="movies_no_sources">No hay fuentes. Añade un complemento o un enlace propio.</string>
     <string name="movies_play">Reproducir</string>
     <string name="movies_source_options">Opciones</string>
+    <string name="movies_use_bundled_torrserver">Usar TorrServer integrado</string>
+    <string name="movies_use_external_torrserver">Usar TorrServe externo</string>
+    <string name="movies_switch_torrserver_need_file">Elige el archivo .torrent original para añadir esta fuente al motor seleccionado.</string>
+    <string name="movies_switch_torrserver_pick_file">Elegir archivo .torrent</string>
+    <string name="movies_switch_torrserver_done">Se cambió el motor de esta fuente.</string>
+    <string name="movies_switch_torrserver_failed">No se pudo cambiar el motor. Comprueba la fuente e inténtalo de nuevo.</string>
     <string name="movies_choose_player">Elegir reproductor</string>
     <string name="movies_open_in_ace">Abrir torrent en Ace · elegir archivo allí</string>
     <string name="movies_ace_make_default">Usar Ace por defecto para este título</string>

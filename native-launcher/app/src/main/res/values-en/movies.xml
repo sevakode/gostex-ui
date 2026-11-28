@@ -23,6 +23,12 @@
     <string name="movies_no_sources">No sources. Add an add-on or your own link.</string>
     <string name="movies_play">Play</string>
     <string name="movies_source_options">Options</string>
+    <string name="movies_use_bundled_torrserver">Use built-in TorrServer</string>
+    <string name="movies_use_external_torrserver">Use external TorrServe</string>
+    <string name="movies_switch_torrserver_need_file">Choose the original .torrent file to add this source to the selected engine.</string>
+    <string name="movies_switch_torrserver_pick_file">Choose .torrent file</string>
+    <string name="movies_switch_torrserver_done">Engine changed for this source.</string>
+    <string name="movies_switch_torrserver_failed">Could not change the engine. Check the source and try again.</string>
     <string name="movies_choose_player">Choose player</string>
     <string name="movies_open_in_ace">Open torrent in Ace · choose file there</string>
     <string name="movies_ace_make_default">Use Ace for this title by default</string>

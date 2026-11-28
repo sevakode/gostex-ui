@@ -47,9 +47,56 @@ class Uri private constructor(private val u: java.net.URI) {
 checks = '''package tv.orbit.shield
 import android.content.Context
 import org.json.JSONObject
+
+private fun checkTorrentSourceSwitch() {
+    val ctx = Context()
+    val hash = "a".repeat(40)
+    val original = MovieSource("Episode", "TORRSERVER://${hash.uppercase()}", 3, 100, "Show.S02E03.mkv")
+    val target = MovieTorrentRef(hash.uppercase(), TorrBackend.BUNDLED)
+    val alternate = MovieSource("Other provider", "https://example.com/video.mp4")
+    val movie = SavedMovie("local:switch", "Series", "2026", "https://example.com/poster.png",
+        listOf(alternate, original), 2400, "series")
+    val unrelated = SavedMovie("local:other", "Another card", "", null, listOf(alternate))
+    check(MovieLibraryStore.save(ctx, unrelated))
+    check(MovieLibraryStore.save(ctx, movie))
+
+    val beforeSwitch = ctx.prefs.raw
+    check(!MovieLibraryStore.switchTorrentSource(ctx, movie.id, original, MovieTorrentRef(hash, TorrBackend.EXTERNAL)))
+    check(!MovieLibraryStore.switchTorrentSource(ctx, movie.id, original, MovieTorrentRef("b".repeat(40), TorrBackend.BUNDLED)))
+    check(!MovieLibraryStore.switchTorrentSource(ctx, movie.id, original.copy(fileIndex = 4), target))
+    check(!MovieLibraryStore.switchTorrentSource(ctx, movie.id, alternate, target))
+    check(MovieLibraryStore.reserveTorrentRemoval(ctx, hash, TorrBackend.BUNDLED))
+    check(!MovieLibraryStore.switchTorrentSource(ctx, movie.id, original, target))
+    check(ctx.prefs.raw == beforeSwitch)
+    MovieLibraryStore.endTorrentRemoval(hash, TorrBackend.BUNDLED)
+
+    val duplicate = MovieSource("Separate link", "torrserver-bundled://${hash.uppercase()}", 1)
+    check(MovieLibraryStore.save(ctx, movie.copy(sources = movie.sources + duplicate)))
+    check(!MovieLibraryStore.switchTorrentSource(ctx, movie.id, original, target))
+    check(MovieLibraryStore.read(ctx).last().sources == movie.sources + duplicate)
+    check(MovieLibraryStore.save(ctx, movie.copy(sources = movie.sources + original)))
+    check(!MovieLibraryStore.switchTorrentSource(ctx, movie.id, original, target))
+
+    val edited = original.copy(label = "Renamed episode")
+    val updated = movie.copy(title = "Renamed series", sources = listOf(alternate, edited))
+    check(MovieLibraryStore.save(ctx, updated))
+    check(!MovieLibraryStore.switchTorrentSource(ctx, movie.id, original, target))
+    check(MovieLibraryStore.switchTorrentSource(ctx, movie.id, edited, target))
+    val switched = edited.copy(uri = target.uri)
+    check(MovieLibraryStore.read(ctx) == listOf(unrelated, updated.copy(sources = listOf(alternate, switched))))
+    check(!MovieLibraryStore.reserveTorrentRemoval(ctx, hash, TorrBackend.BUNDLED))
+    check(MovieLibraryStore.reserveTorrentRemoval(ctx, hash))
+    MovieLibraryStore.endTorrentRemoval(hash)
+
+    check(MovieLibraryStore.remove(ctx, movie.id))
+    check(!MovieLibraryStore.switchTorrentSource(ctx, movie.id, switched, MovieTorrentRef(hash, TorrBackend.EXTERNAL)))
+    check(MovieLibraryStore.read(ctx) == listOf(unrelated))
+}
+
 fun main() {
     val ctx = Context()
     val hash = "0123456789abcdef0123456789abcdef01234567"
+    checkTorrentSourceSwitch()
     val magnet = "magnet:?xt=urn:btih:$hash&dn=Film"
     check(MovieLibraryStore.validSource(magnet))
     check(MovieLibraryStore.validSource("magnet:?xt=urn%3Abtih%3A$hash"))
@@ -167,7 +214,7 @@ fun main() {
     check(links.size == 3 && links[0].external && links[0].uri == "https://example.com/watch?id=1")
     check(!links[1].external && links[1].uri.endsWith("video.mp4"))
     check(!links[2].external && links[2].uri.startsWith("magnet:"))
-    println("PASS: media storage, add-ons, episodes, streams and validated external service links")
+    println("PASS: media storage, torrent source switch, add-ons, episodes, streams and validated external service links")
 }
 '''
 with tempfile.TemporaryDirectory(prefix='gostex-movies-') as td:

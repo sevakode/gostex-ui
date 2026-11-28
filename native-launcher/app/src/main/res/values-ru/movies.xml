@@ -23,6 +23,12 @@
     <string name="movies_no_sources">Источники не найдены. Добавь дополнение или свою ссылку.</string>
     <string name="movies_play">Смотреть</string>
     <string name="movies_source_options">Действия</string>
+    <string name="movies_use_bundled_torrserver">Использовать встроенный TorrServer</string>
+    <string name="movies_use_external_torrserver">Использовать внешний TorrServe</string>
+    <string name="movies_switch_torrserver_need_file">Выбери исходный .torrent-файл, чтобы добавить эту раздачу в выбранный движок.</string>
+    <string name="movies_switch_torrserver_pick_file">Выбрать .torrent-файл</string>
+    <string name="movies_switch_torrserver_done">Движок для этого источника изменён.</string>
+    <string name="movies_switch_torrserver_failed">Не удалось сменить движок. Проверь источник и попробуй снова.</string>
     <string name="movies_choose_player">Выбрать плеер</string>
     <string name="movies_open_in_ace">Открыть торрент в Ace · выбрать файл там</string>
     <string name="movies_ace_make_default">Использовать Ace для этого фильма по умолчанию</string>

@@ -11,6 +11,7 @@ import kotlinx.coroutines.withContext
 internal object TorrPrefetch {
     private const val COUNT = "downloads.prefetch.count"
     private const val QUOTA = "downloads.prefetch.quotaGiB"
+    private val infoHash = Regex("[0-9a-fA-F]{40}")
     val counts = listOf(0, 1, 2, 3)
     val quotas = listOf(4, 8, 16, 32, 64)
     fun count(context: Context): Int = runCatching { context.getSharedPreferences("orbit", 0).getInt(COUNT, 1) }.getOrDefault(1).takeIf { it in counts } ?: 1
@@ -77,7 +78,7 @@ internal object TorrPrefetch {
         }
     }
 
-    /** Prepare new prefetch jobs and identify the selected episode's file in the same queue. */
+    /** Prepare prefetch jobs, or reuse a durable selected file when there is another-engine download. */
     suspend fun start(
         context: Context,
         movieId: String,
@@ -86,11 +87,12 @@ internal object TorrPrefetch {
         currentId: Int,
         backend: TorrBackend = TorrBackend.EXTERNAL,
         ensureSelected: Boolean = false,
+        reuseOnly: Boolean = false,
         canStart: () -> Boolean,
     ): TorrDownloadJob? {
         if (PortableMaintenance.running || !canStart()) return null
         val file = videos.singleOrNull { it.id == currentId && it.size > 0 && it in entry.files } ?: return null
-        if (ensureSelected) return startSelected(context, movieId, entry, file, backend, canStart)
+        if (ensureSelected || reuseOnly) return startSelected(context, movieId, entry, file, backend, reuseOnly, canStart)
         val (tree, freshJobs) = withContext(Dispatchers.IO) {
             if (PortableMaintenance.running) return@withContext null
             val tree = destination(context) ?: return@withContext null
@@ -112,12 +114,12 @@ internal object TorrPrefetch {
                 // The queue retains the file even if Android denies the foreground start.
             }
         }
-        return singleMovieJob(matchingJobs(entry, file, backend).filter { it.tree == tree.toString() }, movieId)
+        return singleMovieJob(matchingJobs(entry, file).filter { it.backend == backend && it.tree == tree.toString() }, movieId)
     }
 
-    private fun matchingJobs(entry: TorrCatalogEntry, file: TorrCatalogFile, backend: TorrBackend): List<TorrDownloadJob> =
+    private fun matchingJobs(entry: TorrCatalogEntry, file: TorrCatalogFile): List<TorrDownloadJob> =
         TorrDownloadStore.jobs.value.filter {
-            it.http == null && it.backend == backend && it.hash.equals(entry.hash, ignoreCase = true) &&
+            it.http == null && it.hash.equals(entry.hash, ignoreCase = true) &&
                 it.index == file.id && it.total == file.size
         }
 
@@ -130,30 +132,50 @@ internal object TorrPrefetch {
 
     private suspend fun startSelected(
         context: Context, movieId: String, entry: TorrCatalogEntry, file: TorrCatalogFile,
-        backend: TorrBackend, canStart: () -> Boolean,
+        backend: TorrBackend, reuseOnly: Boolean, canStart: () -> Boolean,
     ): TorrDownloadJob? {
-        if (!TorrPlayback.isVideo(file.path)) return null
+        if (!infoHash.matches(entry.hash) || file.id <= 0 || !TorrPlayback.isVideo(file.path)) return null
+        if (reuseOnly && matchingJobs(entry, file).none { it.backend != backend }) return null
         val (job, freshFolder) = withContext(Dispatchers.IO) {
             if (PortableMaintenance.running) return@withContext null
             TorrDownloadStore.recover(context)
             val folder = destination(context)
-            val matches = matchingJobs(entry, file, backend)
+            fun selectExisting(matches: List<TorrDownloadJob>): TorrDownloadJob? {
+                val preferred = matches.filter { it.backend == backend }
+                // Across engines, reuse only a single durable copy that belongs to this card or was queued manually.
+                val existing = if (preferred.isEmpty()) matches.singleOrNull()
+                    ?.takeIf { it.prefetchMovieId == movieId || it.prefetchMovieId.isBlank() }
+                    else singleMovieJob(preferred.filter { it.tree == folder?.toString() }, movieId)
+                        ?: singleMovieJob(preferred, movieId)
+                existing ?: return null
+                if (existing.error == "video_invalid") return null
+                val tree = Uri.parse(existing.tree)
+                if (existing.state != "done") return existing.takeIf { writable(context, tree) }
+                if (existing.backend == backend) return existing
+                val document = Uri.parse(existing.document)
+                return existing.takeIf {
+                    context.contentResolver.persistedUriPermissions.any { grant ->
+                        grant.isReadPermission && (grant.uri == tree || grant.uri == document)
+                    }
+                }
+            }
+            val matches = matchingJobs(entry, file)
             if (matches.isNotEmpty()) {
-                val existing = singleMovieJob(matches.filter { it.tree == folder?.toString() }, movieId)
-                    ?: singleMovieJob(matches, movieId) ?: return@withContext null
-                if (existing.state != "done" && !writable(context, Uri.parse(existing.tree))) return@withContext null
+                val existing = selectExisting(matches) ?: return@withContext null
                 return@withContext existing to null
             }
+            if (reuseOnly) return@withContext null
             val tree = folder ?: return@withContext null
             val fresh = prepare(context, movieId, tree, entry, listOf(file), file.id, backend, ensureSelected = true)
                 .singleOrNull()
-            val selected = fresh ?: singleMovieJob(matchingJobs(entry, file, backend).filter { it.tree == tree.toString() }, movieId)
-                ?: return@withContext null
-            selected to tree.toString()
+            if (fresh != null) return@withContext fresh to tree.toString()
+            val existing = selectExisting(matchingJobs(entry, file)) ?: return@withContext null
+            existing to null
         } ?: return null
         if (PortableMaintenance.running || !canStart() ||
             freshFolder != null && destination(context)?.toString() != freshFolder) return null
         val current = TorrDownloadStore.jobs.value.firstOrNull { it.id == job.id } ?: return null
+        if (current.error == "video_invalid") return null
         if (current.state in setOf("paused", "error", "queued")) {
             try {
                 TorrDownloadActions.startMany(context, listOf(current.id))

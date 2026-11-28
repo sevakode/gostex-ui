@@ -81,13 +81,20 @@ class MovieLibraryActivity : ComponentActivity() {
     private var sourceRemovalVersion by mutableIntStateOf(0)
     private var pendingFileId: String? = null
     private var pendingRestoreTorrent: MovieTorrentRef? = null
+    private var pendingSourceSwitch: SourceSwitchRequest? = null
+    private var sourceSwitchFocus by mutableStateOf<SourceSwitchRequest?>(null)
     private var pendingTorrent: MovieTorrentRef? = null
     private var pendingTorrentTitle: String = ""
 
     private val torrentPicker = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val id = pendingFileId.also { pendingFileId = null }
         val restore = pendingRestoreTorrent.also { pendingRestoreTorrent = null }
+        val sourceSwitch = pendingSourceSwitch.also { pendingSourceSwitch = null }
         val uri = result.data?.data
+        if (sourceSwitch != null) {
+            if (result.resultCode == RESULT_OK && uri != null) switchTorrentSource(sourceSwitch, uri)
+            return@registerForActivityResult
+        }
         if (id != null && uri != null) {
             if (restore != null) {
                 restoreTorrentFile(id, restore, uri)
@@ -104,6 +111,8 @@ class MovieLibraryActivity : ComponentActivity() {
             if (!accepted) toast(R.string.movies_file_error)
         }
     }
+
+    private data class SourceSwitchRequest(val movieId: String, val source: MovieSource)
 
     private data class BundledFolderRequest(
         val movieId: String,
@@ -326,6 +335,13 @@ class MovieLibraryActivity : ComponentActivity() {
         pendingFileId = savedInstanceState?.getString(STATE_PENDING_FILE_ID)
         pendingRestoreTorrent = savedInstanceState?.getString(STATE_PENDING_RESTORE_SOURCE)?.let(MovieTorrentRef::parse)
             ?: savedInstanceState?.getString(STATE_PENDING_RESTORE_HASH)?.let { MovieTorrentRef.parse("torrserver://$it") }
+        pendingSourceSwitch = savedInstanceState?.getBundle(STATE_SOURCE_SWITCH)?.let { state ->
+            val movieId = state.getString(EXTRA_MOVIE_ID) ?: return@let null
+            val uri = state.getString("uri")?.takeIf { MovieTorrentRef.parse(it) != null } ?: return@let null
+            SourceSwitchRequest(movieId, MovieSource(state.getString("label").orEmpty(), uri,
+                state.getInt("fileIndex", -1).takeIf { it >= 0 },
+                state.getLong("sizeBytes", -1).takeIf { it > 0 }, state.getString("filenameHint")))
+        }
         pendingBundledFolder = savedInstanceState?.getBundle(STATE_BUNDLED_FOLDER)?.let { state ->
             val movieId = state.getString(EXTRA_MOVIE_ID)?.takeIf { it.isNotBlank() && it.length <= 256 }
             val torrent = state.getString("source")?.let(MovieTorrentRef::parse)?.takeIf { it.backend == TorrBackend.BUNDLED }
@@ -387,6 +403,16 @@ class MovieLibraryActivity : ComponentActivity() {
         }
         outState.putString(STATE_PENDING_FILE_ID, pendingFileId)
         outState.putString(STATE_PENDING_RESTORE_SOURCE, pendingRestoreTorrent?.uri)
+        pendingSourceSwitch?.let { request ->
+            outState.putBundle(STATE_SOURCE_SWITCH, Bundle().apply {
+                putString(EXTRA_MOVIE_ID, request.movieId)
+                putString("uri", request.source.uri)
+                putString("label", request.source.label)
+                request.source.fileIndex?.let { putInt("fileIndex", it) }
+                request.source.sizeBytes?.let { putLong("sizeBytes", it) }
+                putString("filenameHint", request.source.filenameHint)
+            })
+        }
         pendingBundledFolder?.let { request ->
             outState.putBundle(STATE_BUNDLED_FOLDER, Bundle().apply {
                 putString(EXTRA_MOVIE_ID, request.movieId)
@@ -436,6 +462,7 @@ class MovieLibraryActivity : ComponentActivity() {
         private const val STATE_PENDING_FILE_ID = "pending_file_id"
         private const val STATE_PENDING_RESTORE_HASH = "pending_restore_hash"
         private const val STATE_PENDING_RESTORE_SOURCE = "pending_restore_source"
+        private const val STATE_SOURCE_SWITCH = "media.source_switch"
         private const val STATE_BUNDLED_FOLDER = "media.bundled_folder"
         private const val STATE_FOLDER_ACCESS_REQUEST = "media.folder_access_request"
         private const val STATE_FOLDER_ACCESS_FOCUS = "media.folder_access_focus"
@@ -618,11 +645,73 @@ class MovieLibraryActivity : ComponentActivity() {
         val movie = saveSelected() ?: return
         pendingFileId = movie.id
         pendingRestoreTorrent = restore
+        openTorrentPicker()
+    }
+
+    private fun openTorrentPicker() {
         runCatching { torrentPicker.launch(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE); type = "*/*"
             putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/x-bittorrent", "application/octet-stream"))
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
-        }) }.onFailure { pendingFileId = null; pendingRestoreTorrent = null; toast(R.string.movies_file_error) }
+        }) }.onFailure {
+            pendingFileId = null
+            pendingRestoreTorrent = null
+            pendingSourceSwitch = null
+            toast(R.string.movies_file_error)
+        }
+    }
+
+    private fun switchTorrentSource(request: SourceSwitchRequest, file: Uri? = null) {
+        val (movieId, source) = request
+        val original = MovieTorrentRef.parse(source.uri) ?: return
+        val target = original.copy(backend = when (original.backend) {
+            TorrBackend.EXTERNAL -> TorrBackend.BUNDLED
+            TorrBackend.BUNDLED -> TorrBackend.EXTERNAL
+        })
+        if (busy || readFailed || selected?.id != movieId || PortableMaintenance.running) return
+        if (saved.firstOrNull { it.id == movieId }?.sources?.contains(source) != true) {
+            toast(R.string.movies_switch_torrserver_failed)
+            return
+        }
+        val generation = ++requestGeneration
+        fun stillSelected() = generation == requestGeneration && selected?.id == movieId && !isFinishing && !isDestroyed
+        busy = true
+        progressMessage = getString(R.string.movies_restore_working)
+        error = ""
+        lifecycleScope.launch {
+            try {
+                withDownloadTorrServer(this@MovieLibraryActivity, target.backend) { port, authorize ->
+                    if (file == null) TorrServerCatalog.get(target.hash, port, authorize)
+                    else contentResolver.openInputStream(file)?.use { TorrServerCatalog.restoreFromFile(it, target.hash, port, authorize) }
+                        ?: throw java.io.IOException("Cannot open torrent")
+                }
+                if (!stillSelected()) return@launch
+                if (PortableMaintenance.running || !MovieLibraryStore.switchTorrentSource(this@MovieLibraryActivity, movieId, source, target)) {
+                    error = getString(R.string.movies_switch_torrserver_failed)
+                    return@launch
+                }
+                if (missingTorrent == original) missingTorrent = null
+                sourceSwitchFocus = SourceSwitchRequest(movieId, source.copy(uri = target.uri))
+                refresh()
+                toast(R.string.movies_switch_torrserver_done)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (failure: Exception) {
+                if (!stillSelected()) return@launch
+                when {
+                    failure is TorrEntryMissing && file == null -> AlertDialog.Builder(this@MovieLibraryActivity)
+                        .setMessage(R.string.movies_switch_torrserver_need_file)
+                        .setNegativeButton(R.string.movies_cancel, null)
+                        .setPositiveButton(R.string.movies_switch_torrserver_pick_file) { _, _ ->
+                            if (stillSelected() && !PortableMaintenance.running) {
+                                pendingSourceSwitch = request
+                                openTorrentPicker()
+                            }
+                        }.show()
+                    failure is TorrentIdentityMismatch -> error = getString(R.string.movies_restore_file_mismatch)
+                    else -> error = getString(R.string.movies_switch_torrserver_failed)
+                }
+            } finally { if (generation == requestGeneration) busy = false }
+        }
     }
 
     private fun restoreTorrentFile(movieId: String, torrent: MovieTorrentRef, uri: Uri) {
@@ -725,6 +814,7 @@ class MovieLibraryActivity : ComponentActivity() {
 
     private fun leaveMoviePage(destination: String) {
         stopSourceLookup()
+        sourceSwitchFocus = null
         navigation.selected = null
         discoverSavedSources = false
         error = ""
@@ -927,7 +1017,7 @@ class MovieLibraryActivity : ComponentActivity() {
                     lifecycleScope.launch {
                         val file = videos[index]
                         val job = try {
-                            when {
+                            val currentJob = when {
                                 backend == TorrBackend.BUNDLED && movieId != null -> TorrPrefetch.start(
                                     this@MovieLibraryActivity, movieId, entry, if (seriesId == null) listOf(file) else videos,
                                     file.id, backend = backend, ensureSelected = true, canStart = ::stillSelected,
@@ -936,6 +1026,10 @@ class MovieLibraryActivity : ComponentActivity() {
                                     videos, file.id, canStart = ::stillSelected)
                                 else -> TorrPreparationDialog.matchingDownload(this@MovieLibraryActivity, entry.hash, file.id, file.size, backend)
                             }
+                            currentJob ?: if (address != null && movieId != null && backend == TorrBackend.EXTERNAL) {
+                                TorrPrefetch.start(this@MovieLibraryActivity, movieId, entry, listOf(file), file.id,
+                                    backend = backend, reuseOnly = true, canStart = ::stillSelected)
+                            } else null
                         } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
                         catch (_: Exception) { null }
                         if (!stillSelected()) return@launch
@@ -1398,6 +1492,15 @@ class MovieLibraryActivity : ComponentActivity() {
                             item { Text(tr(R.string.movies_torrent_hint), color = Color.LightGray, fontSize = 13.sp) }
                             stored?.sources?.let { savedSources ->
                                 items(savedSources, key = { "saved:${it.uri}:${it.fileIndex}" }) { source ->
+                                    val optionsFocus = remember { FocusRequester() }
+                                    val focusAfterSwitch = sourceSwitchFocus?.let { it.movieId == movie.id && it.source == source } == true
+                                    LaunchedEffect(focusAfterSwitch) {
+                                        if (focusAfterSwitch) {
+                                            withFrameNanos { }
+                                            runCatching { optionsFocus.requestFocus() }
+                                            sourceSwitchFocus = null
+                                        }
+                                    }
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         val sourceLabel = if (source.uri.startsWith("content:", ignoreCase = true) && source.label.startsWith("raw:/"))
                                             source.label.substringAfterLast('/').ifBlank { source.label }
@@ -1406,30 +1509,33 @@ class MovieLibraryActivity : ComponentActivity() {
                                             if (canDefaultToAce(source) && preferredAceSource(movie.id) == source.uri) openTorrentInAce(source)
                                             else play(source)
                                         })
-                                        SettingRow(tr(R.string.movies_source_options), modifier = Modifier.widthIn(max = 180.dp), onClick = {
+                                        SettingRow(tr(R.string.movies_source_options), modifier = Modifier.widthIn(max = 180.dp).focusRequester(optionsFocus), onClick = {
                                             val canOpenInAce = Uri.parse(source.uri).scheme.equals("content", ignoreCase = true)
                                             val canPreferAce = canDefaultToAce(source)
                                             val isPreferredAce = canPreferAce && preferredAceSource(movie.id) == source.uri
-                                            val options = buildList {
-                                                add(getString(R.string.movies_choose_player))
-                                                if (canOpenInAce) add(getString(R.string.movies_open_in_ace))
-                                                if (canPreferAce) add(getString(if (isPreferredAce) R.string.movies_ace_clear_default else R.string.movies_ace_make_default))
-                                                add(getString(R.string.movies_remove_source))
+                                            val torrent = MovieTorrentRef.parse(source.uri)
+                                            val options = buildList<Pair<Int, () -> Unit>> {
+                                                add(R.string.movies_choose_player to { play(source, choosePlayer = true) })
+                                                if (canOpenInAce) add(R.string.movies_open_in_ace to { openTorrentInAce(source) })
+                                                if (canPreferAce) {
+                                                    val label = if (isPreferredAce) R.string.movies_ace_clear_default else R.string.movies_ace_make_default
+                                                    add(label to {
+                                                        val editor = getSharedPreferences("orbit", MODE_PRIVATE).edit()
+                                                        if (isPreferredAce) editor.remove(preferredAceKey(movie.id))
+                                                        else editor.putString(preferredAceKey(movie.id), source.uri)
+                                                        editor.apply()
+                                                    })
+                                                }
+                                                if (torrent != null && (torrent.backend == TorrBackend.BUNDLED || ManagedTorrServer.isAvailable(this@MovieLibraryActivity))) {
+                                                    val label = if (torrent.backend == TorrBackend.BUNDLED) R.string.movies_use_external_torrserver
+                                                        else R.string.movies_use_bundled_torrserver
+                                                    add(label to { switchTorrentSource(SourceSwitchRequest(movie.id, source)) })
+                                                }
+                                                add(R.string.movies_remove_source to { confirmRemoveSource(movie.id, source) })
                                             }
                                             AlertDialog.Builder(this@MovieLibraryActivity).setTitle(R.string.movies_source_options)
-                                                .setItems(options.toTypedArray()) { _, index ->
-                                                    when {
-                                                        index == 0 -> play(source, choosePlayer = true)
-                                                        canOpenInAce && index == 1 -> openTorrentInAce(source)
-                                                        canPreferAce && index == 2 -> {
-                                                            val editor = getSharedPreferences("orbit", MODE_PRIVATE).edit()
-                                                            if (isPreferredAce) editor.remove(preferredAceKey(movie.id))
-                                                            else editor.putString(preferredAceKey(movie.id), source.uri)
-                                                            editor.apply()
-                                                        }
-                                                        else -> confirmRemoveSource(movie.id, source)
-                                                    }
-                                                }.setNegativeButton(R.string.movies_cancel, null).show()
+                                                .setItems(options.map { getString(it.first) }.toTypedArray()) { _, index -> options[index].second() }
+                                                .setNegativeButton(R.string.movies_cancel, null).show()
                                         })
                                     }
                                     val estimate = source.sizeBytes?.let { size -> movie.durationSeconds?.let { MoviePlaybackEstimator.estimate(size, it, null) } }

@@ -174,7 +174,7 @@ object TorrServerCatalog {
 internal data class TorrDownloadJob(val id:String,val hash:String,val index:Int,val total:Long,val name:String,
  val tree:String,val document:String,val finalName:String,val offset:Long=0,val state:String="paused",
  val parentId:String="",val grouped:Boolean=false,val prefetchMovieId:String="",val http:HttpDownloadOrigin?=null,
- val backend:TorrBackend=TorrBackend.EXTERNAL)
+ val backend:TorrBackend=TorrBackend.EXTERNAL,val error:String="")
 internal enum class TorrBackend { EXTERNAL, BUNDLED }
 internal suspend fun <T> withDownloadTorrServer(context:Context,backend:TorrBackend,call:(Int,((HttpURLConnection)->Unit)?)->T):T {
  check(backend==TorrBackend.BUNDLED)
@@ -507,12 +507,53 @@ fun main()=runBlocking {
  check(resumed==stopped.copy(state="queued") && resumed.document==created.document && ctx.contentResolver.creates==1)
  check(TorrDownloadActions.lastStarted==listOf(created.id))
 
- // An external job cannot be relabelled or duplicated into another partial in the same managed directory.
+ // An exact external job retains its engine and partial when selected from a bundled source.
  ctx=downloadFixture()
  val externalCopy=stopped.copy(backend=TorrBackend.EXTERNAL)
  store(externalCopy)
- check(explicit(bundledEntry,newFile.id)==null && TorrDownloadActions.starts==0 && ctx.contentResolver.creates==0)
- check(TorrDownloadStore.jobs.value==listOf(externalCopy))
+ val externalResumed=externalCopy.copy(state="queued")
+ check(explicit(bundledEntry,newFile.id)==externalResumed)
+ check(TorrDownloadActions.lastStarted==listOf(externalCopy.id) && ctx.contentResolver.creates==0)
+ check(TorrDownloadStore.jobs.value==listOf(externalResumed))
+
+ ctx=downloadFixture()
+ store(externalCopy, stopped.copy(id="preferred", state="running"))
+ check(explicit(bundledEntry,newFile.id)?.id=="preferred")
+ check(TorrDownloadActions.starts==0 && ctx.contentResolver.creates==0)
+ store(externalCopy, externalCopy.copy(id="second", tree=formerTree.toString()))
+ check(explicit(bundledEntry,newFile.id)==null)
+ store(externalCopy.copy(prefetchMovieId="other-movie"))
+ check(explicit(bundledEntry,newFile.id)==null)
+ store(externalCopy.copy(total=99))
+ check(explicit(bundledEntry,newFile.id)==null)
+ store(externalCopy.copy(state="error",error="video_invalid"))
+ check(explicit(bundledEntry,newFile.id)==null)
+ check(TorrDownloadActions.starts==0 && ctx.contentResolver.creates==0)
+
+ ctx.contentResolver.persistedUriPermissions.clear()
+ ctx.contentResolver.persistedUriPermissions+=Permission(tree,isWritePermission=false)
+ store(externalCopy)
+ check(explicit(bundledEntry,newFile.id)==null)
+ val externalDone=externalCopy.copy(state="done",offset=externalCopy.total)
+ store(externalDone)
+ check(explicit(bundledEntry,newFile.id)==externalDone)
+ ctx.contentResolver.persistedUriPermissions.clear()
+ check(explicit(bundledEntry,newFile.id)==null)
+ check(TorrDownloadActions.starts==0 && ctx.contentResolver.creates==0)
+
+ ctx=downloadFixture()
+ suspend fun reuseFromExternal() = TorrPrefetch.start(ctx,"movie",bundledEntry,bundledEntry.files,newFile.id,
+     TorrBackend.EXTERNAL, reuseOnly=true) { true }
+ TorrDownloadStore.broken=true
+ check(reuseFromExternal()==null && ctx.contentResolver.creates==0)
+ TorrDownloadStore.broken=false
+ val manualBundled=stopped.copy(prefetchMovieId="")
+ store(manualBundled)
+ check(TorrPrefetch.start(ctx,"movie",bundledEntry,bundledEntry.files,newFile.id) { true }==null)
+ check(TorrDownloadActions.starts==0 && ctx.contentResolver.creates==0)
+ check(reuseFromExternal()==manualBundled.copy(state="queued"))
+ check(TorrDownloadActions.lastStarted==listOf(manualBundled.id) && ctx.contentResolver.creates==0)
+ check(TorrDownloadStore.jobs.value.single().backend==bundled)
 
  ctx=fixture()
  TorrPrefetch.recoverEntry(ctx,"movie",TorrServerCatalog.entry,bundled)
@@ -539,7 +580,7 @@ fun main()=runBlocking {
  store()
  TorrPrefetch.refillAfterDelete(ctx,completed) { true }
  check(TorrServerCatalog.peerRequests==2)
- println("PASS: explicit bundled playback uses one persisted job, resumes the same document, and enforces route and quota")
+ println("PASS: explicit playback reuses one exact local file across engines and enforces route, grants and quota")
 }
 '''
 

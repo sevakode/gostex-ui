@@ -25,6 +25,9 @@
     <string name="prefetch_missing">El archivo no está disponible. Comprueba la unidad.</string>
     <string name="prefetch_delete">Eliminar archivo</string>
     <string name="prefetch_delete_confirm">¿Eliminar el archivo descargado «%1$s»? La fuente seguirá en la biblioteca.</string>
+    <string name="prefetch_delete_folder_hint">Para eliminar «%1$s», elige su carpeta de descarga original y permite los cambios.</string>
+    <string name="prefetch_delete_choose_folder">Elegir carpeta original</string>
+    <string name="prefetch_delete_folder_read_only">Para eliminar este archivo, necesitas permiso de escritura en la carpeta original.</string>
     <string name="prefetch_delete_failed">No se pudo eliminar el archivo de forma segura. Comprueba la unidad.</string>
     <string name="prefetch_checking">Comprobando la copia guardada…</string>
     <string name="prefetch_damaged">La copia guardada está dañada</string>

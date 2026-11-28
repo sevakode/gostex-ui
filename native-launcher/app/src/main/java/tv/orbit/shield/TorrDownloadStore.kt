@@ -61,9 +61,10 @@ internal object TorrDownloadStore {
         return job
     }
 
-    @Synchronized fun beginDeletePrefetch(context: Context, id: String): TorrDownloadJob? {
+    @Synchronized fun beginDeletePrefetch(context: Context, expected: TorrDownloadJob): TorrDownloadJob? {
         init(context)
-        val job = mutable.value.firstOrNull { it.id == id && it.state == "done" && it.prefetchMovieId.isNotBlank() } ?: return null
+        val id = expected.id
+        val job = mutable.value.firstOrNull { it == expected && it.state == "done" && it.prefetchMovieId.isNotBlank() } ?: return null
         if (id in activeJobs || id in discardingJobs) return null
         discardingJobs += id
         return job

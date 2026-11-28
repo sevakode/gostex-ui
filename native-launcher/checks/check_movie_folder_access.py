@@ -53,9 +53,11 @@ assert 'super.onResume()' in resume and 'refreshFolderGrants()' in resume
 # The only direct persistable grant remains the existing torrent-file picker.
 assert ui.count('takePersistableUriPermission') == 1
 
-restore = between('private fun restoreFolderAccess(', 'private val emulatorInstall')
+restore = between('private fun restoreFolderAccess(', 'private fun canOpenFolderPicker(')
 assert '!needsFolderAccess(job)' in restore and 'folderAccessBusy' in restore and 'folderAccessRequest != null' in restore
-assert 'Intent.ACTION_OPEN_DOCUMENT_TREE' in restore and 'frameworkpackagestubs' in restore
+picker_support = between('private fun canOpenFolderPicker(', 'private val episodeDeletePicker =')
+assert 'canOpenFolderPicker()' in restore
+assert 'Intent.ACTION_OPEN_DOCUMENT_TREE' in picker_support and 'frameworkpackagestubs' in picker_support
 assert 'folderAccessPicker.launch(Uri.parse(job.tree))' in restore
 assert 'R.string.document_picker_unavailable' in restore
 for forbidden in ('TorrDownloadStore.update', 'putString', 'torrDownloadFolder'):
@@ -71,12 +73,24 @@ assert 'if (restoreAccess) { restoreFolderAccess(job)' not in row
 assert 'prepareTorrent(Uri.parse("torrserver://${job.hash}"), null, false, null, exactFileId = job.index)' in row
 assert 'if (restoreAccess) SettingRow(tr(R.string.torr_folder_access_restore), tr(R.string.torr_folder_access_finished_hint)' in row
 assert 'onClick = { restoreFolderAccess(job) })' in row
-assert 'if (!restoreAccess && job.id == folderAccessReturnFocus) Modifier.focusRequester(offlineFocus)' in row
-assert 'modifier = if (job.id == folderAccessReturnFocus) Modifier.focusRequester(offlineFocus) else Modifier' in row
+assert 'if (!returnToDelete && !restoreAccess && job.id == returnEpisodeFocus) Modifier.focusRequester(offlineFocus)' in row
+assert 'if (!returnToDelete && job.id == returnEpisodeFocus) Modifier.focusRequester(offlineFocus)' in row
+assert 'if (returnToDelete && job.id == returnEpisodeFocus) Modifier.focusRequester(offlineFocus)' in row
 focus = between('val offlineFocus = remember { FocusRequester() }', 'LaunchedEffect(sourceRemovalVersion)')
 assert 'offlineFocus.requestFocus()' in focus and 'folderAccessReturnFocus = null' in focus
 print('PASS: saved-episode regrant takes the exact recorded tree read-only and never edits the job, file or default folder')
 print('PASS: unknown snapshot stays playable, picker request survives recreation, focus returns to the same episode row')
+
+# Choosing a folder for deletion uses temporary access and still requires the final confirmation.
+delete_picker = between('private val episodeDeletePicker =', 'private fun canDeleteEpisode(')
+assert 'original != TorrDownloadFolderAccess.identity(uri.toString())' in delete_picker
+assert '!canDeleteEpisode(expected)' in delete_picker and '!hasEpisodeDeleteAccess(expected)' in delete_picker
+assert 'confirmEpisodeDeletion(expected)' in delete_picker and 'deletePrefetch' not in delete_picker
+assert 'requestEpisodeDeletion(job)' in row and 'deletePrefetch' not in row
+delete_confirm = between('private fun confirmEpisodeDeletion(', 'private val emulatorInstall')
+assert '.setPositiveButton(R.string.prefetch_delete)' in delete_confirm
+assert 'TorrDownloadDocuments.deletePrefetch(this@MovieLibraryActivity, job)' in delete_confirm
+print('PASS: deletion uses only the exact original folder, with no persisted write upgrade or deletion from the picker')
 
 # Every referenced folder-access message exists with EN/ES/RU parity.
 used = set(re.findall(r'R\.string\.((?:movie|torr)_folder_access_\w+|document_picker_unavailable)', ui))

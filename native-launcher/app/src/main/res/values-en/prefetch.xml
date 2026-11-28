@@ -25,6 +25,9 @@
     <string name="prefetch_missing">The downloaded file is unavailable. Check the drive.</string>
     <string name="prefetch_delete">Delete file</string>
     <string name="prefetch_delete_confirm">Delete the downloaded file “%1$s”? The streaming source stays in your library.</string>
+    <string name="prefetch_delete_folder_hint">To delete “%1$s”, select its original download folder and allow changes.</string>
+    <string name="prefetch_delete_choose_folder">Choose original folder</string>
+    <string name="prefetch_delete_folder_read_only">Write access to the original folder is required to delete this file.</string>
     <string name="prefetch_delete_failed">Could not safely delete the downloaded file. Check the drive.</string>
     <string name="prefetch_checking">Checking the saved copy…</string>
     <string name="prefetch_damaged">Saved copy is damaged</string>

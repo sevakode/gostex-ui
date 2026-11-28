@@ -30,8 +30,8 @@ internal fun suggestHttpDownloadName(admission: HttpDownloadAdmissionResult): St
 
 internal object TorrDownloadDocuments {
     /** Delete only a recorded offline file, after explicit confirmation. */
-    fun deletePrefetch(context: Context, id: String) {
-        val job = TorrDownloadStore.beginDeletePrefetch(context, id) ?: throw IOException("Download unavailable")
+    fun deletePrefetch(context: Context, expected: TorrDownloadJob) {
+        val job = TorrDownloadStore.beginDeletePrefetch(context, expected) ?: throw IOException("Download unavailable")
         try {
             val tree = Uri.parse(job.tree)
             val document = Uri.parse(job.document)
@@ -47,8 +47,8 @@ internal object TorrDownloadDocuments {
                 c.moveToFirst() && c.getString(0) == documentId && c.getString(1) == job.finalName && !c.isNull(2) && c.getLong(2) == job.total && !c.moveToNext()
             } ?: false
             if (!matches || !DocumentsContract.deleteDocument(context.contentResolver, document)) throw IOException("Cannot safely delete file")
-            TorrDownloadStore.finishDeletePrefetch(context, id)
-        } finally { TorrDownloadStore.endDiscard(id) }
+            TorrDownloadStore.finishDeletePrefetch(context, job.id)
+        } finally { TorrDownloadStore.endDiscard(job.id) }
     }
     /** Explicitly discard only a verified temporary document, never a completed file. */
     fun discard(context: Context, id: String) {

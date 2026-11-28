@@ -25,6 +25,9 @@
     <string name="prefetch_missing">Файл недоступен. Проверьте накопитель.</string>
     <string name="prefetch_delete">Удалить файл</string>
     <string name="prefetch_delete_confirm">Удалить загруженный файл «%1$s»? Источник в медиатеке сохранится.</string>
+    <string name="prefetch_delete_folder_hint">Чтобы удалить «%1$s», выбери исходную папку загрузки и разреши изменения.</string>
+    <string name="prefetch_delete_choose_folder">Выбрать исходную папку</string>
+    <string name="prefetch_delete_folder_read_only">Для удаления файла нужен доступ на запись к исходной папке.</string>
     <string name="prefetch_delete_failed">Не удалось безопасно удалить файл. Проверьте накопитель.</string>
     <string name="prefetch_checking">Проверяем сохранённую копию…</string>
     <string name="prefetch_damaged">Сохранённая копия повреждена</string>

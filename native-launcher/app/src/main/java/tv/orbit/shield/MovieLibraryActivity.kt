@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.withResumed
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
@@ -49,6 +50,7 @@ private class MovieNavigation : ViewModel() {
     var selected by mutableStateOf<MovieCatalogItem?>(null)
     var results by mutableStateOf<List<MovieCatalogItem>>(emptyList())
     var query by mutableStateOf("")
+    var pendingEpisodeDelete: TorrDownloadJob? = null
     var searchCompleted by mutableStateOf(false)
 }
 
@@ -109,6 +111,7 @@ class MovieLibraryActivity : ComponentActivity() {
     private var folderAccessRequest: ArrayList<String>? = null
     private var folderAccessBusy by mutableStateOf(false)
     private var folderAccessReturnFocus by mutableStateOf<String?>(null)
+    private var deleteFolderReturnFocus by mutableStateOf<String?>(null)
 
     private val folderAccessPicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         val saved = folderAccessRequest
@@ -163,14 +166,7 @@ class MovieLibraryActivity : ComponentActivity() {
     private fun restoreFolderAccess(job: TorrDownloadJob) {
         if (folderAccessBusy || folderAccessRequest != null || PortableMaintenance.running || !needsFolderAccess(job)) return
         error = "" // a message from an earlier attempt must not outlive a new one
-        val probe = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
-        val resolved = runCatching { packageManager.resolveActivity(probe,
-            android.content.pm.PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo }.getOrNull()
-        if (resolved == null || !resolved.enabled || !resolved.applicationInfo.enabled ||
-            resolved.packageName == "com.android.tv.frameworkpackagestubs") {
-            error = getString(R.string.document_picker_unavailable)
-            return
-        }
+        if (!canOpenFolderPicker()) return
         folderAccessRequest = arrayListOf(job.id, job.tree, job.document, job.state, job.error)
         try { folderAccessPicker.launch(Uri.parse(job.tree)) }
         catch (_: Exception) {
@@ -178,6 +174,100 @@ class MovieLibraryActivity : ComponentActivity() {
             folderAccessReturnFocus = job.id
             error = getString(R.string.document_picker_unavailable)
         }
+    }
+
+    private fun canOpenFolderPicker(): Boolean {
+        val resolved = runCatching { packageManager.resolveActivity(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE),
+            android.content.pm.PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo }.getOrNull()
+        if (resolved != null && resolved.enabled && resolved.applicationInfo.enabled &&
+            resolved.packageName != "com.android.tv.frameworkpackagestubs") return true
+        error = getString(R.string.document_picker_unavailable)
+        return false
+    }
+
+    private val episodeDeletePicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        val expected = navigation.pendingEpisodeDelete ?: return@registerForActivityResult
+        navigation.pendingEpisodeDelete = null
+        lifecycleScope.launch {
+            lifecycle.withResumed {
+                deleteFolderReturnFocus = expected.id
+                val original = TorrDownloadFolderAccess.identity(expected.tree)
+                when {
+                    uri == null -> Unit
+                    !canDeleteEpisode(expected) -> error = getString(R.string.movie_folder_access_stale)
+                    original == null || original != TorrDownloadFolderAccess.identity(uri.toString()) ->
+                        error = getString(R.string.torr_folder_access_different)
+                    !hasEpisodeDeleteAccess(expected) -> error = getString(R.string.prefetch_delete_folder_read_only)
+                    // Use the temporary grant from DocumentsUI. The user's saved read access stays read-only.
+                    else -> confirmEpisodeDeletion(expected)
+                }
+            }
+        }
+    }
+
+    private fun canDeleteEpisode(job: TorrDownloadJob): Boolean = !PortableMaintenance.running &&
+        navigation.page == "detail" && selected?.id == job.prefetchMovieId && job.state == "done" &&
+        TorrDownloadStore.jobs.value.any { it == job }
+
+    private fun hasEpisodeDeleteAccess(job: TorrDownloadJob): Boolean = checkUriPermission(
+        Uri.parse(job.document), android.os.Process.myPid(), android.os.Process.myUid(),
+        Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+    ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+
+    private fun requestEpisodeDeletion(job: TorrDownloadJob) {
+        if (folderAccessBusy || folderAccessRequest != null || navigation.pendingEpisodeDelete != null ||
+            !canDeleteEpisode(job)) return
+        error = ""
+        if (hasEpisodeDeleteAccess(job)) {
+            confirmEpisodeDeletion(job)
+            return
+        }
+        AlertDialog.Builder(this).setTitle(R.string.prefetch_delete)
+            .setMessage(getString(R.string.prefetch_delete_folder_hint, job.name))
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(R.string.prefetch_delete_choose_folder) { _, _ ->
+                if (!canDeleteEpisode(job)) {
+                    error = getString(R.string.movie_folder_access_stale)
+                } else if (canOpenFolderPicker()) {
+                    navigation.pendingEpisodeDelete = job
+                    try { episodeDeletePicker.launch(Uri.parse(job.tree)) }
+                    catch (_: Exception) {
+                        navigation.pendingEpisodeDelete = null
+                        deleteFolderReturnFocus = job.id
+                        error = getString(R.string.document_picker_unavailable)
+                    }
+                }
+            }.show()
+    }
+
+    private fun confirmEpisodeDeletion(job: TorrDownloadJob) {
+        val dialog = AlertDialog.Builder(this).setTitle(R.string.prefetch_delete)
+            .setMessage(getString(R.string.prefetch_delete_confirm, job.name))
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(R.string.prefetch_delete) { _, _ ->
+                if (!canDeleteEpisode(job)) {
+                    error = getString(R.string.movie_folder_access_stale)
+                    return@setPositiveButton
+                }
+                lifecycleScope.launch {
+                    val removed = withContext(Dispatchers.IO) {
+                        runCatching { TorrDownloadDocuments.deletePrefetch(this@MovieLibraryActivity, job) }.isSuccess
+                    }
+                    if (!removed) {
+                        toast(R.string.prefetch_delete_failed)
+                        return@launch
+                    }
+                    try {
+                        TorrPrefetch.refillAfterDelete(this@MovieLibraryActivity, job) {
+                            lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
+                        }
+                    }
+                    catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                    catch (_: Exception) { /* Deletion succeeded; refill can be retried on playback. */ }
+                }
+            }.create()
+        dialog.setOnDismissListener { deleteFolderReturnFocus = job.id }
+        dialog.show()
     }
 
     private val emulatorInstall: EmulatorInstall = EmulatorInstall(this, updateNotice = { message ->
@@ -989,18 +1079,20 @@ class MovieLibraryActivity : ComponentActivity() {
             }
         }
         val offlineFocus = remember { FocusRequester() }
+        val returnToDelete = deleteFolderReturnFocus != null
+        val returnEpisodeFocus = deleteFolderReturnFocus ?: folderAccessReturnFocus
         // After the folder picker, return to the same saved episode once the journal shows it again.
-        LaunchedEffect(folderAccessReturnFocus, downloads, journalState, page) {
-            val id = folderAccessReturnFocus ?: return@LaunchedEffect
+        LaunchedEffect(returnEpisodeFocus, returnToDelete, downloads, journalState, page) {
+            val id = returnEpisodeFocus ?: return@LaunchedEffect
             val present = page == "detail" && downloads.any { it.id == id && it.state == "done" && it.prefetchMovieId == selected?.id }
-            if (!present) {
-                if (page != "detail" || journalState == TorrDownloadStartupState.READY ||
-                    journalState == TorrDownloadStartupState.FAILED) folderAccessReturnFocus = null
+            if (present) {
+                withFrameNanos { }
+                runCatching { offlineFocus.requestFocus() }
+            } else if (page == "detail" && journalState != TorrDownloadStartupState.READY &&
+                journalState != TorrDownloadStartupState.FAILED) {
                 return@LaunchedEffect
             }
-            withFrameNanos { }
-            runCatching { offlineFocus.requestFocus() }
-            folderAccessReturnFocus = null
+            if (returnToDelete) deleteFolderReturnFocus = null else folderAccessReturnFocus = null
         }
         LaunchedEffect(sourceRemovalVersion) {
             if (sourceRemovalVersion > 0) {
@@ -1174,29 +1266,18 @@ class MovieLibraryActivity : ComponentActivity() {
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                                     SettingRow(job.name, tr(status), trailing = "", leadingIcon = CompactIcon.Play,
                                         modifier = Modifier.weight(1f).then(
-                                            if (!restoreAccess && job.id == folderAccessReturnFocus) Modifier.focusRequester(offlineFocus) else Modifier)) {
+                                            if (!returnToDelete && !restoreAccess && job.id == returnEpisodeFocus) Modifier.focusRequester(offlineFocus) else Modifier)) {
                                         // Without the grant this still plays by streaming, as before; restoring is a separate row.
                                         if (folderAccessBusy) return@SettingRow
                                         prepareTorrent(Uri.parse("torrserver://${job.hash}"), null, false, null, exactFileId = job.index)
                                     }
-                                    CompactIconButton(CompactIcon.Trash, tr(R.string.prefetch_delete)) {
-                                        AlertDialog.Builder(this@MovieLibraryActivity).setTitle(R.string.prefetch_delete)
-                                            .setMessage(getString(R.string.prefetch_delete_confirm, job.name))
-                                            .setPositiveButton(R.string.prefetch_delete) { _, _ ->
-                                                lifecycleScope.launch {
-                                                    val ok = withContext(Dispatchers.IO) { runCatching { TorrDownloadDocuments.deletePrefetch(this@MovieLibraryActivity, job.id) }.isSuccess }
-                                                    if (!ok) toast(R.string.prefetch_delete_failed)
-                                                    else {
-                                                        try { TorrPrefetch.refillAfterDelete(this@MovieLibraryActivity, job) { lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) } }
-                                                        catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-                                                        catch (_: Exception) { /* Deletion succeeded; refill can be retried on playback. */ }
-                                                    }
-                                                }
-                                            }.setNegativeButton(R.string.cancel, null).show()
+                                    CompactIconButton(CompactIcon.Trash, tr(R.string.prefetch_delete),
+                                        modifier = if (returnToDelete && job.id == returnEpisodeFocus) Modifier.focusRequester(offlineFocus) else Modifier) {
+                                        requestEpisodeDeletion(job)
                                     }
                                 }
                                 if (restoreAccess) SettingRow(tr(R.string.torr_folder_access_restore), tr(R.string.torr_folder_access_finished_hint),
-                                    modifier = if (job.id == folderAccessReturnFocus) Modifier.focusRequester(offlineFocus) else Modifier,
+                                    modifier = if (!returnToDelete && job.id == returnEpisodeFocus) Modifier.focusRequester(offlineFocus) else Modifier,
                                     onClick = { restoreFolderAccess(job) })
                             }
                             missingTorrentHash?.let { hash -> item(key = "restore-torrent") {

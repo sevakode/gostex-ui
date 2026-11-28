@@ -174,7 +174,7 @@ internal object TorrDownloadStore {
  fun requireActiveCapacity(context:Context, additional:Int) { recover(context); require(jobs.value.count { it.state != "done" } + additional <= 100) }
  fun requireHttpAdmission(context:Context,tree:String,resourceKey:String) { check(allowHttpAdmission) { "Unexpected HTTP admission" } }
  @Synchronized fun add(context:Context,job:TorrDownloadJob,admission:HttpDownloadAdmissionResult?=null) { check(jobs.value.none { it.document==job.document });jobs.value=jobs.value+job }
- fun beginDeletePrefetch(context:Context,id:String):TorrDownloadJob?=null
+ fun beginDeletePrefetch(context:Context,expected:TorrDownloadJob):TorrDownloadJob?=null
  fun finishDeletePrefetch(context:Context,id:String) {}
  fun endDiscard(id:String) {}
  fun beginDiscard(context:Context,id:String):TorrDownloadJob?=null

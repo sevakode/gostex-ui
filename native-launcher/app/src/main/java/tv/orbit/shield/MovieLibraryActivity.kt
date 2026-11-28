@@ -1390,7 +1390,7 @@ class MovieLibraryActivity : ComponentActivity() {
                                 val displayOffset = downloadDisplayOffset(job, liveDownloadProgress)
                                 val percent = if (job.total > 0) (displayOffset.toDouble() * 100 / job.total).toInt().coerceIn(0, 100) else 0
                                 val status = when (job.state) {
-                                    "queued" -> R.string.torr_download_queued
+                                    "queued" -> if (job.error == TORR_WAITING_SERVER) R.string.torr_download_waiting_server else R.string.torr_download_queued
                                     "running" -> R.string.torr_download_running
                                     "paused" -> R.string.torr_download_paused
                                     "finalizing" -> R.string.torr_download_finalizing

@@ -38,6 +38,7 @@ internal object TorrGrowingVideo {
     internal data class Metadata(val name: String, val total: Long)
 
     private class Transfer(job: TorrDownloadJob, val descriptor: ParcelFileDescriptor) {
+        val id = job.id
         val document = job.document
         val metadata = Metadata(job.finalName, job.total)
         val lock = ReentrantLock()
@@ -46,9 +47,10 @@ internal object TorrGrowingVideo {
         var tailStart = job.total
         var finished = false
         var failed = false
+        var deferred = false
         var grants = 0
 
-        fun ready(): Boolean = !finished && !failed &&
+        fun ready(): Boolean = !finished && !failed && !deferred &&
             prefix >= minOf(START_BYTES, metadata.total) &&
             (prefix == metadata.total || tailStart < metadata.total)
 
@@ -70,28 +72,24 @@ internal object TorrGrowingVideo {
     /** Duplicate the exact SAF FD already checked by the writer. The FD survives document rename. */
     fun bind(job: TorrDownloadJob, fd: FileDescriptor): Boolean {
         if (job.http != null || job.total <= 0 || !TorrPlayback.isVideo(job.finalName)) return false
+        val existing = transfers[job.id]
         return try {
             val stat = Os.fstat(fd)
             if (!OsConstants.S_ISREG(stat.st_mode)) return false
-            val existing = transfers[job.id]
-            if (existing != null) {
-                val same = existing.lock.withLock {
-                    val bound = Os.fstat(existing.descriptor.fileDescriptor)
-                    existing.document == job.document && existing.metadata == Metadata(job.finalName, job.total) &&
-                        !existing.finished && stat.st_dev == bound.st_dev && stat.st_ino == bound.st_ino
-                }
-                if (!same) finish(job.id, false)
-                same
-            } else {
-                val descriptor = ParcelFileDescriptor.dup(fd)
-                if (transfers.putIfAbsent(job.id, Transfer(job, descriptor)) == null) true
-                else {
-                    descriptor.close()
-                    false
-                }
+            val reused = existing?.lock?.withLock {
+                if (existing.finished) return@withLock null
+                val bound = Os.fstat(existing.descriptor.fileDescriptor)
+                val matches = existing.document == job.document && existing.metadata == Metadata(job.finalName, job.total) &&
+                    stat.st_dev == bound.st_dev && stat.st_ino == bound.st_ino
+                if (matches) existing.deferred = false else finishLocked(existing, success = false)
+                matches
             }
+            if (reused != null) return reused
+            val descriptor = ParcelFileDescriptor.dup(fd)
+            if (transfers.putIfAbsent(job.id, Transfer(job, descriptor)) == null) true
+            else { descriptor.close(); false }
         } catch (_: Exception) {
-            finish(job.id, false)
+            existing?.lock?.withLock { finishLocked(existing, success = false) }
             false
         }
     }
@@ -114,15 +112,36 @@ internal object TorrGrowingVideo {
         return transfer.lock.withLock { transfer.ready() }
     }
 
-    fun finish(jobId: String, success: Boolean) {
-        val transfer = transfers.remove(jobId) ?: return
+    /** Keep current readers on the verified document while the producer waits for its next attempt. */
+    fun defer(jobId: String) {
+        val transfer = transfers[jobId] ?: return
         transfer.lock.withLock {
-            transfer.finished = true
-            transfer.failed = !success
-            if (success) transfer.prefix = transfer.metadata.total
-            transfer.changed.signalAll()
-            transfer.releaseIfFinished()
+            if (transfer.finished) return
+            transfer.deferred = true
+            if (transfer.grants == 0) finishLocked(transfer, success = false)
         }
+    }
+
+    fun cancelDeferred(jobId: String) {
+        val transfer = transfers[jobId] ?: return
+        transfer.lock.withLock {
+            if (transfer.deferred) finishLocked(transfer, success = false)
+        }
+    }
+
+    fun finish(jobId: String, success: Boolean) {
+        val transfer = transfers[jobId] ?: return
+        transfer.lock.withLock { finishLocked(transfer, success) }
+    }
+
+    private fun finishLocked(transfer: Transfer, success: Boolean) {
+        if (!transfers.remove(transfer.id, transfer)) return
+        transfer.finished = true
+        transfer.failed = !success
+        transfer.deferred = false
+        if (success) transfer.prefix = transfer.metadata.total
+        transfer.changed.signalAll()
+        transfer.releaseIfFinished()
     }
 
     fun open(context: Context, jobId: String): Uri? {
@@ -263,8 +282,11 @@ internal object TorrGrowingVideo {
             session.closed = true
             sessions.remove(uri, session)
             transfer.grants--
-            transfer.changed.signalAll()
-            transfer.releaseIfFinished()
+            if (transfer.deferred && transfer.grants == 0) finishLocked(transfer, success = false)
+            else {
+                transfer.changed.signalAll()
+                transfer.releaseIfFinished()
+            }
         }
         context.revokeUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }

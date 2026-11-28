@@ -11,6 +11,8 @@ import kotlinx.coroutines.flow.StateFlow
 internal class HttpDownloadDuplicate : IOException("Download link already recorded")
 internal class HttpDownloadSessionRequired : IOException("Download session required")
 
+internal const val TORR_WAITING_SERVER = "waiting_torrserver"
+
 internal data class TorrDownloadJob(
     val id: String, val hash: String, val index: Int, val total: Long,
     val name: String, val tree: String, val document: String,
@@ -27,6 +29,9 @@ internal data class TorrDownloadJob(
     // Don't surface network validators or locators if a record is incidentally logged.
     override fun toString(): String = "TorrDownloadJob(id=$id, state=$state, offset=$offset, total=$total)"
 }
+
+internal fun TorrDownloadJob.asPaused(): TorrDownloadJob =
+    copy(state = "paused", error = if (error == TORR_WAITING_SERVER) "" else error)
 
 internal enum class TorrBackend(val wireName: String) {
     EXTERNAL("external"),
@@ -130,14 +135,18 @@ internal object TorrDownloadStore {
         init(context)
         if (recovered) return
         val resumeInterrupted = TorrDownloadResumeOptions.read(context)
+        val retryTransient = TorrDownloadRetryOptions.read(context)
         val ready = mutableSetOf<String>()
         val restored = mutable.value.map { job ->
             if (job.id in activeJobs) return@map job
             when (job.state) {
-                "running", "queued" -> if (resumeInterrupted && resumableAfterRestart(job)) {
-                    ready += job.id
-                    job.copy(state = "queued", error = "")
-                } else job.copy(state = "paused")
+                "running", "queued" -> {
+                    val waitingForServer = job.error == TORR_WAITING_SERVER
+                    if (resumeInterrupted && (!waitingForServer || retryTransient) && resumableAfterRestart(job)) {
+                        ready += job.id
+                        job.copy(state = "queued", error = if (waitingForServer) TORR_WAITING_SERVER else "")
+                    } else job.asPaused()
+                }
                 "finalizing" -> job.copy(state = "error", error = "finalizing")
                 else -> job
             }
@@ -167,7 +176,7 @@ internal object TorrDownloadStore {
         init(context)
         val requested = ids.toSet()
         persist(mutable.value.map {
-            if (it.id in requested && canStartRecovered(it)) it.copy(state = "paused") else it
+            if (it.id in requested && canStartRecovered(it)) it.asPaused() else it
         })
     }
 
@@ -291,7 +300,7 @@ internal object TorrDownloadStore {
 
     @Synchronized fun pauseAll(context: Context) {
         init(context)
-        val paused = mutable.value.map { if (it.state == "running" || it.state == "queued") it.copy(state = "paused") else it }
+        val paused = mutable.value.map { if (it.state == "running" || it.state == "queued") it.asPaused() else it }
         if (paused != mutable.value) persist(paused)
     }
 

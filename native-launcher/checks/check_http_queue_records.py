@@ -73,6 +73,31 @@ fun main(args: Array<String>) {
 
     val legacy = pending.copy(id = "00000000-0000-4000-8000-000000000001", hash = legacyHash, index = 3,
         document = "$TREE/document/torrent", name = "torrent.bin", finalName = "torrent.bin", http = null, grouped = true, parentId = "group")
+    val waiting = legacy.copy(offset = 19, etag = tag, state = "queued", error = TORR_WAITING_SERVER)
+
+    if (args[0].startsWith("waiting-")) {
+        val resumeInterrupted = args[2] == "retry-off"
+        val ordinary = pending.copy(state = "running", offset = 7, etag = tag, error = "retrying")
+        if (args[0] == "waiting-create") {
+            TorrDownloadResumeOptions.write(ctx, resumeInterrupted)
+            TorrDownloadRetryOptions.write(ctx, !resumeInterrupted)
+            TorrDownloadStore.add(ctx, waiting)
+            TorrDownloadStore.add(ctx, ordinary)
+            return
+        }
+        TorrDownloadStore.recover(ctx)
+        check(row(waiting.id) == waiting.copy(state = "paused", error = ""))
+        val recovered = TorrDownloadStore.takeRecoveredQueue()
+        if (resumeInterrupted) {
+            check(row(ordinary.id) == ordinary.copy(state = "queued", error = ""))
+            check(recovered == listOf(ordinary.id))
+        } else {
+            check(row(ordinary.id) == ordinary.copy(state = "paused"))
+            check(recovered.isEmpty())
+        }
+        println("PASS: cold TorrServer wait pauses when ${args[2]} and preserves checkpoint and ordinary recovery")
+        return
+    }
 
     if (args[0].startsWith("resume-")) {
         fun torrent(suffix: String) = legacy.copy(id = "00000000-0000-4000-8000-0000000000$suffix", index = suffix.toInt(),
@@ -81,14 +106,15 @@ fun main(args: Array<String>) {
         val interruptedTorrent = legacy.copy(offset = 7, etag = tag, state = "queued")
         val manuallyPaused = torrent("09").copy(offset = 3, etag = tag)
         val failed = torrent("10").copy(state = "error", error = "storage")
-        val prefetch = torrent("11").copy(state = "queued", prefetchMovieId = "movie:one")
-        val noValidator = torrent("12").copy(offset = 1, state = "running")
+        val prefetch = torrent("11").copy(state = "queued", prefetchMovieId = "movie:one", error = TORR_WAITING_SERVER)
+        val noValidator = torrent("12").copy(offset = 1, state = "running", error = TORR_WAITING_SERVER)
         val bundled = torrent("13").copy(offset = 31, etag = tag, state = "running", backend = TorrBackend.BUNDLED)
+        val parked = torrent("14").copy(offset = waiting.offset, etag = tag, state = waiting.state, error = waiting.error)
         val finalizing = finalize.copy(state = "finalizing", offset = finalize.total, etag = tag)
         if (args[0] == "resume-create") {
             check(!TorrDownloadResumeOptions.read(ctx))
             TorrDownloadResumeOptions.write(ctx, true)
-            listOf(interruptedHttp, interruptedTorrent, manuallyPaused, failed, prefetch, noValidator, bundled, finalizing,
+            listOf(interruptedHttp, interruptedTorrent, manuallyPaused, failed, prefetch, noValidator, bundled, parked, finalizing,
                 restart.copy(state = "running")).forEach { TorrDownloadStore.add(ctx, it) }
             TorrDownloadStore.add(ctx, sessionJob, admitted)
             TorrDownloadStore.queue(ctx, listOf(SESSION_ID))
@@ -99,20 +125,27 @@ fun main(args: Array<String>) {
         check(row(ACTIVE_ID) == interruptedHttp.copy(state = "queued", error = ""))
         check(row(legacy.id) == interruptedTorrent)
         check(row(manuallyPaused.id) == manuallyPaused && row(failed.id) == failed)
-        check(row(prefetch.id) == prefetch.copy(state = "paused"))
-        check(row(noValidator.id) == noValidator.copy(state = "paused"))
+        check(row(prefetch.id) == prefetch.copy(state = "paused", error = ""))
+        check(row(noValidator.id) == noValidator.copy(state = "paused", error = ""))
         check(row(bundled.id) == bundled.copy(state = "queued"))
+        check(row(parked.id) == parked)
         check(row(finalizing.id) == finalizing.copy(state = "error", error = "finalizing"))
         check(row(RESTART_ID) == restart && row(SESSION_ID) == sessionJob)
         check(TorrDownloadStore.claimWorker(ctx, legacy.id))
         val recoveredIds = TorrDownloadStore.takeRecoveredQueue()
-        check(recoveredIds == listOf(ACTIVE_ID, bundled.id))
+        check(recoveredIds == listOf(ACTIVE_ID, bundled.id, parked.id))
         TorrDownloadStore.pauseRecovered(ctx, recoveredIds + legacy.id)
         check(row(ACTIVE_ID) == interruptedHttp.copy(state = "paused", error = ""))
         check(row(legacy.id) == interruptedTorrent)
         check(row(bundled.id) == bundled.copy(state = "paused"))
+        check(row(parked.id) == parked.copy(state = "paused", error = ""))
         TorrDownloadStore.recover(ctx)
         check(TorrDownloadStore.takeRecoveredQueue().isEmpty())
+        TorrDownloadStore.update(ctx, parked.id) { parked }
+        TorrDownloadStore.update(ctx, ACTIVE_ID) { interruptedHttp }
+        TorrDownloadStore.pauseAll(ctx)
+        check(row(parked.id) == parked.copy(state = "paused", error = ""))
+        check(row(ACTIVE_ID) == interruptedHttp.copy(state = "paused"))
         println("PASS: opt-in cold recovery queues resumable work once, preserves checkpoints and excludes manual pauses, errors, unsafe or claimed work")
         return
     }
@@ -329,7 +362,8 @@ fun main(args: Array<String>) {
 '''
 
 base = ROOT / 'native-launcher/app/src/main/java/tv/orbit/shield'
-production = [base / name for name in ('TorrDownloadStore.kt', 'TorrDownloadResumeOptions.kt', 'TorrDownloadJournal.kt', 'TorrDownloadJournalCodec.kt', 'HttpDownloadAdmission.kt')]
+production = [base / name for name in ('TorrDownloadStore.kt', 'TorrDownloadResumeOptions.kt', 'TorrDownloadRetryOptions.kt',
+                                       'TorrDownloadJournal.kt', 'TorrDownloadJournalCodec.kt', 'HttpDownloadAdmission.kt')]
 cp = ':'.join(map(str, [COMPILER[1], COMPILER[4], jsonjar]))
 with tempfile.TemporaryDirectory(prefix='gostex-http-queue-') as td:
     folder = Path(td)
@@ -341,10 +375,12 @@ with tempfile.TemporaryDirectory(prefix='gostex-http-queue-') as td:
     result = subprocess.run(compile_cmd, capture_output=True, text=True, timeout=60)
     if result.returncode:
         raise SystemExit(result.stderr)
-    for phase in ('create', 'reload', 'resume-create', 'resume-reload'):
-        prefs = folder / ('resume.properties' if phase.startswith('resume-') else 'queue.properties')
+    cases = [('queue', 'create'), ('queue', 'reload'), ('resume', 'resume-create'), ('resume', 'resume-reload')]
+    cases += [(option, phase) for option in ('retry-off', 'resume-off') for phase in ('waiting-create', 'waiting-reload')]
+    for prefs_name, phase in cases:
+        prefs = folder / (prefs_name + '.properties')
         result = subprocess.run([str(JAVA), '-cp', f'{folder / "classes"}:{cp}', 'tv.orbit.shield.ChecksKt', phase,
-                                 str(prefs)], capture_output=True, text=True, timeout=15)
+                                 str(prefs), prefs_name], capture_output=True, text=True, timeout=15)
         print(result.stdout, end='')
         if result.returncode:
             raise SystemExit(result.stderr)

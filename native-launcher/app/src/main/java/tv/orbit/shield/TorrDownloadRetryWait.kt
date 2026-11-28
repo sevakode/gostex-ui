@@ -25,7 +25,7 @@ internal class TorrDownloadRetryWait(
         wakeups.offer(Unit)
     }
 
-    fun await(delayMs: Long, onWaitingNetwork: () -> Unit): Result {
+    fun await(delayMs: Long, monitorRoute: Boolean = true, onWaitingNetwork: () -> Unit): Result {
         val prefs = context.getSharedPreferences("orbit", Context.MODE_PRIVATE)
         val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
             if ((key == null || key == TorrDownloadRetryOptions.KEY) && !TorrDownloadRetryOptions.read(context)) cancel()
@@ -34,7 +34,8 @@ internal class TorrDownloadRetryWait(
         try {
             if (shouldStop()) return Result.CANCELLED
             val retryAt = SystemClock.elapsedRealtime() + delayMs
-            val manager = runCatching { context.getSystemService(ConnectivityManager::class.java) }.getOrNull()
+            val manager = if (monitorRoute) runCatching { context.getSystemService(ConnectivityManager::class.java) }.getOrNull()
+                else null
             if (!isOffline(manager)) {
                 val result = awaitBackoff(retryAt)
                 if (result != Result.READY || !isOffline(manager)) return result

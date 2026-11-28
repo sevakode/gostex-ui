@@ -730,7 +730,7 @@ private fun TorrDownloadJobRowUi(
         }
     }
     val label = when (job.state) {
-        "queued" -> R.string.torr_download_queued
+        "queued" -> if (job.error == TORR_WAITING_SERVER) R.string.torr_download_waiting_server else R.string.torr_download_queued
         "running" -> when (job.error) {
             "retrying" -> R.string.torr_download_retrying
             "waiting_network" -> R.string.torr_download_waiting_network

@@ -10,7 +10,7 @@ internal object TorrDownloadActions {
         TorrDownloadStore.queue(context, ids, restartId)
         try { requestWorker(context) }
         catch (error: Exception) {
-            ids.forEach { id -> TorrDownloadStore.update(context, id) { if (it.state == "queued") it.copy(state = "paused") else it } }
+            ids.forEach { id -> TorrDownloadStore.update(context, id) { if (it.state == "queued") it.asPaused() else it } }
             throw error
         }
     }
@@ -35,13 +35,24 @@ internal object TorrDownloadActions {
     }
     fun pause(context: Context, id: String) {
         val job = TorrDownloadStore.jobs.value.firstOrNull { it.id == id } ?: return
-        if (job.state == "queued") {
-            val updated = TorrDownloadStore.update(context, id) { if (it.state == "queued") it.copy(state = "paused") else it }
-            if (updated.state == "running") {
-                context.startService(Intent(context, TorrDownloadService::class.java).setAction(TorrDownloadService.ACTION_PAUSE).putExtra("id", id))
+        val action = when (job.state) {
+            "queued" -> {
+                var wasWaiting = false
+                val updated = TorrDownloadStore.update(context, id) {
+                    if (it.state != "queued") it else {
+                        wasWaiting = it.error == TORR_WAITING_SERVER
+                        it.asPaused()
+                    }
+                }
+                when {
+                    wasWaiting -> TorrDownloadService.ACTION_QUEUE_CHANGED
+                    updated.state == "running" -> TorrDownloadService.ACTION_PAUSE
+                    else -> null
+                }
             }
-        } else if (job.state == "running") {
-            context.startService(Intent(context, TorrDownloadService::class.java).setAction(TorrDownloadService.ACTION_PAUSE).putExtra("id", id))
-        }
+            "running" -> TorrDownloadService.ACTION_PAUSE
+            else -> null
+        } ?: return
+        context.startService(Intent(context, TorrDownloadService::class.java).setAction(action).putExtra("id", id))
     }
 }

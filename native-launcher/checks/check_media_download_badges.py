@@ -7,7 +7,7 @@ from kotlin_toolchain import COMPILER, JAVA, ROOT
 
 src = ROOT / 'native-launcher/app/src/main/java/tv/orbit/shield'
 store = (src / 'TorrDownloadStore.kt').read_text()
-model = store[store.index('internal data class TorrDownloadJob('):store.index('/** Download records')]
+model = store[store.index('internal const val TORR_WAITING_SERVER'):store.index('/** Download records')]
 check = r'''
 internal object TorrDownloadStore {
     val jobs = MutableStateFlow<List<TorrDownloadJob>>(emptyList())

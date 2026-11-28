@@ -95,7 +95,7 @@ internal object TorrPreparationDialog {
                         val offset = downloadDisplayOffset(now, TorrDownloadLiveProgress.current.value)
                         val percent = if (now.total > 0) (offset.toDouble() * 100 / now.total).toInt().coerceIn(0, 100) else 0
                         val status = when (now.state) {
-                            "queued" -> R.string.torr_download_queued
+                            "queued" -> if (now.error == TORR_WAITING_SERVER) R.string.torr_download_waiting_server else R.string.torr_download_queued
                             "running" -> R.string.torr_download_running
                             "finalizing" -> R.string.torr_download_finalizing
                             "paused" -> R.string.torr_download_paused

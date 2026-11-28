@@ -6,7 +6,7 @@ from kotlin_toolchain import JAVA, COMPILER, ROOT
 
 src = ROOT / 'native-launcher/app/src/main/java/tv/orbit/shield'
 store = (src / 'TorrDownloadStore.kt').read_text()
-model = store[store.index('internal data class TorrDownloadJob('):store.index('/** Download records')]
+model = store[store.index('internal const val TORR_WAITING_SERVER'):store.index('/** Download records')]
 nav = (src / 'DownloadsNavigation.kt').read_text()
 logic = nav[nav.index('internal data class DownloadIndicator('):nav.index('internal object DownloadsNavigation')]
 live = (src / 'TorrDownloadLiveProgress.kt').read_text().removeprefix('package tv.orbit.shield\n')

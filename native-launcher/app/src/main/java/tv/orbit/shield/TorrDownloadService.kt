@@ -6,16 +6,20 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
+import android.content.SharedPreferences
 import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Build
 import android.os.IBinder
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.DocumentsContract
 import java.io.IOException
 import java.util.UUID
+import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** One active transfer at a time; the service exists only for explicit downloads. */
@@ -23,6 +27,11 @@ internal class TorrDownloadService : Service() {
     private val executor = Executors.newSingleThreadExecutor()
     private val workerActive = AtomicBoolean(false)
     private val stopping = AtomicBoolean(false)
+    private val deferredRetry = TorrDownloadDeferredRetry()
+    private val queueWakeups = ArrayBlockingQueue<Unit>(1)
+    private val retrySettings = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == null || key == TorrDownloadRetryOptions.KEY) queueWakeups.offer(Unit)
+    }
     private inner class Transfer(val id: String, val http: HttpDownloadAbort?) {
         val pauseToken: String = UUID.randomUUID().toString()
         val paused = AtomicBoolean(false)
@@ -54,6 +63,7 @@ internal class TorrDownloadService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        getSharedPreferences("orbit", MODE_PRIVATE).registerOnSharedPreferenceChangeListener(retrySettings)
         getSystemService(NotificationManager::class.java).createNotificationChannel(
             NotificationChannel(CHANNEL, getString(R.string.torr_download_channel), NotificationManager.IMPORTANCE_LOW))
         if (PortableRestoreStartup.ready) {
@@ -70,6 +80,12 @@ internal class TorrDownloadService : Service() {
         val action = intent?.action
         if (action != ACTION_START) {
             if (intent != null && (action == ACTION_PAUSE || action == ACTION_PAUSE_NOTIFICATION)) pauseTransfer(intent)
+            if (action == ACTION_QUEUE_CHANGED) intent?.getStringExtra("id")?.let { id ->
+                if (TorrDownloadStore.jobs.value.none { it.id == id && it.state in setOf("queued", "running") }) {
+                    TorrGrowingVideo.cancelDeferred(id)
+                }
+            }
+            queueWakeups.offer(Unit)
             synchronized(this) { if (!workerActive.get()) stopSelfResult(startId) }
             return START_NOT_STICKY
         }
@@ -78,6 +94,7 @@ internal class TorrDownloadService : Service() {
             notifiedProgress = null
         }
         if (!storeAvailable) { stopSelf(); return START_NOT_STICKY }
+        queueWakeups.offer(Unit)
         launchWorker()
         return START_NOT_STICKY
     }
@@ -93,13 +110,62 @@ internal class TorrDownloadService : Service() {
             TorrDownloadStore.update(this, id) { job ->
                 val canPause = if (fromNotification) activeTransfer === transfer && job.state == "running"
                     else job.state == "running" || job.state == "queued"
-                if (canPause) job.copy(state = "paused") else job
+                if (canPause) job.asPaused() else job
             }
         }.getOrNull()
         if (paused?.state == "paused" && transfer != null) {
             transfer.pause()
             notificationUpdate(transfer, paused)
         }
+    }
+
+    private fun isQueuedForWorker(job: TorrDownloadJob, autoRetry: Boolean): Boolean =
+        job.state == "queued" && (job.error != TORR_WAITING_SERVER || autoRetry)
+
+    /** The idle worker can wake for a new ready job, a pause, a setting change or the next retry. */
+    private fun nextDownload(): TorrDownloadJob? {
+        var showedWaiting = false
+        while (!stopping.get() && !isDestroyedForMaintenance && !PortableMaintenance.running) {
+            val jobs = TorrDownloadStore.jobs.value
+            val autoRetry = TorrDownloadRetryOptions.read(this)
+            val deferredIds = deferredRetry.ids()
+            if (deferredIds.isEmpty() && autoRetry) return jobs.firstOrNull { it.state == "queued" }
+            val queued = jobs.filter { it.state == "queued" }
+            val waitingIds = queued.filter { it.error == TORR_WAITING_SERVER }.map { it.id }.toSet()
+            for (id in deferredIds - waitingIds) {
+                deferredRetry.forget(id)
+                if (queued.none { it.id == id }) TorrGrowingVideo.finish(id, success = false)
+            }
+            if (!autoRetry) for (id in waitingIds) {
+                runCatching { TorrDownloadStore.update(this, id) {
+                    if (it.state == "queued" && it.error == TORR_WAITING_SERVER) it.asPaused() else it
+                } }
+                deferredRetry.forget(id)
+                TorrGrowingVideo.finish(id, success = false)
+            }
+
+            val now = SystemClock.elapsedRealtime()
+            var nextWake = Long.MAX_VALUE
+            for (job in queued) {
+                if (!isQueuedForWorker(job, autoRetry)) continue
+                val deadline = deferredRetry.deadline(job.id)
+                if (deadline == null || deadline <= now) return job
+                nextWake = minOf(nextWake, deadline)
+            }
+            if (nextWake == Long.MAX_VALUE) return null
+            if (!showedWaiting) {
+                synchronized(notificationLock) {
+                    runCatching { getSystemService(NotificationManager::class.java).notify(
+                        NOTIFICATION, notification(getString(R.string.torr_download_waiting_server)),
+                    ) }
+                    notifiedProgress = null
+                }
+                showedWaiting = true
+            }
+            try { queueWakeups.poll((nextWake - SystemClock.elapsedRealtime()).coerceAtLeast(0), TimeUnit.MILLISECONDS) }
+            catch (_: InterruptedException) { Thread.currentThread().interrupt(); return null }
+        }
+        return null
     }
 
     @Synchronized private fun launchWorker() {
@@ -117,7 +183,7 @@ internal class TorrDownloadService : Service() {
                 }
                 while (true) {
                     if (stopping.get() || isDestroyedForMaintenance || PortableMaintenance.running) break
-                    val next = TorrDownloadStore.jobs.value.firstOrNull { it.state == "queued" } ?: break
+                    val next = nextDownload() ?: break
                     if (!TorrDownloadStore.claimWorker(this, next.id)) {
                         // A prior service instance may still be closing its stream after Pause.
                         // Keep this request alive without spinning until that worker releases it.
@@ -131,9 +197,12 @@ internal class TorrDownloadService : Service() {
                     val cancelled = { stopping.get() || transfer.paused.get() || Thread.currentThread().isInterrupted }
                     var phase = "transfer"
                     var growingCompleted = false
+                    var waitingForServer = false
                     try {
                         var job = TorrDownloadStore.update(this, next.id) {
-                            if (it.state == "queued") it.copy(state = "running", error = "") else it
+                            if (it.state != "queued") it
+                            else if (it.error == TORR_WAITING_SERVER && !TorrDownloadRetryOptions.read(this)) it.asPaused()
+                            else it.copy(state = "running", error = "")
                         }
                         if (job.state != "running") continue
                         notificationUpdate(transfer, job)
@@ -207,15 +276,26 @@ internal class TorrDownloadService : Service() {
                                     if (cancelled()) break
                                     // A source that cannot resume must never silently start over.
                                     if (job.http?.let { it.expectedEtag == null } == true) throw error
-                                    val delay = retry.delayAfterFailure(error.reason, job.offset,
-                                        TorrDownloadRetryOptions.read(this)) ?: throw error
+                                    val autoRetry = TorrDownloadRetryOptions.read(this)
+                                    val delay = retry.delayAfterFailure(error.reason, job.offset, autoRetry)
+                                    if (delay == null) {
+                                        if (!autoRetry || job.http != null || job.offset > 0 && !isStrongHttpEtag(job.etag) ||
+                                            job.backend == TorrBackend.BUNDLED && !ManagedTorrServer.isAvailable(this) ||
+                                            !deferredRetry.defer(job.id, job.offset, error.reason, SystemClock.elapsedRealtime())) throw error
+                                        job = TorrDownloadStore.update(this, job.id) {
+                                            if (it.state == "running" && !cancelled()) it.copy(state = "queued", error = TORR_WAITING_SERVER) else it
+                                        }
+                                        waitingForServer = job.state == "queued" && job.error == TORR_WAITING_SERVER
+                                        if (waitingForServer) TorrGrowingVideo.defer(job.id)
+                                        break
+                                    }
                                     job = TorrDownloadStore.update(this, job.id) { if (it.state == "running") it.copy(error = "retrying") else it }
                                     if (job.state != "running") break
                                     notificationUpdate(transfer, job)
                                     val wait = TorrDownloadRetryWait(this, cancelled)
                                     transfer.retryWait = wait
                                     val result = try {
-                                        wait.await(delay) {
+                                        wait.await(delay, monitorRoute = job.http != null) {
                                             job = TorrDownloadStore.update(this, job.id) {
                                                 if (it.state == "running") it.copy(error = "waiting_network") else it
                                             }
@@ -234,12 +314,12 @@ internal class TorrDownloadService : Service() {
                                 }
                             }
                             if (end?.offset != job.total || cancelled()) {
-                                TorrDownloadStore.update(this, job.id) { if (it.state == "running") it.copy(state = "paused") else it }
+                                TorrDownloadStore.update(this, job.id) { if (it.state == "running") it.asPaused() else it }
                                 continue
                             }
                         }
                         if (cancelled()) {
-                            TorrDownloadStore.update(this, job.id) { if (it.state == "running") it.copy(state = "paused") else it }
+                            TorrDownloadStore.update(this, job.id) { if (it.state == "running") it.asPaused() else it }
                             continue
                         }
                         job = TorrDownloadStore.update(this, job.id) { if (it.state == "running") it.copy(state = "finalizing") else it }
@@ -274,7 +354,10 @@ internal class TorrDownloadService : Service() {
                         if (reason == "source_auth" && next.http?.sessionBound == true) TorrDownloadStore.invalidateSession(next.id)
                         runCatching { TorrDownloadStore.update(this, next.id) { if (it.state == "running" || it.state == "finalizing") it.copy(state = "error", error = reason) else it } }
                     } finally {
-                        if (!growingCompleted) TorrGrowingVideo.finish(next.id, success = false)
+                        if (!waitingForServer) {
+                            deferredRetry.forget(next.id)
+                            if (!growingCompleted) TorrGrowingVideo.finish(next.id, success = false)
+                        }
                         TorrDownloadLiveProgress.clear(next.id)
                         activeTransfer = null
                         transfer.clearPauseAction()
@@ -285,8 +368,16 @@ internal class TorrDownloadService : Service() {
                 synchronized(this@TorrDownloadService) {
                     workerActive.set(false)
                     // A new request cannot race with the idle decision.
-                    if (prepared && !stopping.get() && !isDestroyedForMaintenance && !PortableMaintenance.running && TorrDownloadStore.jobs.value.any { it.state == "queued" }) launchWorker()
-                    else stopSelf()
+                    val autoRetry = TorrDownloadRetryOptions.read(this@TorrDownloadService)
+                    if (prepared && !stopping.get() && !isDestroyedForMaintenance && !PortableMaintenance.running &&
+                        TorrDownloadStore.jobs.value.any { isQueuedForWorker(it, autoRetry) }) launchWorker()
+                    else {
+                        for (id in deferredRetry.ids()) {
+                            deferredRetry.forget(id)
+                            TorrGrowingVideo.finish(id, success = false)
+                        }
+                        stopSelf()
+                    }
                 }
                 if (isDestroyedForMaintenance) unregisterParticipantOnMain()
             }
@@ -422,7 +513,11 @@ internal class TorrDownloadService : Service() {
         }
     }
 
-    private fun stopTransfer() { stopping.set(true); activeTransfer?.pause() }
+    private fun stopTransfer() {
+        stopping.set(true)
+        activeTransfer?.pause()
+        queueWakeups.offer(Unit)
+    }
     override fun onTimeout(startId: Int, fgsType: Int) { stopTransfer(); stopSelf() }
     @Volatile private var isDestroyedForMaintenance = false
     private fun unregisterParticipantOnMain() {
@@ -433,6 +528,7 @@ internal class TorrDownloadService : Service() {
     override fun onDestroy() {
         isDestroyedForMaintenance = true
         stopTransfer()
+        getSharedPreferences("orbit", MODE_PRIVATE).unregisterOnSharedPreferenceChangeListener(retrySettings)
         executor.shutdown()
         if (!workerActive.get()) unregisterParticipantOnMain()
         super.onDestroy()
@@ -442,6 +538,7 @@ internal class TorrDownloadService : Service() {
     companion object {
         const val ACTION_START = "tv.orbit.shield.download.START"
         const val ACTION_PAUSE = "tv.orbit.shield.download.PAUSE"
+        const val ACTION_QUEUE_CHANGED = "tv.orbit.shield.download.QUEUE_CHANGED"
         private const val ACTION_PAUSE_NOTIFICATION = "tv.orbit.shield.download.NOTIFICATION_PAUSE"
         private const val CHANNEL = "torr-downloads"
         private const val NOTIFICATION = 42371

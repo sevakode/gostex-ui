@@ -153,7 +153,12 @@ fun main() {
     check(timeout.wait.await(0) { } == Result.TIMEOUT)
     check(timeout.route.registered.count == 0L)
     timeout.checkCleanup()
-    println("PASS: reconnect, prompt pause and retry opt-out, bounded offline timeout, observers disposed")
+
+    val localServer = Fixture()
+    check(localServer.wait.await(10, monitorRoute = false) { error("Local TorrServer must not await a default route") } == Result.READY)
+    check(localServer.route.registered.count == 1L)
+    localServer.checkCleanup()
+    println("PASS: reconnect, prompt pause and retry opt-out, bounded network wait and independent loopback retry")
 }
 ''',
 }

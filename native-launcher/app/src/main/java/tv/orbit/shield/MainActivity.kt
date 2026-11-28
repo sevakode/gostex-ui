@@ -1948,7 +1948,7 @@ class MainActivity : ComponentActivity() {
     fun applySearch(query: String) {
         searchQuery = query.trim()
         searchIndex.filter(searchQuery).firstOrNull()?.let(::selectGame)
-        searchReturnTarget = "results"
+        searchReturnTarget = if (searchQuery.isEmpty()) "button" else "results"
         searchOpen = false
     }
     fun showRootTab(destination: String) {

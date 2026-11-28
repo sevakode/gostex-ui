@@ -24,16 +24,6 @@ internal fun vlcTorrentTitleIdentity(title: String?): Pair<String, Int>? {
         else localTorrentStreamIdentity(title)
 }
 
-/** VLC may omit the file extension from the title exposed by its media session. */
-internal fun torrentVideoTitleMatches(title: String?, names: Set<String>): Boolean {
-    if (title.isNullOrBlank()) return false
-    fun normalized(value: String): String {
-        val name = value.substringAfterLast('/')
-        return if (name.substringAfterLast('.', "").lowercase() in setOf("mkv", "mp4", "avi", "mov", "m4v", "webm", "ts", "m2ts")) name.substringBeforeLast('.') else name
-    }
-    return names.any { title == it || normalized(title).equals(normalized(it), ignoreCase = true) }
-}
-
 /** A completed preload remains eligible when the preparation window resumes. */
 internal fun shouldAutoOpenPrepared(ready: Boolean, enabled: Boolean, resumed: Boolean): Boolean =
     ready && enabled && resumed

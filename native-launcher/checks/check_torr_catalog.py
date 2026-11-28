@@ -183,7 +183,7 @@ try:
         folder=Path(td); (folder/'Checks.kt').write_text(checks); cp=f'{COMPILER[1]}:{COMPILER[4]}:{json_jar}'
         source=ROOT/'native-launcher/app/src/main/java/tv/orbit/shield/TorrServerCatalog.kt'
         result=subprocess.run([str(JAVA),'-cp',':'.join(map(str,COMPILER)),'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler',
-            '-no-stdlib','-no-reflect','-classpath',cp,'-d',str(folder/'classes'),str(source),str(source.parent/'TorrentFileIdentity.kt'),str(source.parent/'TorrPlaylistSafety.kt'),str(folder/'Checks.kt')],capture_output=True,text=True,timeout=60)
+            '-no-stdlib','-no-reflect','-classpath',cp,'-d',str(folder/'classes'),str(source),str(source.parent/'TorrentFileIdentity.kt'),str(folder/'Checks.kt')],capture_output=True,text=True,timeout=60)
         if result.returncode: raise SystemExit(result.stderr)
         result=subprocess.run([str(JAVA),'-cp',f'{folder / "classes"}:{cp}','tv.orbit.shield.ChecksKt',str(server.server_port)],capture_output=True,text=True,timeout=30)
         print(result.stdout,end='')

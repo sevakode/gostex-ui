@@ -36,7 +36,10 @@ import androidx.compose.ui.window.Dialog
 import androidx.tv.material3.Text
 import java.security.MessageDigest
 
-internal data class VlcSeriesPlaylist(val hash: String, val startId: Int, val startTitle: String, val ids: Set<Int>, val titles: Set<String>, val onFilePlayed: (Int) -> Unit)
+private fun isGostexVlc(packageName: String?) = packageName == "tv.gostex.vlc" || packageName == "tv.gostex.vlc.debug"
+
+internal fun playerCanReportEpisodeEnd(packageName: String, torrentStream: Boolean): Boolean =
+    isGostexVlc(packageName) || (!torrentStream && packageName == "org.videolan.vlc")
 
 private val tvFrameworkStubPackages = setOf(
     "com.android.tv.frameworkpackagestubs",
@@ -44,7 +47,7 @@ private val tvFrameworkStubPackages = setOf(
 )
 
 internal class VideoPlayerChooser(private val activity: ComponentActivity, private val installer: () -> EmulatorInstall) {
-    private fun isVlc(packageName: String) = packageName in setOf("org.videolan.vlc", "tv.gostex.vlc", "tv.gostex.vlc.debug")
+    private fun isVlc(packageName: String) = packageName == "org.videolan.vlc" || isGostexVlc(packageName)
     private val prefs by lazy { activity.getSharedPreferences("orbit", Context.MODE_PRIVATE) }
     private val pendingKey = "video.pending." + activity.javaClass.simpleName
     private val pendingUriKey = "$pendingKey.uri"
@@ -56,11 +59,9 @@ internal class VideoPlayerChooser(private val activity: ComponentActivity, priva
     private var onPlayerCompleted: (() -> Unit)? = null
     private var onPlayerNavigate: ((Int) -> Unit)? = null
     private var completedPlayerPackage: String? = null
-    private var activePlaylist: VlcSeriesPlaylist? = null
     private var activeLaunchStartedAtMs: Long? = null
     private var resumeSeek: Job? = null
     private var pausedCache: Job? = null
-    private val failedPlaylistResumes = mutableSetOf<String>()
     private val result = activity.registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { response ->
         val returnedAtMs = SystemClock.elapsedRealtime()
         val launchedAtMs = activeLaunchStartedAtMs.also { activeLaunchStartedAtMs = null }
@@ -72,16 +73,7 @@ internal class VideoPlayerChooser(private val activity: ComponentActivity, priva
         val uri = data?.getStringExtra("extra_uri")
         resumeSeek?.cancel(); resumeSeek = null
         pausedCache?.cancel(); pausedCache = null
-        val playlist = activePlaylist.also { activePlaylist = null }
-        val playedId = if (uri != null && playlist != null) runCatching {
-            val value = Uri.parse(uri)
-            val id = value.getQueryParameter("index")?.toIntOrNull()
-            id?.takeIf { value.scheme == "http" && value.host == "127.0.0.1" && value.port == 8090 &&
-                value.path?.startsWith("/stream") == true && value.getQueryParameter("link").equals(playlist.hash, true) && it in playlist.ids }
-        }.getOrNull() else null
-        if (playedId != null) playlist?.onFilePlayed?.invoke(playedId)
-        val playedKey = if (playedId != null && playlist != null) digest(TorrPlayback.url(playlist.hash, playedId))
-            else if (uri != null && expected != null && digest(uri) == expectedUri) expected else null
+        val playedKey = if (uri != null && expected != null && digest(uri) == expectedUri) expected else null
         if (playedKey != null && data != null && data.hasExtra("extra_position")) {
             val position = data.getLongExtra("extra_position", 0L)
             val duration = data.getLongExtra("extra_duration", 0L)
@@ -97,8 +89,8 @@ internal class VideoPlayerChooser(private val activity: ComponentActivity, priva
         onPlayerClosed.also { onPlayerClosed = null }?.invoke()
         val navigate = onPlayerNavigate.also { onPlayerNavigate = null }
         if (!activity.isFinishing && !activity.isDestroyed) {
-            val patchedVlc = playerPackage in setOf("tv.gostex.vlc", "tv.gostex.vlc.debug")
-            val ended = playlist == null && videoShouldAdvanceAfterLaunch(
+            val patchedVlc = isGostexVlc(playerPackage)
+            val ended = videoShouldAdvanceAfterLaunch(
                 success = response.resultCode == android.app.Activity.RESULT_OK,
                 exactItem = playedKey != null,
                 requiresExplicitEnd = patchedVlc,
@@ -112,7 +104,7 @@ internal class VideoPlayerChooser(private val activity: ComponentActivity, priva
                 sourceComplete = sourceComplete,
             )
             val step = data?.getIntExtra("tv.gostex.extra.EPISODE_STEP", 0) ?: 0
-            if (playerPackage in setOf("tv.gostex.vlc", "tv.gostex.vlc.debug") && response.resultCode == android.app.Activity.RESULT_OK && playedKey != null && step in listOf(-1, 1) && navigate != null) {
+            if (patchedVlc && response.resultCode == android.app.Activity.RESULT_OK && playedKey != null && step in listOf(-1, 1) && navigate != null) {
                 completedPlayerPackage = playerPackage
                 navigate(step)
             } else if (ended && completed != null) {
@@ -123,7 +115,20 @@ internal class VideoPlayerChooser(private val activity: ComponentActivity, priva
     }
     private data class Player(val component: ComponentName, val label: String)
     private data class Choices(val players: List<Player>, val canInstallVlc: Boolean)
-    private data class Request(val intent: Intent, val choices: Choices, val onStarted: () -> Unit, val onError: () -> Unit, val onReturned: () -> Unit, val onCompleted: (() -> Unit)?, val playlist: VlcSeriesPlaylist?, val playlistUnavailable: Boolean, val resumeIdentity: String?, val fromStart: Boolean, val askResume: Boolean, val onNavigate: ((Int) -> Unit)?, val onClosed: () -> Unit)
+    private data class Request(
+        val intent: Intent,
+        val choices: Choices,
+        val onStarted: () -> Unit,
+        val onError: () -> Unit,
+        val onReturned: () -> Unit,
+        val onCompleted: (() -> Unit)?,
+        val episodeOrderUnknown: Boolean,
+        val resumeIdentity: String?,
+        val fromStart: Boolean,
+        val askResume: Boolean,
+        val onNavigate: ((Int) -> Unit)?,
+        val onClosed: () -> Unit,
+    )
 
     fun takeCompletedPlayerPackage(): String? = completedPlayerPackage.also { completedPlayerPackage = null }
 
@@ -140,7 +145,21 @@ internal class VideoPlayerChooser(private val activity: ComponentActivity, priva
         intent.type?.startsWith("video/") == true &&
             OfficialEmulatorApk.installStatus(activity, OfficialEmulatorApk.VLC_PACKAGE) == OfficialEmulatorApk.InstallStatus.MISSING
 
-    fun open(intent: Intent, force: Boolean = false, onStarted: () -> Unit = {}, onError: () -> Unit, onReturned: () -> Unit = {}, onCompleted: (() -> Unit)? = null, playlist: VlcSeriesPlaylist? = null, playlistUnavailable: Boolean = false, resumeIdentity: String? = null, fromStart: Boolean = false, askResume: Boolean = false, preferredPackage: String? = null, onNavigate: ((Int) -> Unit)? = null, onClosed: () -> Unit = {}) {
+    fun open(
+        intent: Intent,
+        force: Boolean = false,
+        onStarted: () -> Unit = {},
+        onError: () -> Unit = {},
+        onReturned: () -> Unit = {},
+        onCompleted: (() -> Unit)? = null,
+        episodeOrderUnknown: Boolean = false,
+        resumeIdentity: String? = null,
+        fromStart: Boolean = false,
+        askResume: Boolean = false,
+        preferredPackage: String? = null,
+        onNavigate: ((Int) -> Unit)? = null,
+        onClosed: () -> Unit = {},
+    ) {
         val players = resolvePlayers(intent, fromStart)
         val preferred = prefs.getString("video.default_player", null)
         val selected = if (preferredPackage != null) players.firstOrNull { it.component.packageName == preferredPackage }
@@ -149,7 +168,8 @@ internal class VideoPlayerChooser(private val activity: ComponentActivity, priva
         if (players.isEmpty() && !canInstall) { onClosed(); onError(); return }
         request?.onClosed?.invoke()
         request = null
-        val next = Request(Intent(intent), Choices(players, canInstall), onStarted, onError, onReturned, onCompleted, playlist, playlistUnavailable, resumeIdentity, fromStart, askResume, onNavigate, onClosed)
+        val next = Request(Intent(intent), Choices(players, canInstall), onStarted, onError, onReturned, onCompleted,
+            episodeOrderUnknown, resumeIdentity, fromStart, askResume, onNavigate, onClosed)
         if (!force && selected != null) launch(next, selected, null) else request = next
     }
 
@@ -178,46 +198,29 @@ internal class VideoPlayerChooser(private val activity: ComponentActivity, priva
         }
         val position = if (req.fromStart) 0L else videoResumePosition(savedPosition, knownDuration, TorrPlaybackPreferences.restartNearEnd(activity))
         val wasFinished = savedPosition > 0 && position == 0L
-        // Without notification access we cannot reliably seek the first playlist
-        // item, so keep resume correct by playing that one file directly.
-        val playlist = req.playlist?.takeIf {
-            canOpenDirectly && !(player.component.packageName in setOf("tv.gostex.vlc", "tv.gostex.vlc.debug") && req.onNavigate != null) && TorrPlaybackPreferences.autoNext(activity) &&
-                (position <= 0 || (MediaAccess.isGranted(activity) && key !in failedPlaylistResumes))
-        }
-        if (isVlc(player.component.packageName) && TorrPlaybackPreferences.autoNext(activity)) {
-            val message = when {
-                req.playlistUnavailable -> R.string.movies_next_not_ordered
-                req.playlist != null && playlist == null && position > 0 && !MediaAccess.isGranted(activity) -> R.string.movies_next_needs_media_access
-                else -> null
-            }
-            if (message != null) android.widget.Toast.makeText(activity, message, android.widget.Toast.LENGTH_LONG).show()
+        if (req.episodeOrderUnknown && isVlc(player.component.packageName) && TorrPlaybackPreferences.autoNext(activity)) {
+            android.widget.Toast.makeText(activity, R.string.movies_next_not_ordered, android.widget.Toast.LENGTH_LONG).show()
         }
         val intent = Intent(req.intent).setComponent(if (canOpenDirectly) directVlc else player.component)
-        if (playlist != null) {
-            val url = "http://127.0.0.1:8090/stream/gostex.m3u?link=${playlist.hash}&index=${playlist.startId}&m3u=1"
-            intent.setDataAndType(Uri.parse(url), "application/x-mpegURL")
-        }
         if (isVlc(player.component.packageName) && key != null) {
-            if ((position > 0 || wasFinished || req.fromStart) && playlist == null) intent.putExtra("position", position)
+            if (position > 0 || wasFinished || req.fromStart) intent.putExtra("position", position)
             if (req.fromStart || wasFinished) intent.putExtra("from_start", true)
             prefs.edit().putString(pendingKey, key).putString(pendingUriKey, uriKey).putString(pendingPlayerKey, player.component.packageName).apply()
         } else prefs.edit().remove(pendingKey).remove(pendingUriKey).remove(pendingPlayerKey).apply()
         try {
             onPlayerReturned = req.onReturned
             onPlayerClosed = req.onClosed
-            onPlayerCompleted = if (isVlc(player.component.packageName)) req.onCompleted else null
-            onPlayerNavigate = if (player.component.packageName in setOf("tv.gostex.vlc", "tv.gostex.vlc.debug")) req.onNavigate else null
-            activePlaylist = playlist
+            val stream = localTorrentStreamIdentity(req.intent.dataString)
+            // Stock VLC cannot confirm that a direct stream reached its natural end.
+            onPlayerCompleted = req.onCompleted.takeIf { playerCanReportEpisodeEnd(player.component.packageName, stream != null) }
+            onPlayerNavigate = if (isGostexVlc(player.component.packageName)) req.onNavigate else null
             val launchTime = SystemClock.elapsedRealtime()
             activeLaunchStartedAtMs = launchTime
             result.launch(intent)
             if (req.fromStart && key != null) prefs.edit().remove("video.position.$key").apply()
-            val stream = localTorrentStreamIdentity(req.intent.dataString)
             if (canOpenDirectly && stream != null && MediaAccess.isGranted(activity))
-                keepPausedTorrent(stream, playlist, launchTime, player.component.packageName)
-            if (playlist != null && savedPosition > 0 && !req.fromStart && MediaAccess.isGranted(activity))
-                resumePlaylist(playlist, savedPosition, launchTime, player.component.packageName)
-            else if (playlist == null && canOpenDirectly && !req.fromStart && savedPosition > 0 && knownDuration <= 0 && MediaAccess.isGranted(activity) && key != null)
+                keepPausedTorrent(stream, launchTime, player.component.packageName)
+            if (canOpenDirectly && !req.fromStart && savedPosition > 0 && knownDuration <= 0 && MediaAccess.isGranted(activity) && key != null)
                 guardLegacySingle(req.intent.data, key, savedPosition, launchTime, player.component.packageName)
             if (rememberDefault == true) prefs.edit().putString("video.default_player", player.component.flattenToString()).apply()
             else if (rememberDefault == false && prefs.getString("video.default_player", null) == player.component.flattenToString())
@@ -230,7 +233,6 @@ internal class VideoPlayerChooser(private val activity: ComponentActivity, priva
             onPlayerNavigate = null
             resumeSeek?.cancel(); resumeSeek = null
             pausedCache?.cancel(); pausedCache = null
-            activePlaylist = null
             activeLaunchStartedAtMs = null
             prefs.edit().remove(pendingKey).remove(pendingUriKey).remove(pendingPlayerKey).apply()
             req.onClosed()
@@ -239,7 +241,7 @@ internal class VideoPlayerChooser(private val activity: ComponentActivity, priva
     }
 
     /** Keep only the selected paused VLC stream alive, with a bounded idle budget. */
-    private fun keepPausedTorrent(stream: Pair<String, Int>, playlist: VlcSeriesPlaylist?, launchTime: Long, playerPackage: String) {
+    private fun keepPausedTorrent(stream: Pair<String, Int>, launchTime: Long, playerPackage: String) {
         pausedCache?.cancel()
         pausedCache = activity.lifecycleScope.launch {
             val manager = activity.getSystemService(MediaSessionManager::class.java)
@@ -252,13 +254,10 @@ internal class VideoPlayerChooser(private val activity: ComponentActivity, priva
                         val title = session.metadata?.getString(MediaMetadata.METADATA_KEY_TITLE)
                         val mediaUri = session.metadata?.getString(MediaMetadata.METADATA_KEY_MEDIA_URI)
                         val sameStream = localTorrentStreamIdentity(mediaUri) == stream || vlcTorrentTitleIdentity(title) == stream
-                        val samePlaylist = playlist != null && torrentVideoTitleMatches(title, playlist.titles)
                         session.packageName == playerPackage && state != null &&
-                            state.lastPositionUpdateTime >= launchTime && (sameStream || samePlaylist)
+                            state.lastPositionUpdateTime >= launchTime && sameStream
                     }
-                // A playlist may already have advanced to another file. Only
-                // checkpoint a single stream when VLC identifies it exactly.
-                if (playlist == null && controller != null) {
+                if (controller != null) {
                     val state = controller.playbackState
                     val title = controller.metadata?.getString(MediaMetadata.METADATA_KEY_TITLE)
                     val mediaUri = controller.metadata?.getString(MediaMetadata.METADATA_KEY_MEDIA_URI)
@@ -284,36 +283,6 @@ internal class VideoPlayerChooser(private val activity: ComponentActivity, priva
                 } else pausedAt = 0L
                 delay(15_000)
             }
-        }
-    }
-
-    /** VLC does not apply the position extra to a playlist item. Seek once
-     * the newly opened first item has an active, matching media session. */
-    private fun resumePlaylist(playlist: VlcSeriesPlaylist, position: Long, launchTime: Long, playerPackage: String) {
-        resumeSeek?.cancel()
-        resumeSeek = activity.lifecycleScope.launch {
-            val manager = activity.getSystemService(MediaSessionManager::class.java)
-            repeat(50) {
-                val controller = runCatching { manager?.getActiveSessions(MediaAccess.component(activity)) }.getOrNull()
-                    ?.firstOrNull { session ->
-                        val state = session.playbackState
-                        session.packageName == playerPackage &&
-                            torrentVideoTitleMatches(session.metadata?.getString(MediaMetadata.METADATA_KEY_TITLE), setOf(playlist.startTitle)) &&
-                            state?.state == PlaybackState.STATE_PLAYING && state.lastPositionUpdateTime >= launchTime &&
-                            (state.actions and PlaybackState.ACTION_SEEK_TO) != 0L
-                    }
-                val duration = controller?.metadata?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L
-                val restartNearEnd = TorrPlaybackPreferences.restartNearEnd(activity)
-                if (controller != null && duration > 0 && runCatching { controller.transportControls.seekTo(videoResumePosition(position, duration, restartNearEnd)) }.isSuccess) {
-                    val key = digest(TorrPlayback.url(playlist.hash, playlist.startId))
-                    val editor = prefs.edit().putLong("video.duration.$key", duration)
-                    editor.apply()
-                    return@launch
-                }
-                delay(300)
-            }
-            failedPlaylistResumes.add(digest(TorrPlayback.url(playlist.hash, playlist.startId)))
-            android.widget.Toast.makeText(activity, R.string.movies_resume_retry_single, android.widget.Toast.LENGTH_LONG).show()
         }
     }
 

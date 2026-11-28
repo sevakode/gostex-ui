@@ -862,7 +862,7 @@ class MovieLibraryActivity : ComponentActivity() {
         startMovieIntent(intent, episode, choosePlayer)
     }
 
-    private fun startMovieIntent(intent: Intent, episode: MovieEpisode? = null, choosePlayer: Boolean = false, onStarted: () -> Unit = {}, onReturned: () -> Unit = {}, onCompleted: (() -> Unit)? = null, playlist: VlcSeriesPlaylist? = null, playlistUnavailable: Boolean = false, resumeIdentity: String? = null, fromStart: Boolean = false, askResume: Boolean = true, preferredPackage: String? = null, canPrevious: Boolean = false, canNext: Boolean = false, onNavigate: ((Int) -> Unit)? = null, onClosed: () -> Unit = {}) {
+    private fun startMovieIntent(intent: Intent, episode: MovieEpisode? = null, choosePlayer: Boolean = false, onStarted: () -> Unit = {}, onReturned: () -> Unit = {}, onCompleted: (() -> Unit)? = null, episodeOrderUnknown: Boolean = false, resumeIdentity: String? = null, fromStart: Boolean = false, askResume: Boolean = true, preferredPackage: String? = null, canPrevious: Boolean = false, canNext: Boolean = false, onNavigate: ((Int) -> Unit)? = null, onClosed: () -> Unit = {}) {
         val id = selected?.id ?: return
         val scopedIntent = Intent(intent)
         if (selected?.mediaType == "series") scopedIntent.putExtra("tv.gostex.extra.SERIES_ID", id)
@@ -872,7 +872,7 @@ class MovieLibraryActivity : ComponentActivity() {
         }
         videoPlayer.open(scopedIntent, force = choosePlayer,
             onStarted = { MoviePlaybackReceipt.mark(this, id, episode?.id); onStarted() },
-            onError = { toast(R.string.movies_player_missing) }, onReturned = onReturned, onCompleted = onCompleted, playlist = playlist, playlistUnavailable = playlistUnavailable, resumeIdentity = resumeIdentity, fromStart = fromStart, askResume = askResume, preferredPackage = preferredPackage, onNavigate = onNavigate, onClosed = onClosed)
+            onError = { toast(R.string.movies_player_missing) }, onReturned = onReturned, onCompleted = onCompleted, episodeOrderUnknown = episodeOrderUnknown, resumeIdentity = resumeIdentity, fromStart = fromStart, askResume = askResume, preferredPackage = preferredPackage, onNavigate = onNavigate, onClosed = onClosed)
     }
 
     private fun continueSavedEpisode(movieId: String, torrent: MovieTorrentRef, fileId: Int) {
@@ -963,35 +963,20 @@ class MovieLibraryActivity : ComponentActivity() {
                     catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
                     catch (_: Exception) { /* Optional discovery must not block streaming. */ }
                 }
-                if (generation != requestGeneration || isFinishing || isDestroyed) return@launch
-                val canQueue = if (backend == TorrBackend.EXTERNAL && seriesId != null && TorrPlaybackPreferences.autoNext(this@MovieLibraryActivity) && orderedEpisodeFiles(paths)) {
-                    try { withContext(Dispatchers.IO) { TorrServerCatalog.playlistMatchesVideos(entry, videos) } }
-                    catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-                    catch (_: Exception) { false }
-                } else false
                 if (generation != requestGeneration || isFinishing || isDestroyed || selected?.id != movieId) return@launch
+                val orderedSeries = seriesId != null && orderedEpisodeFiles(paths)
                 busy = false; error = ""
                 fun open(index: Int) {
-                    var currentIndex = index
                     fun stillSelected() = generation == requestGeneration && !isFinishing && !isDestroyed &&
                         lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) && selected?.id == movieId
                     fun launchPlayer(localUri: Uri? = null) {
                         if (!stillSelected()) { localUri?.let { TorrGrowingVideo.close(this@MovieLibraryActivity, it) }; return }
                         if (backend == TorrBackend.BUNDLED && localUri == null) return
-                        val file = videos[currentIndex]
+                        val file = videos[index]
                         val url = TorrPlayback.url(entry.hash, file.id)
                         val intent = Intent(Intent.ACTION_VIEW).setDataAndType(localUri ?: Uri.parse(url), "video/*")
                             .addFlags(if (localUri != null) Intent.FLAG_GRANT_READ_URI_PERMISSION else 0)
-                        val identified = episode?.takeIf { episodeFileMatchesHistory(paths, it.season, it.episode, currentIndex) }
-                        // The server playlist was checked against this torrent's video IDs.
-                        val playlist = if (localUri == null && seriesId != null && canQueue)
-                            VlcSeriesPlaylist(entry.hash, file.id, file.path.substringAfterLast('/'), videos.map { it.id }.toSet(), videos.map { it.path.substringAfterLast('/') }.toSet()) { id ->
-                                val playedIndex = videos.indexOfFirst { it.id == id }
-                                if (playedIndex >= 0) {
-                                    currentIndex = playedIndex
-                                    TorrPlaybackPreferences.rememberFile(this@MovieLibraryActivity, seriesId, entry.hash, videos[playedIndex].path)
-                                }
-                            } else null
+                        val identified = episode?.takeIf { episodeFileMatchesHistory(paths, it.season, it.episode, index) }
                         startMovieIntent(intent, identified, choosePlayer,
                             onStarted = {
                                 if (backend == TorrBackend.BUNDLED) {
@@ -1002,14 +987,14 @@ class MovieLibraryActivity : ComponentActivity() {
                             },
                             onReturned = {
                                 if (localUri == null && movieId != null && stillSelected()) {
-                                    showTorrentBuffer(entry.hash, videos[currentIndex].id, startPreload = false, trackDownload = seriesId != null) { launchPlayer() }
+                                    showTorrentBuffer(entry.hash, file.id, startPreload = false, trackDownload = seriesId != null) { launchPlayer() }
                                 }
-                            }, onCompleted = if (seriesId != null) ({ continueSavedEpisode(seriesId, torrent, file.id) }) else null,
-                            playlist = playlist, playlistUnavailable = localUri == null && seriesId != null && videos.size > 1 && playlist == null,
+                            }, onCompleted = if (orderedSeries) ({ continueSavedEpisode(seriesId, torrent, file.id) }) else null,
+                            episodeOrderUnknown = localUri == null && seriesId != null && videos.size > 1 && !orderedSeries,
                             resumeIdentity = if (localUri != null) url else null, askResume = afterFileId == null, preferredPackage = preferredPackage,
-                            canPrevious = seriesId != null && orderedEpisodeFiles(paths) && currentIndex > 0,
-                            canNext = seriesId != null && orderedEpisodeFiles(paths) && currentIndex + 1 < videos.size,
-                            onNavigate = if (seriesId != null && orderedEpisodeFiles(paths)) ({ direction ->
+                            canPrevious = orderedSeries && index > 0,
+                            canNext = orderedSeries && index + 1 < videos.size,
+                            onNavigate = if (orderedSeries) ({ direction ->
                                 prepareTorrent(Uri.parse(torrent.uri), null, false, null, afterFileId = file.id, preferredPackage = videoPlayer.takeCompletedPlayerPackage(), step = direction)
                             }) else null,
                             onClosed = { localUri?.let { TorrGrowingVideo.close(this@MovieLibraryActivity, it) } })
@@ -1061,7 +1046,7 @@ class MovieLibraryActivity : ComponentActivity() {
                     }
                 }
                 if (afterFileId != null) {
-                    if (!orderedEpisodeFiles(paths)) return@launch
+                    if (!orderedSeries) return@launch
                     val previous = videos.indexOfFirst { it.id == afterFileId }
                     if (previous >= 0 && previous + step in videos.indices) open(previous + step)
                 } else if (exactFileId != null) {

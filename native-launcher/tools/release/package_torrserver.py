@@ -136,8 +136,8 @@ def build(args):
             # Extraction is restricted to the verified immutable upstream archive.
             tar.extractall(work)
         source = work / f'TorrServer-{REVISION}'
-        subprocess.run(['git', 'apply', '--check', PATCH], cwd=source, check=True)
-        subprocess.run(['git', 'apply', PATCH], cwd=source, check=True)
+        subprocess.run(['git', 'apply', '--unidiff-zero', '--check', PATCH], cwd=source, check=True)
+        subprocess.run(['git', 'apply', '--unidiff-zero', PATCH], cwd=source, check=True)
         recipe_dir = source / 'gostex'
         recipe_dir.mkdir()
         shutil.copyfile(PATCH, recipe_dir / PATCH.name)

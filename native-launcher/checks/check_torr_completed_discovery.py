@@ -47,6 +47,7 @@ class ContentResolver {
  val documentQueries=mutableListOf<Uri>()
  var opens=0;var creates=0;var deletes=0
  var writeOpens=0
+ var availableBytes=Long.MAX_VALUE
  var onCreate:((FakeDocument)->Uri)?=null
  var allowDelete=false
  var afterQuery:((String)->Unit)?=null
@@ -154,20 +155,31 @@ import android.content.ContentResolver
 import android.net.Uri
 import java.io.Closeable
 import java.io.IOException
+import java.net.HttpURLConnection
 import kotlinx.coroutines.flow.MutableStateFlow
 data class TorrCatalogFile(val id:Int,val path:String,val size:Long)
 data class TorrCatalogEntry(val hash:String,val title:String,val files:List<TorrCatalogFile>)
 object TorrServerCatalog {
  var entry=TorrCatalogEntry("a".repeat(40),"Show",emptyList())
  var cachedRequests=0;var peerRequests=0
+ var allowPeerRequests=false
  fun status(hash:String,timeoutMs:Int):TorrCatalogEntry { check(timeoutMs in 1..1000);cachedRequests++;check(hash==entry.hash);return entry }
- fun loadFiles(hash:String):TorrCatalogEntry { peerRequests++;error("Discovery opened a torrent") }
+ fun loadFiles(hash:String,port:Int,authorize:((HttpURLConnection)->Unit)?):TorrCatalogEntry {
+  peerRequests++
+  check(allowPeerRequests && hash.equals(entry.hash,true))
+  check(port==26801 && authorize!=null) { "Bundled follow-up left the opted-in engine" }
+  return entry
+ }
 }
 internal data class TorrDownloadJob(val id:String,val hash:String,val index:Int,val total:Long,val name:String,
  val tree:String,val document:String,val finalName:String,val offset:Long=0,val state:String="paused",
  val parentId:String="",val grouped:Boolean=false,val prefetchMovieId:String="",val http:HttpDownloadOrigin?=null,
  val backend:TorrBackend=TorrBackend.EXTERNAL)
 internal enum class TorrBackend { EXTERNAL, BUNDLED }
+internal suspend fun <T> withDownloadTorrServer(context:Context,backend:TorrBackend,call:(Int,((HttpURLConnection)->Unit)?)->T):T {
+ check(backend==TorrBackend.BUNDLED)
+ return call(26801,{})
+}
 internal object TorrDownloadStore {
  val jobs=MutableStateFlow<List<TorrDownloadJob>>(emptyList())
  var broken=false
@@ -179,27 +191,33 @@ internal object TorrDownloadStore {
  fun beginDeletePrefetch(context:Context,expected:TorrDownloadJob):TorrDownloadJob?=null
  fun finishDeletePrefetch(context:Context,id:String) {}
  fun endDiscard(id:String) {}
- fun beginDiscard(context:Context,id:String):TorrDownloadJob?=null
- fun finishDiscard(context:Context,id:String) {}
+ fun beginDiscard(context:Context,id:String):TorrDownloadJob?=jobs.value.singleOrNull { it.id==id && it.state=="paused" }
+ fun finishDiscard(context:Context,id:String) { jobs.value=jobs.value.filterNot { it.id==id } }
  fun queue(context:Context,ids:List<String>) {}
 }
 object PortableMaintenance { var running=false }
 object TorrDownloadSpace { fun read(context:Context)=0 }
 object TorrDownloadActions {
  var starts=0
- fun startMany(context:Context,ids:List<String>) { starts++ }
+ var lastStarted=emptyList<String>()
+ var reject=false
+ fun startMany(context:Context,ids:List<String>) {
+  if(reject) throw IOException("Cannot start foreground worker")
+  starts++;lastStarted=ids
+  TorrDownloadStore.jobs.value=TorrDownloadStore.jobs.value.map { if(it.id in ids) it.copy(state="queued") else it }
+ }
 }
 data class PrefetchEpisode(val id:Int,val path:String,val bytes:Long)
 fun planEpisodePrefetch(files:List<PrefetchEpisode>,current:Int,count:Int,existing:Set<Int>,free:Long?,reserve:Long,quota:Long,used:Long,includeCurrent:Boolean=false)=emptyList<PrefetchEpisode>()
 fun orderedEpisodeFiles(files:List<String>)=true
-class TorrSafTarget(private val bytes:Long):Closeable {
+class TorrSafTarget(private val bytes:Long,private val free:Long):Closeable {
  fun size()=bytes
- fun availableBytes()=Long.MAX_VALUE
+ fun availableBytes()=free
  override fun close() {}
  companion object {
   fun open(resolver:ContentResolver,uri:Uri):TorrSafTarget {
    resolver.writeOpens++
-   return TorrSafTarget(resolver.documents[uri.raw.substringAfterLast('/')]?.size ?: throw IOException("Unseekable document"))
+   return TorrSafTarget(resolver.documents[uri.raw.substringAfterLast('/')]?.size ?: throw IOException("Unseekable document"),resolver.availableBytes)
   }
  }
 }
@@ -218,6 +236,7 @@ fun main()=runBlocking {
   TorrDownloadStore.jobs.value=emptyList();TorrDownloadStore.broken=false
   TorrDownloadStore.allowHttpAdmission=false
   TorrServerCatalog.cachedRequests=0;TorrServerCatalog.peerRequests=0;PortableMaintenance.running=false
+  TorrServerCatalog.allowPeerRequests=false;TorrDownloadActions.starts=0;TorrDownloadActions.lastStarted=emptyList();TorrDownloadActions.reject=false
   val ctx=Context();ctx.contentResolver.persistedUriPermissions+=Permission(tree)
   ctx.prefs.values["downloads.folder"]=tree.toString()
   ctx.prefs.values["downloads.torrserver.groups"]="""[{"tree":"$tree","hash":"$hash","id":"group","name":"Managed"}]"""
@@ -446,7 +465,7 @@ fun main()=runBlocking {
  val paused=validJob.copy(hash=hash.uppercase(),state="paused",offset=20)
  fun store(vararg jobs:TorrDownloadJob) { TorrDownloadStore.jobs.value=jobs.toList() }
  suspend fun selected(canStart:()->Boolean={true}) =
-  TorrPrefetch.start(ctx,"movie",currentEntry,currentEntry.files,paused.index,canStart)
+  TorrPrefetch.start(ctx,"movie",currentEntry,currentEntry.files,paused.index,canStart=canStart)
  store(paused)
  check(selected()==paused && TorrDownloadActions.starts==0)
  check(selected { false }==null)
@@ -469,6 +488,58 @@ fun main()=runBlocking {
  PortableMaintenance.running=true
  check(selected()==null && TorrDownloadActions.starts==0)
  println("PASS: cached-only discovery, video integrity and exact selected-episode matching, including disabled prefetch and manual pause")
+
+ val bundled=TorrBackend.BUNDLED
+ suspend fun explicit(entry:TorrCatalogEntry,currentId:Int) =
+  TorrPrefetch.start(ctx,"movie",entry,entry.files,currentId,bundled,ensureSelected=true) { true }
+ ctx=downloadFixture()
+ TorrPrefetch.setCount(ctx,0)
+ val bundledEntry=TorrServerCatalog.entry.copy(files=listOf(newFile,TorrCatalogFile(42,"Season/Disc/other.mkv",100)))
+ val created=checkNotNull(explicit(bundledEntry,newFile.id))
+ check(created.backend==bundled && created.prefetchMovieId=="movie" && created.state=="queued")
+ check(TorrDownloadActions.lastStarted==listOf(created.id) && ctx.contentResolver.creates==1 && TorrDownloadStore.jobs.value==listOf(created))
+ val formerTree=Uri.parse("content://provider/tree/other")
+ ctx.prefs.values["downloads.folder"]=formerTree.toString()
+ ctx.contentResolver.persistedUriPermissions+=Permission(formerTree)
+ val stopped=created.copy(state="paused",offset=20)
+ store(stopped)
+ val resumed=explicit(bundledEntry,newFile.id)
+ check(resumed==stopped.copy(state="queued") && resumed.document==created.document && ctx.contentResolver.creates==1)
+ check(TorrDownloadActions.lastStarted==listOf(created.id))
+
+ // An external job cannot be relabelled or duplicated into another partial in the same managed directory.
+ ctx=downloadFixture()
+ val externalCopy=stopped.copy(backend=TorrBackend.EXTERNAL)
+ store(externalCopy)
+ check(explicit(bundledEntry,newFile.id)==null && TorrDownloadActions.starts==0 && ctx.contentResolver.creates==0)
+ check(TorrDownloadStore.jobs.value==listOf(externalCopy))
+
+ ctx=fixture()
+ TorrPrefetch.recoverEntry(ctx,"movie",TorrServerCatalog.entry,bundled)
+ check(TorrServerCatalog.peerRequests==0 && ctx.contentResolver.lists.isEmpty() && TorrDownloadStore.jobs.value.isEmpty())
+ ctx=downloadFixture()
+ val huge=bundledEntry.copy(files=listOf(newFile.copy(size=9L*1024*1024*1024)))
+ check(explicit(huge,newFile.id)==null && ctx.contentResolver.creates==0)
+ ctx.contentResolver.availableBytes=99
+ ctx.contentResolver.allowDelete=true
+ check(explicit(bundledEntry,newFile.id)==null && ctx.contentResolver.creates==1 && ctx.contentResolver.deletes==1)
+ check(TorrDownloadStore.jobs.value.isEmpty() && TorrDownloadActions.starts==0)
+
+ ctx=downloadFixture()
+ TorrDownloadActions.reject=true
+ check(explicit(bundledEntry,newFile.id)==null)
+ check(TorrDownloadStore.jobs.value.single().state=="paused")
+
+ ctx=fixture()
+ TorrServerCatalog.allowPeerRequests=true
+ val completed=validJob.copy(backend=bundled)
+ store(completed)
+ TorrPrefetch.continueAfter(ctx,completed)
+ check(TorrServerCatalog.peerRequests==1)
+ store()
+ TorrPrefetch.refillAfterDelete(ctx,completed) { true }
+ check(TorrServerCatalog.peerRequests==2)
+ println("PASS: explicit bundled playback uses one persisted job, resumes the same document, and enforces route and quota")
 }
 '''
 

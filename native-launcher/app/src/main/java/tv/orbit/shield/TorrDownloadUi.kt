@@ -284,7 +284,7 @@ private fun TorrentDownloads(activity: MainActivity, backend: TorrBackend, initi
     val showMediaTorrents = rememberTorrMediaVisibility()
     val mediaPrefs = remember(activity) { activity.getSharedPreferences("orbit", android.content.Context.MODE_PRIVATE) }
     var mediaRevision by remember { mutableIntStateOf(0) }
-    if (backend == TorrBackend.EXTERNAL) DisposableEffect(mediaPrefs) {
+    DisposableEffect(mediaPrefs) {
         val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
             if (key == null || key == MovieLibraryStore.KEY) mediaRevision++
         }
@@ -298,9 +298,8 @@ private fun TorrentDownloads(activity: MainActivity, backend: TorrBackend, initi
     LaunchedEffect(activity.resumeVersion, activity.torrCatalogRevision, mediaRevision) {
         linkedHashes = null
         linkCheckFailed = false
-        if (backend != TorrBackend.EXTERNAL) return@LaunchedEffect
         linkedHashes = try {
-            withContext(Dispatchers.IO) { linkedTorrentHashes(MovieLibraryStore.read(activity.applicationContext)) }
+            withContext(Dispatchers.IO) { linkedTorrentHashes(MovieLibraryStore.read(activity.applicationContext), backend) }
         } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
         catch (_: Exception) { linkCheckFailed = true; null }
     }
@@ -400,7 +399,7 @@ private fun TorrentDownloads(activity: MainActivity, backend: TorrBackend, initi
         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = Color.LightGray, fontSize = 13.sp)
     if (showOptions) {
         TorrDownloadOptionsUi(activity, scope, reserveMiBState, prefetchCountState, prefetchQuotaState, autoRetryState,
-            showMediaTorrents, autoCover, backend == TorrBackend.EXTERNAL)
+            showMediaTorrents, autoCover)
     }
     if (showMagnet) {
         TorrDownloadMagnetUi(activity, backend, scope, magnetState, busyState, magnetSubmitFocus)
@@ -440,7 +439,6 @@ private fun TorrDownloadOptionsUi(
     autoRetryState: MutableState<Boolean>,
     showMediaTorrents: Boolean,
     autoCover: Boolean,
-    showMediaControls: Boolean,
 ) {
     var reserveMiB by reserveMiBState
     var prefetchCount by prefetchCountState
@@ -518,12 +516,10 @@ private fun TorrDownloadOptionsUi(
         }
     })
     Text(tr(R.string.torr_download_resume_on_open_hint), color = Color.LightGray, fontSize = 12.sp)
-    if (showMediaControls) {
-        SettingRow(tr(R.string.torr_media_show_setting), tr(if (showMediaTorrents) R.string.enabled else R.string.disabled), onClick = {
-            TorrMediaVisibility.write(activity, !showMediaTorrents)
-        })
-        Text(tr(R.string.torr_media_show_hint), color = Color.LightGray, fontSize = 12.sp)
-    }
+    SettingRow(tr(R.string.torr_media_show_setting), tr(if (showMediaTorrents) R.string.enabled else R.string.disabled), onClick = {
+        TorrMediaVisibility.write(activity, !showMediaTorrents)
+    })
+    Text(tr(R.string.torr_media_show_hint), color = Color.LightGray, fontSize = 12.sp)
     SettingRow(tr(R.string.downloads_auto_cover), tr(if (autoCover) R.string.enabled else R.string.disabled), onClick = {
         TorrentArtwork.enabled(activity, !autoCover)
     })

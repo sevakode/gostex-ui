@@ -258,7 +258,9 @@ internal class TorrDownloadService : Service() {
                         runCatching { TorrFinalizeProof.clear(this, job.id) }
                         if (completed.prefetchMovieId.isNotBlank() && !cancelled()) {
                             // A failed follow-up must not turn a completed download into an error.
-                            runCatching { TorrPrefetch.continueAfter(this, completed) }
+                            runCatching { kotlinx.coroutines.runBlocking {
+                                TorrPrefetch.continueAfter(this@TorrDownloadService, completed)
+                            } }.onFailure { if (it is InterruptedException) Thread.currentThread().interrupt() }
                         }
                     } catch (error: Exception) {
                         val reason = when (error) {

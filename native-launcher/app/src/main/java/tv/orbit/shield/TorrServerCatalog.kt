@@ -59,10 +59,10 @@ internal object TorrServerCatalog {
     }
 
     /** Bounded read-only status snapshot; a missing entry is simply unavailable here. */
-    fun status(hash: String, port: Int = 8090, timeoutMs: Int = 4000): TorrCatalogEntry {
+    fun status(hash: String, port: Int = 8090, timeoutMs: Int = 4000, authorize: ((HttpURLConnection) -> Unit)? = null): TorrCatalogEntry {
         require(HASH.matches(hash) && timeoutMs in 1..10000)
         val body = JSONObject().put("action", "get").put("hash", hash).toString().toByteArray()
-        val data = request(port, "/torrents", "application/json", body, timeoutMs)
+        val data = request(port, "/torrents", "application/json", body, timeoutMs, authorize)
         return parseEntry(JSONObject(data)).also {
             if (!it.hash.equals(hash, ignoreCase = true)) throw IOException("Unexpected torrent identity")
         }
@@ -186,31 +186,31 @@ internal object TorrServerCatalog {
     }
 
     /** Called only after explicit user action; hash alone does not preserve private trackers. */
-    fun restoreByHash(hash: String, port: Int = 8090): TorrCatalogEntry {
+    fun restoreByHash(hash: String, port: Int = 8090, authorize: ((HttpURLConnection) -> Unit)? = null): TorrCatalogEntry {
         require(HASH.matches(hash))
         val normalized = hash.lowercase(java.util.Locale.ROOT)
-        val existing = try { get(normalized, port) } catch (_: TorrEntryMissing) { null }
+        val existing = try { get(normalized, port, authorize) } catch (_: TorrEntryMissing) { null }
         if (existing != null) return existing
-        val added = addMagnet("magnet:?xt=urn:btih:$normalized", port)
+        val added = addMagnet("magnet:?xt=urn:btih:$normalized", port, authorize)
         if (!added.hash.equals(normalized, ignoreCase = true)) throw IOException("Unexpected restored torrent identity")
         return added
     }
 
     /** Refuse a different torrent before sending any file or tracker details to the server. */
-    fun restoreFromFile(input: InputStream, expectedHash: String, port: Int = 8090): TorrCatalogEntry {
+    fun restoreFromFile(input: InputStream, expectedHash: String, port: Int = 8090, authorize: ((HttpURLConnection) -> Unit)? = null): TorrCatalogEntry {
         require(HASH.matches(expectedHash))
         val bytes = readLimited(input, MAX_TORRENT)
         if (!TorrentFileIdentity.infoHash(bytes).equals(expectedHash, ignoreCase = true)) throw TorrentIdentityMismatch()
-        return upload(ByteArrayInputStream(bytes), port).also {
+        return upload(ByteArrayInputStream(bytes), port, authorize).also {
             if (!it.hash.equals(expectedHash, ignoreCase = true)) throw IOException("Unexpected restored torrent identity")
         }
     }
 
-    fun addTorrentUrl(value: String, port: Int = 8090): TorrCatalogEntry {
+    fun addTorrentUrl(value: String, port: Int = 8090, authorize: ((HttpURLConnection) -> Unit)? = null): TorrCatalogEntry {
         require(value.length in 1..8192 && !value.contains('\r') && !value.contains('\n'))
         val uri = java.net.URI(value)
         require(uri.scheme?.lowercase(java.util.Locale.ROOT) in setOf("http", "https") && !uri.host.isNullOrBlank() && uri.userInfo == null && uri.path?.endsWith(".torrent", ignoreCase = true) == true)
-        return addLink(value, port)
+        return addLink(value, port, authorize)
     }
 
     private fun addLink(link: String, port: Int, authorize: ((HttpURLConnection) -> Unit)? = null): TorrCatalogEntry {

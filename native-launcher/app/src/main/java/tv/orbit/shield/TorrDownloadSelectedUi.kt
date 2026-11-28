@@ -58,7 +58,6 @@ internal fun TorrDownloadSelectedUi(
     var metadataRetryGeneration by metadataRetryGenerationState
     val journalLoading by journalLoadingState
     val journalFailed by journalFailedState
-    val external = backend == TorrBackend.EXTERNAL
     LaunchedEffect(backend, current.hash, current.files.isEmpty()) { runCatching { fileFocus.requestFocus() } }
     SettingRow(tr(R.string.torr_download_back), modifier = Modifier.focusRequester(fileFocus), onClick = { leaveSelected() })
     Text(current.title, color = Color.White, fontSize = 16.sp)
@@ -66,11 +65,8 @@ internal fun TorrDownloadSelectedUi(
     val cover = activity.managedCovers[coverId]
     CoverArtwork(cover?.manual?.takeIf { it.isNotEmpty() } ?: cover?.original.orEmpty(), Modifier.width(180.dp).height(102.dp), fallbackTitle = current.title)
     SettingRow(tr(R.string.downloads_choose_cover), onClick = { activity.chooseCover(coverId) })
-    if (external) SettingRow(tr(R.string.movies_add_torrent_media), onClick = {
-        activity.startActivity(android.content.Intent(activity, MovieLibraryActivity::class.java).apply {
-            putExtra(MovieLibraryActivity.EXTRA_TORRENT_HASH, current.hash)
-            putExtra(MovieLibraryActivity.EXTRA_TORRENT_TITLE, current.title)
-        })
+    SettingRow(tr(R.string.movies_add_torrent_media), onClick = {
+        activity.openTorrentMedia(current, backend)
     })
     val rate = current.downloadBytesPerSecond?.let { android.text.format.Formatter.formatShortFileSize(activity, it) }
     val seeders = current.connectedSeeders
@@ -101,9 +97,9 @@ internal fun TorrDownloadSelectedUi(
             busy = true
             scope.launch {
                 val linked = try {
-                    if (external) withContext(Dispatchers.IO) {
-                        linkedTorrentMovieCount(MovieLibraryStore.read(activity), current.hash)
-                    } else 0
+                    withContext(Dispatchers.IO) {
+                        linkedTorrentMovieCount(MovieLibraryStore.read(activity), current.hash, backend)
+                    }
                 } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
                 catch (_: Exception) { null }
                 finally { busy = false }
@@ -136,10 +132,12 @@ internal fun TorrDownloadSelectedUi(
                                     if (!acquired) activity.torrDownloadMessage = activity.getString(R.string.torr_remove_server_pending)
                                     else {
                                         // Reserve the media relationship without holding a lock across HTTP.
-                                        if (external) withContext(Dispatchers.IO + NonCancellable) {
-                                            mediaReserved = MovieLibraryStore.reserveTorrentRemoval(activity.applicationContext, current.hash)
+                                        withContext(Dispatchers.IO + NonCancellable) {
+                                            mediaReserved = MovieLibraryStore.reserveTorrentRemoval(
+                                                activity.applicationContext, current.hash, backend,
+                                            )
                                         }
-                                        if (external && !mediaReserved) activity.torrDownloadMessage = activity.getString(R.string.torr_media_protected_message)
+                                        if (!mediaReserved) activity.torrDownloadMessage = activity.getString(R.string.torr_media_protected_message)
                                         else {
                                             withContext(NonCancellable) {
                                                 withDownloadTorrServer(activity, backend) { port, authorize ->
@@ -154,7 +152,7 @@ internal fun TorrDownloadSelectedUi(
                                 } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
                                 catch (_: Exception) { activity.torrDownloadMessage = activity.getString(R.string.torr_download_failed) }
                                 finally {
-                                    if (mediaReserved) MovieLibraryStore.endTorrentRemoval(current.hash)
+                                    if (mediaReserved) MovieLibraryStore.endTorrentRemoval(current.hash, backend)
                                     if (acquired) TorrDownloadStore.endTorrentRemoval(current.hash, backend)
                                     busy = false
                                 }

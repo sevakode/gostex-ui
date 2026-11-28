@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.Locale
 
 internal data class MovieSource(val label: String, val uri: String, val fileIndex: Int? = null, val sizeBytes: Long? = null, val filenameHint: String? = null)
 internal data class SavedMovie(
@@ -21,7 +22,7 @@ internal object MovieLibraryStore {
     internal const val KEY = "movies.library.v1"
     private const val MAX_MOVIES = 1000
     private const val MAX_BYTES = 4 * 1024 * 1024
-    private val torrentRemovals = mutableSetOf<String>()
+    private val torrentRemovals = mutableSetOf<MovieTorrentRef>()
 
     private fun prefs(context: Context) = context.getSharedPreferences("orbit", Context.MODE_PRIVATE)
 
@@ -79,7 +80,7 @@ internal object MovieLibraryStore {
             "https", "http" -> !uri.host.isNullOrBlank() && uri.userInfo == null
             "content" -> !uri.authority.isNullOrBlank()
             "acestream" -> !uri.schemeSpecificPart.isNullOrBlank()
-            "torrserver" -> value.matches(Regex("(?i)torrserver://[0-9a-f]{40}"))
+            "torrserver", "torrserver-bundled" -> MovieTorrentRef.parse(value) != null
             else -> false
         }
         }.getOrDefault(false)
@@ -92,7 +93,9 @@ internal object MovieLibraryStore {
         require(movie.year.length <= 64 && (movie.poster == null || movie.poster.length <= 2048))
         // A server removal is reserved only after checking the current library.
         // Do not add a new dependent source while the network removal is in flight.
-        require(torrentRemovals.none { hash -> movie.sources.any { it.uri.equals("torrserver://$hash", ignoreCase = true) } })
+        require(torrentRemovals.isEmpty() || movie.sources.none { source ->
+            MovieTorrentRef.parse(source.uri)?.let(torrentRemovals::contains) == true
+        })
         require(movie.sources.size <= 100 && movie.sources.all {
             it.label.length <= 256 && validSource(it.uri) && (it.fileIndex == null || it.fileIndex >= 0) &&
                 (it.sizeBytes == null || it.sizeBytes > 0) && (it.filenameHint == null || validFilenameHint(it.filenameHint))
@@ -106,18 +109,18 @@ internal object MovieLibraryStore {
     }
 
     /** Reserve only unreferenced server entries; never hold this lock during network I/O. */
-    @Synchronized fun reserveTorrentRemoval(context: Context, hash: String): Boolean {
-        require(hash.matches(Regex("(?i)[0-9a-f]{40}")))
-        val normalized = hash.lowercase(java.util.Locale.ROOT)
-        if (normalized in torrentRemovals || read(context).any { movie ->
-                movie.sources.any { it.uri.equals("torrserver://$normalized", ignoreCase = true) }
+    @Synchronized fun reserveTorrentRemoval(context: Context, hash: String, backend: TorrBackend = TorrBackend.EXTERNAL): Boolean {
+        val ref = MovieTorrentRef(hash.lowercase(Locale.ROOT), backend)
+        val uri = ref.uri
+        if (ref in torrentRemovals || read(context).any { movie ->
+                movie.sources.any { it.uri.equals(uri, ignoreCase = true) }
             }) return false
-        torrentRemovals.add(normalized)
+        torrentRemovals.add(ref)
         return true
     }
 
-    @Synchronized fun endTorrentRemoval(hash: String) {
-        torrentRemovals.remove(hash.lowercase(java.util.Locale.ROOT))
+    @Synchronized fun endTorrentRemoval(hash: String, backend: TorrBackend = TorrBackend.EXTERNAL) {
+        torrentRemovals.remove(MovieTorrentRef(hash.lowercase(Locale.ROOT), backend))
     }
 
     @Synchronized fun remove(context: Context, id: String): Boolean {

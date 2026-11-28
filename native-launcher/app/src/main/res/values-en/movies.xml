@@ -131,4 +131,5 @@
     <string name="movies_resume_retry_single">Could not restore the position. Go back and open the episode again.</string>
     <string name="movies_next_not_ordered">Autoplay is unavailable for this torrent’s file list or episode order.</string>
     <string name="movies_next_needs_media_access">To autoplay after resuming, allow GOSTEX access to media notifications.</string>
+    <string name="movies_bundled_folder">Choose a folder to watch this video while it downloads.</string>
 </resources>

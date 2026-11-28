@@ -270,14 +270,14 @@ class MainActivity : ComponentActivity() {
         if (uri != null) importTorrentUri(uri)
     }
     internal fun importTorrentUri(uri: Uri, openMedia: Boolean = false) {
-        val backend = if (openMedia) TorrBackend.EXTERNAL else TorrDownloadBackendOptions.read(this)
+        val backend = TorrDownloadBackendOptions.read(this)
         if (!PortableMaintenance.running) importScope.launch {
             try {
                 val entry = withDownloadTorrServer(this@MainActivity, backend) { port, authorize ->
                     contentResolver.openInputStream(uri)?.use { TorrServerCatalog.upload(it, port, authorize) }
                         ?: throw java.io.IOException("Cannot open torrent")
                 }
-                onTorrentImported(entry, openMedia)
+                onTorrentImported(entry, backend, openMedia)
             } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
             catch (_: Exception) { torrDownloadMessage = getString(R.string.torr_download_failed) }
         }
@@ -286,31 +286,36 @@ class MainActivity : ComponentActivity() {
         val magnet = uri.toString()
         if (PortableMaintenance.running || !MovieLibraryStore.validSource(magnet) ||
             !uri.scheme.equals("magnet", ignoreCase = true) || magnet.contains('\r') || magnet.contains('\n')) return
-        val backend = if (openMedia) TorrBackend.EXTERNAL else TorrDownloadBackendOptions.read(this)
+        val backend = TorrDownloadBackendOptions.read(this)
         importScope.launch {
             try {
                 val entry = withDownloadTorrServer(this@MainActivity, backend) { port, authorize ->
                     TorrServerCatalog.addMagnet(magnet, port, authorize)
                 }
-                onTorrentImported(entry, openMedia)
+                onTorrentImported(entry, backend, openMedia)
             } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
             catch (_: Exception) { torrDownloadMessage = getString(R.string.torr_download_failed) }
         }
     }
 
-    private fun onTorrentImported(entry: TorrCatalogEntry, openMedia: Boolean) {
+    private fun onTorrentImported(entry: TorrCatalogEntry, backend: TorrBackend, openMedia: Boolean) {
         torrCatalogRevision++
         torrDownloadMessage = getString(R.string.torr_download_torrent_added)
         findTorrentCover(entry)
         // Never interrupt another app if the import finished after the user left.
         if (openMedia && !isFinishing && !isDestroyed &&
             lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
-            runCatching { startActivity(Intent(this, MovieLibraryActivity::class.java).apply {
-                putExtra(MovieLibraryActivity.EXTRA_TORRENT_HASH, entry.hash)
-                putExtra(MovieLibraryActivity.EXTRA_TORRENT_TITLE, entry.title)
-            }) }.onSuccess { torrDownloadMessage = "" }
+            runCatching { openTorrentMedia(entry, backend) }.onSuccess { torrDownloadMessage = "" }
                 .onFailure { torrDownloadMessage = getString(R.string.torr_download_failed) }
         }
+    }
+
+    internal fun openTorrentMedia(entry: TorrCatalogEntry, backend: TorrBackend) {
+        startActivity(Intent(this, MovieLibraryActivity::class.java).apply {
+            putExtra(MovieLibraryActivity.EXTRA_TORRENT_HASH, entry.hash)
+            putExtra(MovieLibraryActivity.EXTRA_TORRENT_TITLE, entry.title)
+            putExtra(MovieLibraryActivity.EXTRA_TORRENT_BACKEND, backend.wireName)
+        })
     }
 
     internal fun playDownloadTorrent(entry: TorrCatalogEntry, file: TorrCatalogFile, backend: TorrBackend) {
@@ -906,6 +911,7 @@ class MainActivity : ComponentActivity() {
         if (!PortableRestoreStartup.ready || PortableMaintenance.running) return
         AgentStateHooks.attach(this)
         updates.onResume()
+        torrDownloadFolder = getSharedPreferences("orbit", MODE_PRIVATE).getString("downloads.folder", "").orEmpty()
         // A translucent activity can pause the launcher without stopping it.
         // Mounted-media observation and explicit refresh requests stay active in that case.
         val returnedFromStop = !libraryVisible

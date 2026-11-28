@@ -131,4 +131,5 @@
     <string name="movies_resume_retry_single">Не удалось восстановить позицию. Вернитесь назад и откройте серию снова.</string>
     <string name="movies_next_not_ordered">Автопереход недоступен для состава или порядка файлов этой раздачи.</string>
     <string name="movies_next_needs_media_access">Для автоперехода после продолжения разрешите GOSTEX доступ к уведомлениям.</string>
+    <string name="movies_bundled_folder">Выберите папку, чтобы смотреть видео во время загрузки.</string>
 </resources>

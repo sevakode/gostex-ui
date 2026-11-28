@@ -23,12 +23,13 @@ internal object TorrPrefetch {
     private fun destination(context: Context): Uri? {
         val folder = context.getSharedPreferences("orbit", 0).getString("downloads.folder", "").orEmpty()
         val tree = runCatching { Uri.parse(folder) }.getOrNull() ?: return null
-        return tree.takeIf {
-            it.scheme == "content" && context.contentResolver.persistedUriPermissions.any { permission ->
-                permission.uri == it && permission.isReadPermission && permission.isWritePermission
-            }
-        }
+        return tree.takeIf { writable(context, it) }
     }
+
+    private fun writable(context: Context, tree: Uri): Boolean =
+        tree.scheme == "content" && context.contentResolver.persistedUriPermissions.any { permission ->
+            permission.uri == tree && permission.isReadPermission && permission.isWritePermission
+        }
 
     /** Reconnect previously saved files whose queue records were removed, without starting transfers. */
     suspend fun recoverSaved(context: Context, movieId: String, hashes: List<String>) {
@@ -50,8 +51,12 @@ internal object TorrPrefetch {
         }
     }
 
-    suspend fun recoverEntry(context: Context, movieId: String, entry: TorrCatalogEntry) {
+    suspend fun recoverEntry(
+        context: Context, movieId: String, entry: TorrCatalogEntry, backend: TorrBackend = TorrBackend.EXTERNAL,
+    ) {
         currentCoroutineContext().ensureActive()
+        // Older folder records identify the torrent but cannot prove which engine owned an orphan.
+        if (backend == TorrBackend.BUNDLED) return
         if (PortableMaintenance.running || !destinationAvailable(context)) return
         val tree = Uri.parse(context.getSharedPreferences("orbit", 0).getString("downloads.folder", ""))
         TorrDownloadStore.recover(context)
@@ -79,16 +84,19 @@ internal object TorrPrefetch {
         entry: TorrCatalogEntry,
         videos: List<TorrCatalogFile>,
         currentId: Int,
+        backend: TorrBackend = TorrBackend.EXTERNAL,
+        ensureSelected: Boolean = false,
         canStart: () -> Boolean,
     ): TorrDownloadJob? {
         if (PortableMaintenance.running || !canStart()) return null
         val file = videos.singleOrNull { it.id == currentId && it.size > 0 && it in entry.files } ?: return null
+        if (ensureSelected) return startSelected(context, movieId, entry, file, backend, canStart)
         val (tree, freshJobs) = withContext(Dispatchers.IO) {
             if (PortableMaintenance.running) return@withContext null
             val tree = destination(context) ?: return@withContext null
             TorrDownloadStore.recover(context)
             val jobs = if (count(context) > 0)
-                prepare(context, movieId, tree, entry, videos, currentId, includeCurrent = true)
+                prepare(context, movieId, tree, entry, videos, currentId, backend, includeCurrent = true)
             else emptyList()
             tree to jobs
         } ?: return null
@@ -104,29 +112,76 @@ internal object TorrPrefetch {
                 // The queue retains the file even if Android denies the foreground start.
             }
         }
-        val matches = TorrDownloadStore.jobs.value.filter {
-            it.http == null && it.tree == tree.toString() && it.hash.equals(entry.hash, ignoreCase = true) &&
+        return singleMovieJob(matchingJobs(entry, file, backend).filter { it.tree == tree.toString() }, movieId)
+    }
+
+    private fun matchingJobs(entry: TorrCatalogEntry, file: TorrCatalogFile, backend: TorrBackend): List<TorrDownloadJob> =
+        TorrDownloadStore.jobs.value.filter {
+            it.http == null && it.backend == backend && it.hash.equals(entry.hash, ignoreCase = true) &&
                 it.index == file.id && it.total == file.size
         }
+
+    private fun singleMovieJob(matches: List<TorrDownloadJob>, movieId: String): TorrDownloadJob? {
         val owned = matches.filter { it.prefetchMovieId == movieId }
         // A manually queued copy can be used when it is the only matching destination.
         return if (owned.isEmpty()) matches.singleOrNull()?.takeIf { it.prefetchMovieId.isBlank() }
         else owned.singleOrNull()
     }
 
+    private suspend fun startSelected(
+        context: Context, movieId: String, entry: TorrCatalogEntry, file: TorrCatalogFile,
+        backend: TorrBackend, canStart: () -> Boolean,
+    ): TorrDownloadJob? {
+        if (!TorrPlayback.isVideo(file.path)) return null
+        val (job, freshFolder) = withContext(Dispatchers.IO) {
+            if (PortableMaintenance.running) return@withContext null
+            TorrDownloadStore.recover(context)
+            val folder = destination(context)
+            val matches = matchingJobs(entry, file, backend)
+            if (matches.isNotEmpty()) {
+                val existing = singleMovieJob(matches.filter { it.tree == folder?.toString() }, movieId)
+                    ?: singleMovieJob(matches, movieId) ?: return@withContext null
+                if (existing.state != "done" && !writable(context, Uri.parse(existing.tree))) return@withContext null
+                return@withContext existing to null
+            }
+            val tree = folder ?: return@withContext null
+            val fresh = prepare(context, movieId, tree, entry, listOf(file), file.id, backend, ensureSelected = true)
+                .singleOrNull()
+            val selected = fresh ?: singleMovieJob(matchingJobs(entry, file, backend).filter { it.tree == tree.toString() }, movieId)
+                ?: return@withContext null
+            selected to tree.toString()
+        } ?: return null
+        if (PortableMaintenance.running || !canStart() ||
+            freshFolder != null && destination(context)?.toString() != freshFolder) return null
+        val current = TorrDownloadStore.jobs.value.firstOrNull { it.id == job.id } ?: return null
+        if (current.state in setOf("paused", "error", "queued")) {
+            try {
+                TorrDownloadActions.startMany(context, listOf(current.id))
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                return null
+            }
+        }
+        return TorrDownloadStore.jobs.value.firstOrNull { it.id == job.id && it.state in setOf("queued", "running", "finalizing", "done") }
+    }
+
     /** Called by the already-running foreground worker after one offline episode completes. */
-    fun continueAfter(context: Context, completed: TorrDownloadJob) {
+    suspend fun continueAfter(context: Context, completed: TorrDownloadJob) {
         if (completed.prefetchMovieId.isBlank() || count(context) == 0 || PortableMaintenance.running) return
         val current = TorrDownloadStore.jobs.value.firstOrNull { it.id == completed.id && it.state == "done" } ?: return
         val folder = context.getSharedPreferences("orbit", 0).getString("downloads.folder", "").orEmpty()
         if (folder != current.tree) return
         val tree = Uri.parse(folder)
         if (tree.scheme != "content" || context.contentResolver.persistedUriPermissions.none { it.uri == tree && it.isReadPermission && it.isWritePermission }) return
-        val entry = TorrServerCatalog.loadFiles(current.hash)
+        val entry = withDownloadTorrServer(context, current.backend) { port, authorize ->
+            TorrServerCatalog.loadFiles(current.hash, port, authorize = authorize)
+        }
         val videos = entry.files.filter { TorrPlayback.isVideo(it.path) }
         // Re-check preferences and the finished record after the network request.
-        if (count(context) == 0 || PortableMaintenance.running || TorrDownloadStore.jobs.value.none { it.id == current.id && it.state == "done" }) return
-        val jobs = prepare(context, current.prefetchMovieId, tree, entry, videos, current.index)
+        if (count(context) == 0 || PortableMaintenance.running || destination(context) != tree ||
+            TorrDownloadStore.jobs.value.none { it.id == current.id && it.state == "done" }) return
+        val jobs = prepare(context, current.prefetchMovieId, tree, entry, videos, current.index, current.backend)
         val pending = jobs.filter { it.state != "done" }
         if (pending.isNotEmpty()) TorrDownloadStore.queue(context, pending.map { it.id })
     }
@@ -139,34 +194,50 @@ internal object TorrPrefetch {
         val tree = Uri.parse(folder)
         if (tree.scheme != "content" || context.contentResolver.persistedUriPermissions.none { it.uri == tree && it.isReadPermission && it.isWritePermission }) return
         val jobs = withContext(Dispatchers.IO) {
-            val related = TorrDownloadStore.jobs.value.filter { it.prefetchMovieId == removed.prefetchMovieId && it.hash.equals(removed.hash, true) }
+            val related = TorrDownloadStore.jobs.value.filter {
+                it.prefetchMovieId == removed.prefetchMovieId && it.backend == removed.backend && it.hash.equals(removed.hash, true)
+            }
             if (related.any { it.state in setOf("running", "queued", "paused", "error", "finalizing") }) return@withContext emptyList()
-            val entry = TorrServerCatalog.loadFiles(removed.hash)
+            val entry = withDownloadTorrServer(context, removed.backend) { port, authorize ->
+                TorrServerCatalog.loadFiles(removed.hash, port, authorize = authorize)
+            }
+            if (count(context) == 0 || PortableMaintenance.running || destination(context) != tree) return@withContext emptyList()
             val videos = entry.files.filter { TorrPlayback.isVideo(it.path) }
             if (!orderedEpisodeFiles(videos.map { it.path })) return@withContext emptyList()
             val anchors = (related.filter { it.state == "done" }.map { it.index } + removed.index).toSet()
             val anchor = videos.lastOrNull { it.id in anchors } ?: return@withContext emptyList()
-            prepare(context, removed.prefetchMovieId, tree, entry, videos, anchor.id)
+            prepare(context, removed.prefetchMovieId, tree, entry, videos, anchor.id, removed.backend)
         }
         val pending = jobs.filter { it.state != "done" }
-        if (pending.isNotEmpty() && canStart() && count(context) > 0) TorrDownloadActions.startMany(context, pending.map { it.id })
+        if (pending.isNotEmpty() && canStart() && count(context) > 0 && destination(context) == tree) {
+            TorrDownloadActions.startMany(context, pending.map { it.id })
+        }
     }
 
-    @Synchronized private fun prepare(context: Context, movieId: String, tree: Uri, entry: TorrCatalogEntry, videos: List<TorrCatalogFile>, currentId: Int, includeCurrent: Boolean = false): List<TorrDownloadJob> {
+    @Synchronized private fun prepare(
+        context: Context, movieId: String, tree: Uri, entry: TorrCatalogEntry, videos: List<TorrCatalogFile>,
+        currentId: Int, backend: TorrBackend, includeCurrent: Boolean = false, ensureSelected: Boolean = false,
+    ): List<TorrDownloadJob> {
         TorrDownloadStore.recover(context)
         val existing = TorrDownloadStore.jobs.value
         val used = existing.filter { it.prefetchMovieId.isNotBlank() }.fold(0L) { sum, job ->
             if (Long.MAX_VALUE - sum < job.total) Long.MAX_VALUE else sum + job.total
         }
         val reserve = TorrDownloadSpace.read(context).toLong() * 1024 * 1024
-        val candidates = planEpisodePrefetch(videos.map { PrefetchEpisode(it.id, it.path, it.size) }, currentId,
-            count(context), existing.filter { it.hash.equals(entry.hash, true) }.map { it.index }.toSet(),
-            Long.MAX_VALUE, reserve, quota(context).toLong() * 1024 * 1024 * 1024, used, includeCurrent)
+        val cap = quota(context).toLong() * 1024 * 1024 * 1024
+        val episodes = videos.map { PrefetchEpisode(it.id, it.path, it.size) }
+        // Shared group paths must not create duplicate physical copies for the other engine.
+        val existingIds = existing.filter { it.hash.equals(entry.hash, true) }.map { it.index }.toSet()
+        val candidates = if (ensureSelected) {
+            listOfNotNull(episodes.singleOrNull { it.id == currentId && it.id !in existingIds && it.bytes in 1..(cap - used) })
+        } else planEpisodePrefetch(episodes, currentId, count(context), existingIds,
+            Long.MAX_VALUE, reserve, cap, used, includeCurrent)
         val prepared = mutableListOf<TorrDownloadJob>()
         for (candidate in candidates) {
             val file = videos.first { it.id == candidate.id }
-            val job = try { TorrDownloadDocuments.enqueue(context, tree, entry, file, movieId) }
+            val job = try { TorrDownloadDocuments.enqueue(context, tree, entry, file, movieId, backend) }
                 catch (_: TorrDownloadDestinationExists) {
+                    if (backend == TorrBackend.BUNDLED) break
                     try { TorrDownloadDocuments.recoverCompleted(context, tree, entry, file, movieId) }
                     catch (_: Exception) { break }
                 } catch (_: Exception) { break }

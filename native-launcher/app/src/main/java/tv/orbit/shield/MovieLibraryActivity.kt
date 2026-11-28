@@ -71,26 +71,26 @@ class MovieLibraryActivity : ComponentActivity() {
     private var progressMessage by mutableStateOf("")
     private var searchedSources by mutableStateOf(false)
     private var sourceEpisode by mutableStateOf<MovieEpisode?>(null)
-    private var missingTorrentHash by mutableStateOf<String?>(null)
+    private var missingTorrent by mutableStateOf<MovieTorrentRef?>(null)
     private var readFailed = false
     private var requestGeneration = 0L
     private var sourceLookupJob: Job? = null
     private var bufferDialog: AlertDialog? = null
     private var lastPreparedMovie by mutableStateOf<String?>(null)
-    private var lastPreparedHash by mutableStateOf<String?>(null)
+    private var lastPreparedTorrent by mutableStateOf<MovieTorrentRef?>(null)
     private var sourceRemovalVersion by mutableIntStateOf(0)
     private var pendingFileId: String? = null
-    private var pendingRestoreHash: String? = null
-    private var pendingTorrentHash: String? = null
+    private var pendingRestoreTorrent: MovieTorrentRef? = null
+    private var pendingTorrent: MovieTorrentRef? = null
     private var pendingTorrentTitle: String = ""
 
     private val torrentPicker = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val id = pendingFileId.also { pendingFileId = null }
-        val restoreHash = pendingRestoreHash.also { pendingRestoreHash = null }
+        val restore = pendingRestoreTorrent.also { pendingRestoreTorrent = null }
         val uri = result.data?.data
         if (id != null && uri != null) {
-            if (restoreHash != null) {
-                restoreTorrentFile(id, restoreHash, uri)
+            if (restore != null) {
+                restoreTorrentFile(id, restore, uri)
                 return@registerForActivityResult
             }
             val flags = result.data?.flags ?: 0
@@ -103,6 +103,47 @@ class MovieLibraryActivity : ComponentActivity() {
             }.isSuccess
             if (!accepted) toast(R.string.movies_file_error)
         }
+    }
+
+    private data class BundledFolderRequest(
+        val movieId: String,
+        val torrent: MovieTorrentRef,
+        val fileId: Int,
+        val choosePlayer: Boolean,
+    )
+
+    private var pendingBundledFolder: BundledFolderRequest? = null
+    private val bundledFolderPicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        val request = pendingBundledFolder.also { pendingBundledFolder = null }
+        if (uri == null || request == null || busy || PortableMaintenance.running ||
+            request.movieId != selected?.id) return@registerForActivityResult
+        try {
+            require(uri.scheme == "content")
+            contentResolver.takePersistableUriPermission(uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            check(getSharedPreferences("orbit", MODE_PRIVATE).edit().putString("downloads.folder", uri.toString()).commit())
+        } catch (_: Exception) {
+            error = getString(R.string.torr_folder_access_failed)
+            return@registerForActivityResult
+        }
+        prepareTorrent(Uri.parse(request.torrent.uri), null, request.choosePlayer, null, exactFileId = request.fileId)
+    }
+
+    private fun chooseBundledFolder(movieId: String, torrent: MovieTorrentRef, fileId: Int, choosePlayer: Boolean) {
+        if (pendingBundledFolder != null || PortableMaintenance.running || selected?.id != movieId) return
+        AlertDialog.Builder(this)
+            .setMessage(R.string.movies_bundled_folder)
+            .setPositiveButton(R.string.torr_download_choose_folder) { _, _ ->
+                if (selected?.id == movieId && !PortableMaintenance.running) {
+                    pendingBundledFolder = BundledFolderRequest(movieId, torrent, fileId, choosePlayer)
+                    runCatching { bundledFolderPicker.launch(null) }.onFailure {
+                        pendingBundledFolder = null
+                        error = getString(R.string.torr_folder_access_failed)
+                    }
+                }
+            }
+            .setNegativeButton(R.string.movies_cancel, null)
+            .show()
     }
 
     // Saved episodes only need read access to the folder recorded in the download journal.
@@ -283,14 +324,26 @@ class MovieLibraryActivity : ComponentActivity() {
         lifecycleScope.launch { TorrDownloadStartup.prepare(applicationContext) }
         refresh()
         pendingFileId = savedInstanceState?.getString(STATE_PENDING_FILE_ID)
-        pendingRestoreHash = savedInstanceState?.getString(STATE_PENDING_RESTORE_HASH)?.takeIf { it.matches(Regex("(?i)[0-9a-f]{40}")) }
+        pendingRestoreTorrent = savedInstanceState?.getString(STATE_PENDING_RESTORE_SOURCE)?.let(MovieTorrentRef::parse)
+            ?: savedInstanceState?.getString(STATE_PENDING_RESTORE_HASH)?.let { MovieTorrentRef.parse("torrserver://$it") }
+        pendingBundledFolder = savedInstanceState?.getBundle(STATE_BUNDLED_FOLDER)?.let { state ->
+            val movieId = state.getString(EXTRA_MOVIE_ID)?.takeIf { it.isNotBlank() && it.length <= 256 }
+            val torrent = state.getString("source")?.let(MovieTorrentRef::parse)?.takeIf { it.backend == TorrBackend.BUNDLED }
+            val fileId = state.getInt("fileId")
+            if (movieId != null && torrent != null && fileId > 0)
+                BundledFolderRequest(movieId, torrent, fileId, state.getBoolean("choosePlayer")) else null
+        }
         folderAccessRequest = savedInstanceState?.getStringArrayList(STATE_FOLDER_ACCESS_REQUEST)?.takeIf { it.size == 5 }
         folderAccessReturnFocus = savedInstanceState?.getString(STATE_FOLDER_ACCESS_FOCUS)?.takeIf { it.isNotBlank() && it.length <= 256 }
         lastPreparedMovie = savedInstanceState?.getString("buffer.movie")
-        lastPreparedHash = savedInstanceState?.getString("buffer.hash")?.takeIf { it.matches(Regex("(?i)[0-9a-f]{40}")) }
+        lastPreparedTorrent = savedInstanceState?.getString("buffer.source")?.let(MovieTorrentRef::parse)
+            ?: savedInstanceState?.getString("buffer.hash")?.let { MovieTorrentRef.parse("torrserver://$it") }
         val hash = if (savedInstanceState == null) intent.getStringExtra(EXTRA_TORRENT_HASH) else savedInstanceState.getString(EXTRA_TORRENT_HASH)
-        pendingTorrentHash = hash
-            ?.takeIf { it.matches(Regex("(?i)[0-9a-f]{40}")) }?.lowercase(java.util.Locale.ROOT)
+        val engine = if (savedInstanceState == null) intent.getStringExtra(EXTRA_TORRENT_BACKEND)
+            else savedInstanceState.getString(EXTRA_TORRENT_BACKEND)
+        val backend = if (engine == null) TorrBackend.EXTERNAL else TorrBackend.entries.firstOrNull { it.wireName == engine }
+        pendingTorrent = hash?.takeIf { it.matches(Regex("(?i)[0-9a-f]{40}")) }
+            ?.let { value -> backend?.let { MovieTorrentRef(value.lowercase(java.util.Locale.ROOT), it) } }
         val title = if (savedInstanceState == null) intent.getStringExtra(EXTRA_TORRENT_TITLE) else savedInstanceState.getString(EXTRA_TORRENT_TITLE)
         pendingTorrentTitle = title.orEmpty().take(256)
         if (savedInstanceState == null) {
@@ -309,7 +362,7 @@ class MovieLibraryActivity : ComponentActivity() {
                 if (aceSource != null) openTorrentInAce(aceSource) else sources.singleOrNull()?.let { play(it) }
             }
         }
-        if (savedInstanceState == null && pendingTorrentHash != null) {
+        if (savedInstanceState == null && pendingTorrent != null) {
             TorrentArtworkPolicy.query(pendingTorrentTitle).takeIf { it.length >= 3 }?.let(::searchFor)
         }
     }
@@ -333,12 +386,21 @@ class MovieLibraryActivity : ComponentActivity() {
             outState.putString(STATE_SAVED_MOVIE_ID, selected?.id?.takeIf { id -> saved.any { it.id == id } })
         }
         outState.putString(STATE_PENDING_FILE_ID, pendingFileId)
-        outState.putString(STATE_PENDING_RESTORE_HASH, pendingRestoreHash)
+        outState.putString(STATE_PENDING_RESTORE_SOURCE, pendingRestoreTorrent?.uri)
+        pendingBundledFolder?.let { request ->
+            outState.putBundle(STATE_BUNDLED_FOLDER, Bundle().apply {
+                putString(EXTRA_MOVIE_ID, request.movieId)
+                putString("source", request.torrent.uri)
+                putInt("fileId", request.fileId)
+                putBoolean("choosePlayer", request.choosePlayer)
+            })
+        }
         outState.putStringArrayList(STATE_FOLDER_ACCESS_REQUEST, folderAccessRequest)
         outState.putString(STATE_FOLDER_ACCESS_FOCUS, folderAccessReturnFocus)
         outState.putString("buffer.movie", lastPreparedMovie)
-        outState.putString("buffer.hash", lastPreparedHash)
-        outState.putString(EXTRA_TORRENT_HASH, pendingTorrentHash)
+        outState.putString("buffer.source", lastPreparedTorrent?.uri)
+        outState.putString(EXTRA_TORRENT_HASH, pendingTorrent?.hash)
+        outState.putString(EXTRA_TORRENT_BACKEND, pendingTorrent?.backend?.wireName)
         outState.putString(EXTRA_TORRENT_TITLE, pendingTorrentTitle)
         super.onSaveInstanceState(outState)
     }
@@ -373,6 +435,8 @@ class MovieLibraryActivity : ComponentActivity() {
     companion object {
         private const val STATE_PENDING_FILE_ID = "pending_file_id"
         private const val STATE_PENDING_RESTORE_HASH = "pending_restore_hash"
+        private const val STATE_PENDING_RESTORE_SOURCE = "pending_restore_source"
+        private const val STATE_BUNDLED_FOLDER = "media.bundled_folder"
         private const val STATE_FOLDER_ACCESS_REQUEST = "media.folder_access_request"
         private const val STATE_FOLDER_ACCESS_FOCUS = "media.folder_access_focus"
         private const val STATE_PAGE = "media.page"
@@ -382,6 +446,7 @@ class MovieLibraryActivity : ComponentActivity() {
         internal const val EXTRA_PLAY_SINGLE = "play_single"
         internal const val EXTRA_TORRENT_HASH = "torrent_hash"
         internal const val EXTRA_TORRENT_TITLE = "torrent_title"
+        internal const val EXTRA_TORRENT_BACKEND = "torrent_backend"
     }
 
     private fun toast(resource: Int) = Toast.makeText(this, resource, Toast.LENGTH_LONG).show()
@@ -447,7 +512,7 @@ class MovieLibraryActivity : ComponentActivity() {
         navigation.page = "detail"
         navigation.selected = item
         discoverSavedSources = true
-        sources = emptyList(); error = ""; searchedSources = false; sourceEpisode = null; missingTorrentHash = null
+        sources = emptyList(); error = ""; searchedSources = false; sourceEpisode = null; missingTorrent = null
         if (!item.id.matches(Regex("tt[0-9]{1,16}"))) return
         lifecycleScope.launch {
             val details = withContext(Dispatchers.IO) { runCatching { MovieCatalogClient.details(item.id, type = item.mediaType) } }
@@ -467,17 +532,17 @@ class MovieLibraryActivity : ComponentActivity() {
     }
 
     private fun attachPendingTorrent() {
-        val hash = pendingTorrentHash ?: return
+        val torrent = pendingTorrent ?: return
         val item = selected ?: return
         if (readFailed) { toast(R.string.movies_corrupt); return }
         val previous = saved.firstOrNull { it.id == item.id }
-        val uri = "torrserver://$hash"
+        val uri = torrent.uri
         val source = MovieSource(pendingTorrentTitle.ifBlank { getString(R.string.movies_torrent_source) }.take(256), uri)
         val updated = SavedMovie(item.id, item.title, item.year, item.poster ?: previous?.poster,
             previous?.sources.orEmpty().filterNot { it.uri.equals(uri, ignoreCase = true) } + source,
             item.durationSeconds ?: previous?.durationSeconds, item.mediaType)
         if (runCatching { MovieLibraryStore.save(this, updated) }.getOrDefault(false)) {
-            pendingTorrentHash = null
+            pendingTorrent = null
             toast(R.string.movies_torrent_attached)
             finish()
         } else toast(R.string.movies_source_failed)
@@ -519,14 +584,14 @@ class MovieLibraryActivity : ComponentActivity() {
     }
 
     private fun createLocalTorrentCard() {
-        if (pendingTorrentHash == null || readFailed) return
+        if (pendingTorrent == null || readFailed) return
         localMediaEditor(TorrentArtworkPolicy.query(pendingTorrentTitle), "movie", editing = false) { name, mediaType ->
-            val hash = pendingTorrentHash ?: return@localMediaEditor false
+            val torrent = pendingTorrent ?: return@localMediaEditor false
             val label = TorrentArtworkPolicy.query(pendingTorrentTitle).ifBlank { getString(R.string.movies_torrent_source) }
             val movie = SavedMovie("local:${java.util.UUID.randomUUID()}", name, "", null,
-                listOf(MovieSource(label.take(256), "torrserver://$hash")), mediaType = mediaType)
+                listOf(MovieSource(label.take(256), torrent.uri)), mediaType = mediaType)
             val saved = runCatching { MovieLibraryStore.save(this, movie) }.getOrDefault(false)
-            if (saved) { pendingTorrentHash = null; toast(R.string.movies_torrent_attached); finish() }
+            if (saved) { pendingTorrent = null; toast(R.string.movies_torrent_attached); finish() }
             saved
         }
     }
@@ -549,29 +614,29 @@ class MovieLibraryActivity : ComponentActivity() {
         }.getOrDefault(false)) toast(R.string.movies_source_failed) else refresh()
     }
 
-    private fun addFile(restoreHash: String? = null) {
+    private fun addFile(restore: MovieTorrentRef? = null) {
         val movie = saveSelected() ?: return
         pendingFileId = movie.id
-        pendingRestoreHash = restoreHash
+        pendingRestoreTorrent = restore
         runCatching { torrentPicker.launch(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE); type = "*/*"
             putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/x-bittorrent", "application/octet-stream"))
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
-        }) }.onFailure { pendingFileId = null; pendingRestoreHash = null; toast(R.string.movies_file_error) }
+        }) }.onFailure { pendingFileId = null; pendingRestoreTorrent = null; toast(R.string.movies_file_error) }
     }
 
-    private fun restoreTorrentFile(movieId: String, hash: String, uri: Uri) {
+    private fun restoreTorrentFile(movieId: String, torrent: MovieTorrentRef, uri: Uri) {
         if (busy) return
         val generation = ++requestGeneration
         busy = true; progressMessage = getString(R.string.movies_restore_working); error = ""
         lifecycleScope.launch {
             try {
-                withContext(Dispatchers.IO) {
-                    contentResolver.openInputStream(uri)?.use { TorrServerCatalog.restoreFromFile(it, hash) }
+                withDownloadTorrServer(this@MovieLibraryActivity, torrent.backend) { port, authorize ->
+                    contentResolver.openInputStream(uri)?.use { TorrServerCatalog.restoreFromFile(it, torrent.hash, port, authorize) }
                         ?: throw java.io.IOException("Cannot open torrent")
                 }
                 if (generation != requestGeneration || selected?.id != movieId || isFinishing || isDestroyed) return@launch
-                missingTorrentHash = null
+                missingTorrent = null
                 sourceRemovalVersion++
                 toast(R.string.movies_restore_file_done)
             } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
@@ -669,7 +734,7 @@ class MovieLibraryActivity : ComponentActivity() {
     private fun findSources(episode: MovieEpisode? = null) {
         val movie = selected ?: return
         stopSourceLookup()
-        missingTorrentHash = null
+        missingTorrent = null
         val active = addons.filter { it.enabled }
         if (active.isEmpty()) { error = getString(R.string.movies_no_active_addons); return }
         val generation = ++requestGeneration
@@ -696,10 +761,10 @@ class MovieLibraryActivity : ComponentActivity() {
     private fun play(source: MovieSource, episode: MovieEpisode? = null, choosePlayer: Boolean = false) {
         if (busy && sourceLookupJob?.isActive != true) return
         if (sourceLookupJob?.isActive == true) stopSourceLookup()
-        missingTorrentHash = null
+        missingTorrent = null
         if (!MovieLibraryStore.validSource(source.uri)) { toast(R.string.movies_source_failed); return }
         val uri = Uri.parse(source.uri)
-        val isTorrent = uri.scheme.equals("torrserver", true) || uri.scheme.equals("magnet", true) || uri.scheme.equals("content", true) ||
+        val isTorrent = MovieTorrentRef.parse(source.uri) != null || uri.scheme.equals("magnet", true) || uri.scheme.equals("content", true) ||
             ((uri.scheme.equals("http", true) || uri.scheme.equals("https", true)) && uri.path?.endsWith(".torrent", ignoreCase = true) == true)
         if (isTorrent) { prepareTorrent(uri, episode, choosePlayer, source.filenameHint); return }
         val intent = if (uri.scheme.equals("acestream", true)) Intent(Intent.ACTION_VIEW, uri)
@@ -720,9 +785,9 @@ class MovieLibraryActivity : ComponentActivity() {
             onError = { toast(R.string.movies_player_missing) }, onReturned = onReturned, onCompleted = onCompleted, playlist = playlist, playlistUnavailable = playlistUnavailable, resumeIdentity = resumeIdentity, fromStart = fromStart, askResume = askResume, preferredPackage = preferredPackage, onNavigate = onNavigate, onClosed = onClosed)
     }
 
-    private fun continueSavedEpisode(movieId: String, hash: String, fileId: Int) {
+    private fun continueSavedEpisode(movieId: String, torrent: MovieTorrentRef, fileId: Int) {
         if (selected?.id != movieId || !TorrPlaybackPreferences.autoNext(this)) return
-        prepareTorrent(Uri.parse("torrserver://$hash"), null, false, null, afterFileId = fileId, preferredPackage = videoPlayer.takeCompletedPlayerPackage())
+        prepareTorrent(Uri.parse(torrent.uri), null, false, null, afterFileId = fileId, preferredPackage = videoPlayer.takeCompletedPlayerPackage())
     }
 
     /** Open the retained document itself; Ace asks the user which file to play. */
@@ -776,20 +841,26 @@ class MovieLibraryActivity : ComponentActivity() {
 
     private fun prepareTorrent(uri: Uri, episode: MovieEpisode?, choosePlayer: Boolean, filenameHint: String?, afterFileId: Int? = null, preferredPackage: String? = null, step: Int = 1, exactFileId: Int? = null) {
         if (busy) return
+        val address = MovieTorrentRef.parse(uri.toString())
+        val backend = address?.backend ?: TorrBackend.EXTERNAL
         val generation = ++requestGeneration
         busy = true; progressMessage = getString(R.string.movies_torrent_preparing); error = ""
         lifecycleScope.launch {
             try {
-                val entry = withContext(Dispatchers.IO) {
+                val entry = withDownloadTorrServer(this@MovieLibraryActivity, backend) { port, authorize ->
                     val added = when {
-                        uri.scheme.equals("torrserver", true) -> TorrServerCatalog.get(uri.host ?: throw java.io.IOException("Invalid torrent"))
-                        uri.scheme.equals("magnet", true) -> TorrServerCatalog.addMagnet(uri.toString())
-                        uri.scheme.equals("content", true) -> contentResolver.openInputStream(uri)?.use { TorrServerCatalog.upload(it) }
+                        address != null -> TorrServerCatalog.get(address.hash, port, authorize)
+                        uri.scheme.equals("magnet", true) -> TorrServerCatalog.addMagnet(uri.toString(), port, authorize)
+                        uri.scheme.equals("content", true) -> contentResolver.openInputStream(uri)
+                            ?.use { TorrServerCatalog.upload(it, port, authorize) }
                             ?: throw java.io.IOException("Cannot open torrent")
-                        else -> TorrServerCatalog.addTorrentUrl(uri.toString())
+                        else -> TorrServerCatalog.addTorrentUrl(uri.toString(), port, authorize)
                     }
-                    TorrServerCatalog.loadFiles(added.hash).also { require(it.hash.equals(added.hash, ignoreCase = true)) }
+                    TorrServerCatalog.loadFiles(added.hash, port, authorize = authorize).also {
+                        require(it.hash.equals(added.hash, ignoreCase = true))
+                    }
                 }
+                val torrent = MovieTorrentRef(entry.hash, backend)
                 if (generation != requestGeneration || isFinishing || isDestroyed) return@launch
                 val videos = entry.files.filter { TorrPlayback.isVideo(it.path) }
                 if (entry.files.isEmpty()) { busy = false; toast(R.string.movies_metadata_unavailable); return@launch }
@@ -798,12 +869,12 @@ class MovieLibraryActivity : ComponentActivity() {
                 val movieId = selected?.id
                 val seriesId = selected?.takeIf { it.mediaType == "series" }?.id
                 if (seriesId != null) withContext(Dispatchers.IO) {
-                    try { TorrPrefetch.recoverEntry(applicationContext, seriesId, entry) }
+                    try { TorrPrefetch.recoverEntry(applicationContext, seriesId, entry, backend) }
                     catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
                     catch (_: Exception) { /* Optional discovery must not block streaming. */ }
                 }
                 if (generation != requestGeneration || isFinishing || isDestroyed) return@launch
-                val canQueue = if (seriesId != null && TorrPlaybackPreferences.autoNext(this@MovieLibraryActivity) && orderedEpisodeFiles(paths)) {
+                val canQueue = if (backend == TorrBackend.EXTERNAL && seriesId != null && TorrPlaybackPreferences.autoNext(this@MovieLibraryActivity) && orderedEpisodeFiles(paths)) {
                     try { withContext(Dispatchers.IO) { TorrServerCatalog.playlistMatchesVideos(entry, videos) } }
                     catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
                     catch (_: Exception) { false }
@@ -816,6 +887,7 @@ class MovieLibraryActivity : ComponentActivity() {
                         lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) && selected?.id == movieId
                     fun launchPlayer(localUri: Uri? = null) {
                         if (!stillSelected()) { localUri?.let { TorrGrowingVideo.close(this@MovieLibraryActivity, it) }; return }
+                        if (backend == TorrBackend.BUNDLED && localUri == null) return
                         val file = videos[currentIndex]
                         val url = TorrPlayback.url(entry.hash, file.id)
                         val intent = Intent(Intent.ACTION_VIEW).setDataAndType(localUri ?: Uri.parse(url), "video/*")
@@ -832,38 +904,49 @@ class MovieLibraryActivity : ComponentActivity() {
                             } else null
                         startMovieIntent(intent, identified, choosePlayer,
                             onStarted = {
+                                if (backend == TorrBackend.BUNDLED) {
+                                    lastPreparedMovie = movieId
+                                    lastPreparedTorrent = torrent
+                                }
                                 if (seriesId != null) TorrPlaybackPreferences.rememberFile(this@MovieLibraryActivity, seriesId, entry.hash, file.path)
                             },
                             onReturned = {
                                 if (localUri == null && movieId != null && stillSelected()) {
                                     showTorrentBuffer(entry.hash, videos[currentIndex].id, startPreload = false, trackDownload = seriesId != null) { launchPlayer() }
                                 }
-                            }, onCompleted = if (seriesId != null) ({ continueSavedEpisode(seriesId, entry.hash, file.id) }) else null,
+                            }, onCompleted = if (seriesId != null) ({ continueSavedEpisode(seriesId, torrent, file.id) }) else null,
                             playlist = playlist, playlistUnavailable = localUri == null && seriesId != null && videos.size > 1 && playlist == null,
                             resumeIdentity = if (localUri != null) url else null, askResume = afterFileId == null, preferredPackage = preferredPackage,
                             canPrevious = seriesId != null && orderedEpisodeFiles(paths) && currentIndex > 0,
                             canNext = seriesId != null && orderedEpisodeFiles(paths) && currentIndex + 1 < videos.size,
                             onNavigate = if (seriesId != null && orderedEpisodeFiles(paths)) ({ direction ->
-                                prepareTorrent(Uri.parse("torrserver://${entry.hash}"), null, false, null, afterFileId = file.id, preferredPackage = videoPlayer.takeCompletedPlayerPackage(), step = direction)
+                                prepareTorrent(Uri.parse(torrent.uri), null, false, null, afterFileId = file.id, preferredPackage = videoPlayer.takeCompletedPlayerPackage(), step = direction)
                             }) else null,
                             onClosed = { localUri?.let { TorrGrowingVideo.close(this@MovieLibraryActivity, it) } })
                     }
                     lifecycleScope.launch {
                         val file = videos[index]
                         val job = try {
-                            if (seriesId == null) TorrPreparationDialog.matchingDownload(this@MovieLibraryActivity, entry.hash, file.id, file.size)
-                            else TorrPrefetch.start(this@MovieLibraryActivity, seriesId, entry, videos, file.id, ::stillSelected)
+                            when {
+                                backend == TorrBackend.BUNDLED && movieId != null -> TorrPrefetch.start(
+                                    this@MovieLibraryActivity, movieId, entry, if (seriesId == null) listOf(file) else videos,
+                                    file.id, backend = backend, ensureSelected = true, canStart = ::stillSelected,
+                                )
+                                seriesId != null -> TorrPrefetch.start(this@MovieLibraryActivity, seriesId, entry,
+                                    videos, file.id, canStart = ::stillSelected)
+                                else -> TorrPreparationDialog.matchingDownload(this@MovieLibraryActivity, entry.hash, file.id, file.size, backend)
+                            }
                         } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
                         catch (_: Exception) { null }
                         if (!stillSelected()) return@launch
                         val savedEpisode = job?.takeIf { it.state == "done" } ?: TorrDownloadStore.jobs.value.firstOrNull {
-                            seriesId != null && it.prefetchMovieId == seriesId && it.hash.equals(entry.hash, true) &&
+                            seriesId != null && it.prefetchMovieId == seriesId && it.backend == backend && it.hash.equals(entry.hash, true) &&
                                 it.index == file.id && it.total == file.size && it.state == "done"
                         }
                         val integrity = savedEpisode?.let { withContext(Dispatchers.IO) { TorrPrefetch.savedStatus(this@MovieLibraryActivity, it) } }
                         if (!stillSelected()) return@launch
                         when {
-                            integrity == SavedVideoIntegrity.Result.VALID && savedEpisode != null -> launchPlayer(Uri.parse(savedEpisode.document))
+                            integrity == SavedVideoIntegrity.Result.VALID -> launchPlayer(Uri.parse(savedEpisode.document))
                             job != null && job.state != "done" -> {
                                 bufferDialog?.dismiss()
                                 var dialog: AlertDialog? = null
@@ -871,6 +954,12 @@ class MovieLibraryActivity : ComponentActivity() {
                                     if (bufferDialog === dialog) bufferDialog = null
                                 }
                                 bufferDialog = dialog
+                            }
+                            backend == TorrBackend.BUNDLED -> {
+                                if (job == null && movieId != null && !TorrPrefetch.destinationAvailable(this@MovieLibraryActivity)) {
+                                    chooseBundledFolder(movieId, torrent, file.id, choosePlayer)
+                                } else error = getString(if (integrity == SavedVideoIntegrity.Result.INVALID) R.string.prefetch_damaged
+                                    else R.string.torr_download_failed)
                             }
                             else -> showTorrentBuffer(entry.hash, file.id, trackDownload = seriesId != null,
                                 damagedLocalCopy = integrity == SavedVideoIntegrity.Result.INVALID) { launchPlayer() }
@@ -890,7 +979,7 @@ class MovieLibraryActivity : ComponentActivity() {
                         TorrPlaybackPreferences.lastFileIndex(this@MovieLibraryActivity, seriesId, entry.hash, paths) else null
                     val suggested = suggestFilename(paths, filenameHint) ?: episode?.let { suggestEpisodeFile(paths, it.season, it.episode) } ?: lastFile
                     val labels = mediaFileLabels(videos).mapIndexed { index, label ->
-                        val ready = TorrDownloadStore.jobs.value.any { it.prefetchMovieId == seriesId && it.hash.equals(entry.hash, true) && it.index == videos[index].id && it.state == "done" }
+                        val ready = TorrDownloadStore.jobs.value.any { it.prefetchMovieId == seriesId && it.backend == backend && it.hash.equals(entry.hash, true) && it.index == videos[index].id && it.state == "done" }
                         val decorated = if (ready) getString(R.string.prefetch_downloaded_label, label) else label
                         when {
                             index == lastFile -> getString(R.string.movies_last_played_file, decorated)
@@ -909,7 +998,8 @@ class MovieLibraryActivity : ComponentActivity() {
                 if (generation == requestGeneration && !isFinishing && !isDestroyed) {
                     // Preserve offline playback even if the torrent engine is unavailable.
                     val saved = if (exactFileId != null) TorrDownloadStore.jobs.value.firstOrNull {
-                        it.prefetchMovieId == selected?.id && it.hash.equals(uri.host, true) && it.index == exactFileId && it.state == "done"
+                        address != null && it.prefetchMovieId == selected?.id && it.backend == backend &&
+                            it.hash.equals(address.hash, true) && it.index == exactFileId && it.state == "done"
                     } else null
                     val integrity = saved?.let { withContext(Dispatchers.IO) { TorrPrefetch.savedStatus(this@MovieLibraryActivity, it) } }
                     if (generation != requestGeneration || isFinishing || isDestroyed) return@launch
@@ -918,7 +1008,7 @@ class MovieLibraryActivity : ComponentActivity() {
                         startMovieIntent(Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(saved.document), "video/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), resumeIdentity = TorrPlayback.url(saved.hash, saved.index))
                         return@launch
                     }
-                    missingTorrentHash = if (failure is TorrEntryMissing && uri.scheme.equals("torrserver", true)) uri.host else null
+                    missingTorrent = address?.takeIf { failure is TorrEntryMissing }
                     busy = false; error = getString(when (failure) {
                         is TorrMetadataTimeout -> R.string.movies_torrent_timeout
                         is TorrEntryMissing -> R.string.movies_torrent_missing
@@ -939,7 +1029,7 @@ class MovieLibraryActivity : ComponentActivity() {
         var dialog: AlertDialog? = null
         dialog = TorrPreparationDialog.show(this, hash, fileId, onOpen = {
             lastPreparedMovie = movieId
-            lastPreparedHash = hash
+            lastPreparedTorrent = MovieTorrentRef(hash, TorrBackend.EXTERNAL)
             openPlayer()
         }, onDismiss = { if (bufferDialog === dialog) bufferDialog = null }, startPreload = startPreload, trackDownload = trackDownload,
             downloadPreparation = downloadPreparation, damagedLocalCopy = damagedLocalCopy)
@@ -947,7 +1037,7 @@ class MovieLibraryActivity : ComponentActivity() {
     }
 
     /** An explicit snapshot of the last prepared torrent; it does not resume or start playback. */
-    private fun showLastTorrentStatus(hash: String) {
+    private fun showLastTorrentStatus(torrent: MovieTorrentRef) {
         val dialog = AlertDialog.Builder(this)
             .setTitle(R.string.movies_status_title)
             .setMessage(R.string.movies_status_loading)
@@ -963,7 +1053,11 @@ class MovieLibraryActivity : ComponentActivity() {
             if (request?.isActive == true) return
             dialog.setMessage(getString(R.string.movies_status_loading))
             request = lifecycleScope.launch {
-                val result = runCatching { withContext(Dispatchers.IO) { TorrServerCatalog.status(hash) } }
+                val result = runCatching {
+                    withDownloadTorrServer(this@MovieLibraryActivity, torrent.backend) { port, authorize ->
+                        TorrServerCatalog.status(torrent.hash, port, authorize = authorize)
+                    }
+                }
                 if (!isActive || !dialog.isShowing) return@launch
                 val entry = result.getOrNull()
                 if (entry == null) {
@@ -977,16 +1071,18 @@ class MovieLibraryActivity : ComponentActivity() {
         refreshStatus()
     }
 
-    private fun restoreMissingTorrent(hash: String) {
-        if (busy || hash != missingTorrentHash) return
+    private fun restoreMissingTorrent(torrent: MovieTorrentRef) {
+        if (busy || torrent != missingTorrent) return
         val movieId = selected?.id ?: return
         val generation = ++requestGeneration
         busy = true; progressMessage = getString(R.string.movies_restore_working); error = ""
         lifecycleScope.launch {
             try {
-                withContext(Dispatchers.IO) { TorrServerCatalog.restoreByHash(hash) }
+                withDownloadTorrServer(this@MovieLibraryActivity, torrent.backend) { port, authorize ->
+                    TorrServerCatalog.restoreByHash(torrent.hash, port, authorize)
+                }
                 if (generation != requestGeneration || selected?.id != movieId || isFinishing || isDestroyed) return@launch
-                missingTorrentHash = null
+                missingTorrent = null
                 sourceRemovalVersion++
                 toast(R.string.movies_restore_sent)
             } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
@@ -1051,7 +1147,7 @@ class MovieLibraryActivity : ComponentActivity() {
                     item.key == id && item.offset >= layout.viewportStartOffset &&
                         item.offset + item.size <= layout.viewportEndOffset
                 }
-                if (!visible) savedScroll.scrollToItem(index + if (pendingTorrentHash != null) 1 else 0)
+                if (!visible) savedScroll.scrollToItem(index + if (pendingTorrent != null) 1 else 0)
                 savedCardFocus
             }
             withFrameNanos { }
@@ -1067,8 +1163,7 @@ class MovieLibraryActivity : ComponentActivity() {
             val movie = recoveryMovie ?: return@LaunchedEffect
             if (!TorrDownloadStartup.prepare(applicationContext)) return@LaunchedEffect
             val hashes = recoverySources.orEmpty().mapNotNull { source ->
-                val uri = Uri.parse(source.uri)
-                uri.host?.takeIf { uri.scheme.equals("torrserver", true) && it.matches(Regex("(?i)[0-9a-f]{40}")) }
+                MovieTorrentRef.parse(source.uri)?.takeIf { it.backend == TorrBackend.EXTERNAL }?.hash
             }
             if (hashes.isNotEmpty()) try {
                 withContext(Dispatchers.IO) { TorrPrefetch.recoverSaved(applicationContext, movie.id, hashes) }
@@ -1119,7 +1214,7 @@ class MovieLibraryActivity : ComponentActivity() {
                 }
                 MovieButton(tr(R.string.back), onClick = ::goBack)
             }
-            if (pendingTorrentHash != null && page in setOf("saved", "results")) {
+            if (pendingTorrent != null && page in setOf("saved", "results")) {
                 Text(tr(R.string.movies_attach_help), color = Color.LightGray, fontSize = 14.sp, modifier = Modifier.padding(top = 8.dp))
             }
             if (busy) Text(progressMessage.ifBlank { tr(R.string.movies_searching) }, color = Color(0xFFCCFF00), modifier = Modifier.padding(vertical = 8.dp))
@@ -1129,7 +1224,7 @@ class MovieLibraryActivity : ComponentActivity() {
                 modifier = Modifier.weight(1f).then(
                     if (page == "saved") Modifier.onGloballyPositioned { savedListPlaced = true } else Modifier
                 )) {
-                if (pendingTorrentHash != null && page in setOf("saved", "results")) item(key = "create-local-torrent-card") {
+                if (pendingTorrent != null && page in setOf("saved", "results")) item(key = "create-local-torrent-card") {
                     SettingRow(tr(R.string.movies_local_create), tr(R.string.movies_local_hint), onClick = { createLocalTorrentCard() })
                 }
                 when (page) {
@@ -1173,9 +1268,9 @@ class MovieLibraryActivity : ComponentActivity() {
                             if (movie.id.startsWith("local:")) item {
                                 SettingRow(tr(R.string.movies_local_edit), onClick = { editLocalCard(movie) })
                             }
-                            val preparedHash = lastPreparedHash?.takeIf { lastPreparedMovie == movie.id }
-                            if (preparedHash != null) item(key = "last-torrent-status") {
-                                SettingRow(tr(R.string.movies_status_title), tr(R.string.movies_status_hint), onClick = { showLastTorrentStatus(preparedHash) })
+                            val preparedTorrent = lastPreparedTorrent?.takeIf { lastPreparedMovie == movie.id }
+                            if (preparedTorrent != null) item(key = "last-torrent-status") {
+                                SettingRow(tr(R.string.movies_status_title), tr(R.string.movies_status_hint), onClick = { showLastTorrentStatus(preparedTorrent) })
                             }
                             item { Text(listOf(movie.year, movie.description).filter { it.isNotBlank() }.joinToString(" · "), color = Color.LightGray, fontSize = 14.sp) }
                             val offlineEpisodes = downloads.filter { it.prefetchMovieId == movie.id && it.state == "done" }
@@ -1225,7 +1320,7 @@ class MovieLibraryActivity : ComponentActivity() {
                                     val totalSize = android.text.format.Formatter.formatShortFileSize(this@MovieLibraryActivity, job.total)
                                     SettingRow(job.name, "${tr(status)} · $downloadedSize / $totalSize · $percent%",
                                         modifier = Modifier.weight(1f), trailing = "", leadingIcon = CompactIcon.Play) {
-                                        prepareTorrent(Uri.parse("torrserver://${job.hash}"), null, false, null, exactFileId = job.index)
+                                        prepareTorrent(Uri.parse(MovieTorrentRef(job.hash, job.backend).uri), null, false, null, exactFileId = job.index)
                                     }
                                     if (canPause || canResume) CompactIconButton(
                                         if (canPause) CompactIcon.Pause else CompactIcon.Download,
@@ -1269,7 +1364,7 @@ class MovieLibraryActivity : ComponentActivity() {
                                             if (!returnToDelete && !restoreAccess && job.id == returnEpisodeFocus) Modifier.focusRequester(offlineFocus) else Modifier)) {
                                         // Without the grant this still plays by streaming, as before; restoring is a separate row.
                                         if (folderAccessBusy) return@SettingRow
-                                        prepareTorrent(Uri.parse("torrserver://${job.hash}"), null, false, null, exactFileId = job.index)
+                                        prepareTorrent(Uri.parse(MovieTorrentRef(job.hash, job.backend).uri), null, false, null, exactFileId = job.index)
                                     }
                                     CompactIconButton(CompactIcon.Trash, tr(R.string.prefetch_delete),
                                         modifier = if (returnToDelete && job.id == returnEpisodeFocus) Modifier.focusRequester(offlineFocus) else Modifier) {
@@ -1280,12 +1375,12 @@ class MovieLibraryActivity : ComponentActivity() {
                                     modifier = if (!returnToDelete && job.id == returnEpisodeFocus) Modifier.focusRequester(offlineFocus) else Modifier,
                                     onClick = { restoreFolderAccess(job) })
                             }
-                            missingTorrentHash?.let { hash -> item(key = "restore-torrent") {
-                                SettingRow(tr(R.string.movies_restore_torrent), tr(R.string.movies_restore_hint), onClick = { restoreMissingTorrent(hash) })
+                            missingTorrent?.let { torrent -> item(key = "restore-torrent") {
+                                SettingRow(tr(R.string.movies_restore_torrent), tr(R.string.movies_restore_hint), onClick = { restoreMissingTorrent(torrent) })
                             }; item(key = "restore-torrent-file") {
-                                SettingRow(tr(R.string.movies_restore_file), tr(R.string.movies_restore_file_hint), onClick = { addFile(hash) })
+                                SettingRow(tr(R.string.movies_restore_file), tr(R.string.movies_restore_file_hint), onClick = { addFile(torrent) })
                             } }
-                            if (pendingTorrentHash != null) item { SettingRow(tr(R.string.movies_attach_torrent), pendingTorrentTitle, onClick = { attachPendingTorrent() }) }
+                            if (pendingTorrent != null) item { SettingRow(tr(R.string.movies_attach_torrent), pendingTorrentTitle, onClick = { attachPendingTorrent() }) }
                             item { SettingRow(tr(if (stored == null) R.string.movies_save else R.string.movies_remove), onClick = {
                                 if (stored == null) saveSelected() else if (!readFailed && runCatching { MovieLibraryStore.remove(this@MovieLibraryActivity, stored.id) }.getOrDefault(false)) refresh()
                                 else toast(R.string.movies_corrupt)

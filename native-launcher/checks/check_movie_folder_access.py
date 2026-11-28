@@ -50,8 +50,16 @@ assert ui.count('TorrDownloadFolderAccess.snapshotGrants(') == 1 and 'TorrDownlo
 assert 'folderReadGrants = snapshot?.read' in ui
 resume = between('override fun onResume()', 'override fun onStop()')
 assert 'super.onResume()' in resume and 'refreshFolderGrants()' in resume
-# The only direct persistable grant remains the existing torrent-file picker.
-assert ui.count('takePersistableUriPermission') == 1
+# Only a new download folder choice may persist a write grant in this activity.
+download_folder = between('private val bundledFolderPicker =', 'private fun chooseBundledFolder(')
+assert 'ActivityResultContracts.OpenDocumentTree()' in download_folder
+assert 'request.movieId != selected?.id' in download_folder
+assert 'Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION' in download_folder
+assert 'putString("downloads.folder", uri.toString())' in download_folder
+assert 'exactFileId = request.fileId' in download_folder
+torrent_file_picker = between('private val torrentPicker =', 'private data class BundledFolderRequest(')
+assert 'flags and Intent.FLAG_GRANT_READ_URI_PERMISSION' in torrent_file_picker
+assert ui.count('takePersistableUriPermission') == 2
 
 restore = between('private fun restoreFolderAccess(', 'private fun canOpenFolderPicker(')
 assert '!needsFolderAccess(job)' in restore and 'folderAccessBusy' in restore and 'folderAccessRequest != null' in restore
@@ -64,13 +72,13 @@ for forbidden in ('TorrDownloadStore.update', 'putString', 'torrDownloadFolder')
     assert forbidden not in restore, forbidden
 
 # The saved-episode row offers restoration instead of a failing open, and returns focus to the same row.
-row = between('items(offlineEpisodes, key = { "offline:${it.id}" })', 'missingTorrentHash?.let')
+row = between('items(offlineEpisodes, key = { "offline:${it.id}" })', 'missingTorrent?.let')
 assert 'val restoreAccess = needsFolderAccess(job)' in row
 assert 'produceState<SavedVideoIntegrity.Result?>(null, job, restoreAccess)' in row
 # Without the grant the row keeps its streaming fallback; restoring is a separate row below it.
 assert 'restoreAccess -> R.string.prefetch_missing' in row
 assert 'if (restoreAccess) { restoreFolderAccess(job)' not in row
-assert 'prepareTorrent(Uri.parse("torrserver://${job.hash}"), null, false, null, exactFileId = job.index)' in row
+assert 'prepareTorrent(Uri.parse(MovieTorrentRef(job.hash, job.backend).uri), null, false, null, exactFileId = job.index)' in row
 assert 'if (restoreAccess) SettingRow(tr(R.string.torr_folder_access_restore), tr(R.string.torr_folder_access_finished_hint)' in row
 assert 'onClick = { restoreFolderAccess(job) })' in row
 assert 'if (!returnToDelete && !restoreAccess && job.id == returnEpisodeFocus) Modifier.focusRequester(offlineFocus)' in row

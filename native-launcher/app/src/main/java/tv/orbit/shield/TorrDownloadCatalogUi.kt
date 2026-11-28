@@ -59,8 +59,7 @@ internal fun TorrDownloadCatalogUi(
         SettingRow(tr(R.string.torr_download_refresh), if (busy) tr(R.string.torr_download_loading) else "", modifier = Modifier.width(150.dp), onClick = { refresh() })
     }
     if (busy) Text(tr(R.string.torr_download_loading), color = Color.LightGray, fontSize = 13.sp)
-    val external = backend == TorrBackend.EXTERNAL
-    val filterMedia = external && !showMediaTorrents && !linkCheckFailed
+    val filterMedia = !showMediaTorrents && !linkCheckFailed
     val waitingForMedia = filterMedia && linkedHashes == null
     val visibleEntries = remember(entries, linkedHashes, filterMedia) {
         val hidden = linkedHashes
@@ -69,7 +68,7 @@ internal fun TorrDownloadCatalogUi(
         else entries.filterNot { it.hash.lowercase(java.util.Locale.ROOT) in hidden }
     }
     LaunchedEffect(visibleEntries.size) { page = page.coerceAtMost(((visibleEntries.size - 1).coerceAtLeast(0)) / 20) }
-    if (external && linkCheckFailed) Text(tr(R.string.torr_media_check_failed), color = Color.LightGray, fontSize = 12.sp)
+    if (linkCheckFailed) Text(tr(R.string.torr_media_check_failed), color = Color.LightGray, fontSize = 12.sp)
     if (waitingForMedia) Text(tr(R.string.torr_download_loading), color = Color.LightGray, fontSize = 13.sp)
     if (visibleEntries.isEmpty() && !busy && !failed && !waitingForMedia) Text(
         tr(if (entries.isNotEmpty()) R.string.torr_media_all_hidden else R.string.torr_download_empty),
@@ -107,15 +106,10 @@ internal fun TorrDownloadCatalogUi(
                 }
             }
         })
-        if (external) {
-            Spacer(Modifier.width(8.dp))
-            CompactIconButton(CompactIcon.Add, tr(R.string.movies_add_torrent_media), enabled = !busy, onClick = {
-                activity.startActivity(android.content.Intent(activity, MovieLibraryActivity::class.java).apply {
-                    putExtra(MovieLibraryActivity.EXTRA_TORRENT_HASH, entry.hash)
-                    putExtra(MovieLibraryActivity.EXTRA_TORRENT_TITLE, entry.title)
-                })
-            })
-        }
+        Spacer(Modifier.width(8.dp))
+        CompactIconButton(CompactIcon.Add, tr(R.string.movies_add_torrent_media), enabled = !busy, onClick = {
+            activity.openTorrentMedia(entry, backend)
+        })
         }
     }
     if (page > 0) SettingRow("‹", onClick = { page-- })

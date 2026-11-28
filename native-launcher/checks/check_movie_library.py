@@ -56,8 +56,11 @@ fun main() {
     check(!MovieLibraryStore.validSource("magnet:?xt=urn:btih:broken"))
     check(!MovieLibraryStore.validSource("file:///data/private"))
     check(MovieLibraryStore.validSource("torrserver://$hash"))
+    check(MovieLibraryStore.validSource("torrserver-bundled://$hash"))
     check(!MovieLibraryStore.validSource("torrserver://$hash/path"))
     check(!MovieLibraryStore.validSource("torrserver://$hash?test=1"))
+    check(!MovieLibraryStore.validSource("torrserver-bundled://$hash/path"))
+    check(!MovieLibraryStore.validSource("torrserver-bundled://$hash?test=1"))
     check(!MovieLibraryStore.validSource("torrserver://bad"))
     check(MovieLibraryStore.validSource("content://docs/123"))
     val movie = SavedMovie("tt123", "Movie", "2024", null, listOf(MovieSource("My link", magnet)))
@@ -81,6 +84,19 @@ fun main() {
     MovieLibraryStore.endTorrentRemoval(targetHash)
     check(MovieLibraryStore.save(ctx, linkedDuringRemoval))
     check(!MovieLibraryStore.reserveTorrentRemoval(ctx, targetHash))
+    check(MovieLibraryStore.reserveTorrentRemoval(ctx, targetHash, TorrBackend.BUNDLED))
+    check(MovieLibraryStore.save(ctx, linkedDuringRemoval.copy(title = "External edit")))
+    val bundledLink = MovieSource("Bundled", "torrserver-bundled://${targetHash.uppercase()}")
+    val bundledMovie = linkedDuringRemoval.copy(sources = listOf(bundledLink))
+    check(runCatching { MovieLibraryStore.save(ctx, bundledMovie) }.isFailure)
+    MovieLibraryStore.endTorrentRemoval(targetHash)
+    check(!MovieLibraryStore.reserveTorrentRemoval(ctx, targetHash, TorrBackend.BUNDLED))
+    MovieLibraryStore.endTorrentRemoval(targetHash, TorrBackend.BUNDLED)
+    check(MovieLibraryStore.save(ctx, bundledMovie))
+    check(MovieLibraryStore.read(ctx).first().sources.single() == bundledLink)
+    check(!MovieLibraryStore.reserveTorrentRemoval(ctx, targetHash, TorrBackend.BUNDLED))
+    check(MovieLibraryStore.reserveTorrentRemoval(ctx, targetHash))
+    MovieLibraryStore.endTorrentRemoval(targetHash)
     check(MovieLibraryStore.save(ctx, movie))
     val one = MovieSource("First", "torrserver://$hash", 0)
     val two = MovieSource("Second", "torrserver://$hash", 1)
@@ -158,13 +174,15 @@ with tempfile.TemporaryDirectory(prefix='gostex-movies-') as td:
     folder = Path(td)
     (folder / 'Context.kt').write_text(android)
     (folder / 'Uri.kt').write_text(uri)
+    (folder / 'Backend.kt').write_text('package tv.orbit.shield\ninternal enum class TorrBackend { EXTERNAL, BUNDLED }\n')
     (folder / 'Checks.kt').write_text(checks)
     cp = f'{compiler[1]}:{JSON}'
     src = ROOT / 'native-launcher/app/src/main/java/tv/orbit/shield'
     result = subprocess.run([str(JAVA), '-cp', ':'.join(map(str, compiler)), 'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler',
         '-no-stdlib', '-no-reflect', '-classpath', cp, '-d', str(folder / 'classes'),
-        str(src / 'MovieLibraryStore.kt'), str(src / 'MovieAddonClient.kt'), str(src / 'MovieCatalogClient.kt'), str(src / 'MovieAddonPreferences.kt'),
-        str(folder / 'Context.kt'), str(folder / 'Uri.kt'), str(folder / 'Checks.kt')], capture_output=True, text=True)
+        str(src / 'MovieLibraryStore.kt'), str(src / 'MovieTorrentLinks.kt'), str(src / 'MovieAddonClient.kt'), str(src / 'MovieCatalogClient.kt'),
+        str(src / 'MovieAddonPreferences.kt'), str(folder / 'Backend.kt'), str(folder / 'Context.kt'),
+        str(folder / 'Uri.kt'), str(folder / 'Checks.kt')], capture_output=True, text=True)
     if result.returncode:
         raise SystemExit(result.stderr)
     result = subprocess.run([str(JAVA), '-cp', f'{folder / "classes"}:{cp}', 'tv.orbit.shield.ChecksKt'], capture_output=True, text=True)

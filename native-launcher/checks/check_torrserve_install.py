@@ -17,11 +17,20 @@ checks = r'''package tv.orbit.shield
 import org.json.JSONObject
 import org.json.JSONArray
 fun main() {
-    fun item(url: String = "https://github.com/YouROK/TorrServe/releases/download/v1/TorrServe_v1.apk", size: Long = 123, digest: String = "sha256:" + "a".repeat(64)) =
-        JSONObject().put("name", "TorrServe_v1.apk").put("browser_download_url", url).put("size", size).put("digest", digest)
-    fun doc(vararg entries: JSONObject) = JSONObject().put("assets", JSONArray(entries.toList())).toString()
+    val tag = "MatriX.145.Client"
+    val apk = "TorrServe_${tag}.apk"
+    val officialUrl = "https://github.com/YouROK/TorrServe/releases/download/$tag/$apk"
+    fun item(url: String = officialUrl,
+             size: Long = 123, digest: String = "sha256:" + "a".repeat(64), name: String = apk) =
+        JSONObject().put("name", name).put("browser_download_url", url).put("size", size).put("digest", digest)
+    fun doc(vararg entries: JSONObject, releaseTag: String = tag) =
+        JSONObject().put("tag_name", releaseTag).put("assets", JSONArray(entries.toList())).toString()
+    check(TorrServeReleasePolicy.RELEASE_API == "https://api.github.com/repos/YouROK/TorrServe/releases/tags/$tag")
     val asset = TorrServeReleasePolicy.asset(doc(item()))
-    check(asset.bytes == 123L && asset.sha256 == "a".repeat(64))
+    check(asset.url == officialUrl && asset.bytes == 123L && asset.sha256 == "a".repeat(64))
+    check(runCatching { TorrServeReleasePolicy.asset(doc(item(), releaseTag = "Silo.2.Client")) }.isFailure)
+    check(runCatching { TorrServeReleasePolicy.asset(doc(item(name = "TorrServe_Silo.2.Client.apk"))) }.isFailure)
+    check(runCatching { TorrServeReleasePolicy.asset(doc(item(url = officialUrl.replace(tag, "Silo.2.Client")))) }.isFailure)
     check(TorrServeReleasePolicy.allowedUrl("https://release-assets.githubusercontent.com/file?token=abc"))
     check(!TorrServeReleasePolicy.allowedUrl("http://github.com/path"))
     check(!TorrServeReleasePolicy.allowedUrl("https://github.com.evil.example/path"))

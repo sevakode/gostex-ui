@@ -31,7 +31,6 @@ import kotlin.coroutines.coroutineContext
 internal object TorrServeInstaller {
     const val PACKAGE = "ru.yourok.torrserve"
     private const val CERT = "6cbc24b62d7c7cbcdfa534a863b3612e8abde28af6ab41a566a3a9b879293f4e"
-    private const val API = "https://api.github.com/repos/YouROK/TorrServe/releases/latest"
     private val attemptName = Regex("torrserve-[A-Za-z0-9_-]+\\.apk")
 
     private fun directory(activity: MainActivity) = File(activity.cacheDir, "torrserve-install")
@@ -68,7 +67,7 @@ internal object TorrServeInstaller {
 
     @Suppress("DEPRECATION")
     suspend fun download(activity: MainActivity, file: File) {
-        val api = open(API)
+        val api = open(TorrServeReleasePolicy.RELEASE_API)
         val json = try { api.inputStream.use { input ->
             val output = java.io.ByteArrayOutputStream()
             val buffer = ByteArray(8192)

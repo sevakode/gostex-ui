@@ -75,10 +75,10 @@ for forbidden in ('TorrDownloadStore.update', 'putString', 'torrDownloadFolder')
 row = between('items(offlineEpisodes, key = { "offline:${it.id}" })', 'missingTorrent?.let')
 assert 'val restoreAccess = needsFolderAccess(job)' in row
 assert 'produceState<SavedVideoIntegrity.Result?>(null, job, restoreAccess)' in row
-# Without the grant the row keeps its streaming fallback; restoring is a separate row below it.
+# A saved row restores the requested folder when needed and otherwise opens the requested file.
 assert 'restoreAccess -> R.string.prefetch_missing' in row
-assert 'if (restoreAccess) { restoreFolderAccess(job)' not in row
-assert 'prepareTorrent(Uri.parse(MovieTorrentRef(job.hash, job.backend).uri), null, false, null, exactFileId = job.index)' in row
+assert 'if (restoreAccess) restoreFolderAccess(job)' in row
+assert 'exactFileId = job.index, exactJobId = job.id' in row
 assert 'if (restoreAccess) SettingRow(tr(R.string.torr_folder_access_restore), tr(R.string.torr_folder_access_finished_hint)' in row
 assert 'onClick = { restoreFolderAccess(job) })' in row
 assert 'if (!returnToDelete && !restoreAccess && job.id == returnEpisodeFocus) Modifier.focusRequester(offlineFocus)' in row

@@ -933,6 +933,7 @@ class MovieLibraryActivity : ComponentActivity() {
         if (busy) return
         val address = MovieTorrentRef.parse(uri.toString())
         val backend = address?.backend ?: TorrBackend.EXTERNAL
+        val requestedMovieId = selected?.id
         val generation = ++requestGeneration
         busy = true; progressMessage = getString(R.string.movies_torrent_preparing); error = ""
         lifecycleScope.launch {
@@ -956,9 +957,9 @@ class MovieLibraryActivity : ComponentActivity() {
                 if (entry.files.isEmpty()) { busy = false; toast(R.string.movies_metadata_unavailable); return@launch }
                 if (videos.isEmpty()) { busy = false; toast(R.string.movies_no_video); return@launch }
                 val paths = videos.map { it.path }
-                val movieId = selected?.id
+                val movieId = requestedMovieId
                 val seriesId = selected?.takeIf { it.mediaType == "series" }?.id
-                if (seriesId != null) withContext(Dispatchers.IO) {
+                if (seriesId != null && exactJobId == null) withContext(Dispatchers.IO) {
                     try { TorrPrefetch.recoverEntry(applicationContext, seriesId, entry, backend) }
                     catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
                     catch (_: Exception) { /* Optional discovery must not block streaming. */ }
@@ -1013,26 +1014,33 @@ class MovieLibraryActivity : ComponentActivity() {
                     lifecycleScope.launch {
                         val file = videos[index]
                         val job = try {
-                            val existingExternal = if (backend == TorrBackend.EXTERNAL && movieId != null &&
-                                (seriesId != null || exactJobId != null)) {
+                            if (exactJobId != null) {
                                 withContext(Dispatchers.IO) {
-                                    TorrPrefetch.existingExternalPlaybackJob(applicationContext, movieId, entry, file, exactJobId)
+                                    movieId?.let {
+                                        TorrPrefetch.exactPlaybackJob(applicationContext, it, entry.hash, file.id,
+                                            backend, exactJobId, file.size)
+                                    }
                                 }
-                            } else null
-                            val currentJob = existingExternal ?: when {
-                                exactJobId != null -> null
-                                backend == TorrBackend.BUNDLED && movieId != null -> TorrPrefetch.start(
-                                    this@MovieLibraryActivity, movieId, entry, if (seriesId == null) listOf(file) else videos,
-                                    file.id, backend = backend, ensureSelected = true, canStart = ::stillSelected,
-                                )
-                                seriesId != null -> TorrPrefetch.start(this@MovieLibraryActivity, seriesId, entry,
-                                    videos, file.id, canStart = ::stillSelected)
-                                else -> TorrPreparationDialog.matchingDownload(this@MovieLibraryActivity, entry.hash, file.id, file.size, backend)
+                            } else {
+                                val existingExternal = if (backend == TorrBackend.EXTERNAL && seriesId != null) {
+                                    withContext(Dispatchers.IO) {
+                                        TorrPrefetch.existingExternalPlaybackJob(applicationContext, seriesId, entry, file)
+                                    }
+                                } else null
+                                val currentJob = existingExternal ?: when {
+                                    backend == TorrBackend.BUNDLED && movieId != null -> TorrPrefetch.start(
+                                        this@MovieLibraryActivity, movieId, entry, if (seriesId == null) listOf(file) else videos,
+                                        file.id, backend = backend, ensureSelected = true, canStart = ::stillSelected,
+                                    )
+                                    seriesId != null -> TorrPrefetch.start(this@MovieLibraryActivity, seriesId, entry,
+                                        videos, file.id, canStart = ::stillSelected)
+                                    else -> TorrPreparationDialog.matchingDownload(this@MovieLibraryActivity, entry.hash, file.id, file.size, backend)
+                                }
+                                currentJob ?: if (address != null && movieId != null && backend == TorrBackend.EXTERNAL) {
+                                    TorrPrefetch.start(this@MovieLibraryActivity, movieId, entry, listOf(file), file.id,
+                                        backend = backend, reuseOnly = true, canStart = ::stillSelected)
+                                } else null
                             }
-                            currentJob ?: if (exactJobId == null && address != null && movieId != null && backend == TorrBackend.EXTERNAL) {
-                                TorrPrefetch.start(this@MovieLibraryActivity, movieId, entry, listOf(file), file.id,
-                                    backend = backend, reuseOnly = true, canStart = ::stillSelected)
-                            } else null
                         } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
                         catch (_: Exception) { null }
                         if (!stillSelected()) return@launch
@@ -1043,23 +1051,18 @@ class MovieLibraryActivity : ComponentActivity() {
                         val integrity = savedEpisode?.let { withContext(Dispatchers.IO) { TorrPrefetch.savedStatus(this@MovieLibraryActivity, it) } }
                         if (!stillSelected()) return@launch
                         when {
-                            integrity == SavedVideoIntegrity.Result.VALID -> launchPlayer(Uri.parse(savedEpisode.document))
-                            job != null && job.state != "done" -> {
-                                bufferDialog?.dismiss()
-                                var dialog: AlertDialog? = null
-                                dialog = TorrPreparationDialog.showGrowing(this@MovieLibraryActivity, job, ::launchPlayer) {
-                                    if (bufferDialog === dialog) bufferDialog = null
-                                }
-                                bufferDialog = dialog
-                            }
+                            integrity == SavedVideoIntegrity.Result.VALID &&
+                                (exactJobId == null || savedEpisode in TorrDownloadStore.jobs.value) ->
+                                launchPlayer(Uri.parse(savedEpisode.document))
+                            job != null && job.state != "done" -> showTorrentGrowing(job, ::launchPlayer)
+                            exactJobId != null -> error = getString(if (integrity == SavedVideoIntegrity.Result.INVALID)
+                                R.string.prefetch_damaged else R.string.torr_download_failed)
                             backend == TorrBackend.BUNDLED -> {
                                 if (job == null && movieId != null && !TorrPrefetch.destinationAvailable(this@MovieLibraryActivity)) {
                                     chooseBundledFolder(movieId, torrent, file.id, choosePlayer)
                                 } else error = getString(if (integrity == SavedVideoIntegrity.Result.INVALID) R.string.prefetch_damaged
                                     else R.string.torr_download_failed)
                             }
-                            exactJobId != null -> error = getString(if (integrity == SavedVideoIntegrity.Result.INVALID)
-                                R.string.prefetch_damaged else R.string.torr_download_failed)
                             else -> showTorrentBuffer(entry.hash, file.id, trackDownload = seriesId != null,
                                 damagedLocalCopy = integrity == SavedVideoIntegrity.Result.INVALID) { launchPlayer() }
                         }
@@ -1094,19 +1097,42 @@ class MovieLibraryActivity : ComponentActivity() {
                 }
             } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
             catch (failure: Exception) {
-                if (generation == requestGeneration && !isFinishing && !isDestroyed) {
+                fun stillSelected() = generation == requestGeneration && !isFinishing && !isDestroyed && selected?.id == requestedMovieId
+                if (stillSelected()) {
                     // Preserve offline playback even if the torrent engine is unavailable.
-                    val saved = if (exactFileId != null) TorrDownloadStore.jobs.value.firstOrNull {
-                        address != null && (exactJobId == null || it.id == exactJobId) &&
-                            it.prefetchMovieId == selected?.id && it.backend == backend &&
-                            it.hash.equals(address.hash, true) && it.index == exactFileId && it.state == "done"
-                    } else null
+                    val saved = when {
+                        exactJobId != null && requestedMovieId != null && address != null && exactFileId != null ->
+                            withContext(Dispatchers.IO) {
+                                TorrPrefetch.exactPlaybackJob(applicationContext, requestedMovieId, address.hash, exactFileId,
+                                    backend, exactJobId)
+                            }
+                        exactJobId == null && exactFileId != null -> TorrDownloadStore.jobs.value.firstOrNull {
+                            address != null && it.prefetchMovieId == requestedMovieId && it.backend == backend &&
+                                it.hash.equals(address.hash, true) && it.index == exactFileId && it.state == "done"
+                        }
+                        else -> null
+                    }
                     val integrity = saved?.let { withContext(Dispatchers.IO) { TorrPrefetch.savedStatus(this@MovieLibraryActivity, it) } }
-                    if (generation != requestGeneration || isFinishing || isDestroyed) return@launch
-                    if (saved != null && integrity == SavedVideoIntegrity.Result.VALID) {
-                        busy = false
-                        startMovieIntent(Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(saved.document), "video/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), resumeIdentity = TorrPlayback.url(saved.hash, saved.index))
-                        return@launch
+                    if (!stillSelected()) return@launch
+                    if (saved != null) {
+                        fun openSaved(document: Uri) {
+                            if (!stillSelected()) { TorrGrowingVideo.close(this@MovieLibraryActivity, document); return }
+                            val intent = Intent(Intent.ACTION_VIEW).setDataAndType(document, "video/*")
+                                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            startMovieIntent(intent, resumeIdentity = TorrPlayback.url(saved.hash, saved.index),
+                                onClosed = { TorrGrowingVideo.close(this@MovieLibraryActivity, document) })
+                        }
+                        if (integrity == SavedVideoIntegrity.Result.VALID &&
+                            (exactJobId == null || saved in TorrDownloadStore.jobs.value)) {
+                            busy = false
+                            openSaved(Uri.parse(saved.document))
+                            return@launch
+                        }
+                        if (saved.state != "done") {
+                            busy = false
+                            showTorrentGrowing(saved, ::openSaved)
+                            return@launch
+                        }
                     }
                     missingTorrent = address?.takeIf { failure is TorrEntryMissing }
                     busy = false; error = getString(when (failure) {
@@ -1120,6 +1146,15 @@ class MovieLibraryActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    private fun showTorrentGrowing(job: TorrDownloadJob, openPlayer: (Uri) -> Unit) {
+        bufferDialog?.dismiss()
+        var dialog: AlertDialog? = null
+        dialog = TorrPreparationDialog.showGrowing(this, job, openPlayer) {
+            if (bufferDialog === dialog) bufferDialog = null
+        }
+        bufferDialog = dialog
     }
 
     private fun showTorrentBuffer(hash: String, fileId: Int, startPreload: Boolean = true, trackDownload: Boolean = false, downloadPreparation: Job? = null,
@@ -1421,7 +1456,7 @@ class MovieLibraryActivity : ComponentActivity() {
                                     SettingRow(job.name, "${tr(status)} · $downloadedSize / $totalSize · $percent%",
                                         modifier = Modifier.weight(1f), trailing = "", leadingIcon = CompactIcon.Play) {
                                         prepareTorrent(Uri.parse(MovieTorrentRef(job.hash, job.backend).uri), null, false, null,
-                                            exactFileId = job.index, exactJobId = job.id.takeIf { job.backend == TorrBackend.EXTERNAL })
+                                            exactFileId = job.index, exactJobId = job.id)
                                     }
                                     if (canPause || canResume) CompactIconButton(
                                         if (canPause) CompactIcon.Pause else CompactIcon.Download,
@@ -1463,9 +1498,10 @@ class MovieLibraryActivity : ComponentActivity() {
                                     SettingRow(job.name, tr(status), trailing = "", leadingIcon = CompactIcon.Play,
                                         modifier = Modifier.weight(1f).then(
                                             if (!returnToDelete && !restoreAccess && job.id == returnEpisodeFocus) Modifier.focusRequester(offlineFocus) else Modifier)) {
-                                        // Without the grant this still plays by streaming, as before; restoring is a separate row.
                                         if (folderAccessBusy) return@SettingRow
-                                        prepareTorrent(Uri.parse(MovieTorrentRef(job.hash, job.backend).uri), null, false, null, exactFileId = job.index)
+                                        if (restoreAccess) restoreFolderAccess(job)
+                                        else prepareTorrent(Uri.parse(MovieTorrentRef(job.hash, job.backend).uri), null, false, null,
+                                            exactFileId = job.index, exactJobId = job.id)
                                     }
                                     CompactIconButton(CompactIcon.Trash, tr(R.string.prefetch_delete),
                                         modifier = if (returnToDelete && job.id == returnEpisodeFocus) Modifier.focusRequester(offlineFocus) else Modifier) {

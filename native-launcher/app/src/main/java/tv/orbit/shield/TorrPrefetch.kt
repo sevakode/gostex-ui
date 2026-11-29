@@ -133,23 +133,33 @@ internal object TorrPrefetch {
     /** A former default folder can still contain the exact file owned by the active worker. */
     fun existingExternalPlaybackJob(
         context: Context, movieId: String, entry: TorrCatalogEntry, file: TorrCatalogFile,
-        expectedJobId: String? = null,
     ): TorrDownloadJob? {
         if (PortableMaintenance.running || !infoHash.matches(entry.hash) || file.id <= 0 || file.size <= 0 ||
             file !in entry.files || !TorrPlayback.isVideo(file.path)) return null
         val matches = matchingJobs(entry, file).filter { it.backend == TorrBackend.EXTERNAL }
-        val job = if (expectedJobId != null) matches.singleOrNull {
-            it.id == expectedJobId && it.prefetchMovieId == movieId
-        } else {
-            val currentFolder = destination(context)?.toString()
-            if (currentFolder != null && singleMovieJob(matches.filter { it.tree == currentFolder }, movieId) != null) return null
-            matches.singleOrNull()?.takeIf {
-                (it.prefetchMovieId == movieId || it.prefetchMovieId.isBlank()) &&
-                    it.state in setOf("queued", "running", "finalizing")
-            }
+        val currentFolder = destination(context)?.toString()
+        if (currentFolder != null && singleMovieJob(matches.filter { it.tree == currentFolder }, movieId) != null) return null
+        return matches.singleOrNull()?.takeIf {
+            (it.prefetchMovieId == movieId || it.prefetchMovieId.isBlank()) &&
+                it.state in setOf("queued", "running", "finalizing") &&
+                it.error != "video_invalid" && writable(context, Uri.parse(it.tree))
+        }
+    }
+
+    /** Resolve the tapped row from the journal, even if the torrent catalog is unavailable. */
+    fun exactPlaybackJob(
+        context: Context, movieId: String, hash: String, fileId: Int, backend: TorrBackend,
+        jobId: String, fileSize: Long? = null,
+    ): TorrDownloadJob? {
+        if (PortableMaintenance.running || !infoHash.matches(hash) || fileId <= 0) return null
+        val job = TorrDownloadStore.jobs.value.singleOrNull {
+            it.id == jobId && it.http == null && it.backend == backend && it.prefetchMovieId == movieId &&
+                it.hash.equals(hash, ignoreCase = true) && it.index == fileId && it.total > 0 &&
+                (fileSize == null || it.total == fileSize) && TorrPlayback.isVideo(it.finalName)
         } ?: return null
         return job.takeIf {
-            it.error != "video_invalid" && (it.state == "done" || writable(context, Uri.parse(it.tree)))
+            it.error != "video_invalid" &&
+                (it.state == "done" || runCatching { writable(context, Uri.parse(it.tree)) }.getOrDefault(false))
         }
     }
 

@@ -5,6 +5,18 @@ import tempfile
 from kotlin_toolchain import JAVA, COMPILER, ROOT, CACHE
 
 base = ROOT / "native-launcher/app/src/main/java/tv/orbit/shield"
+library = (base / "MovieLibraryActivity.kt").read_text(encoding="utf-8")
+partial_rows = library[library.index("items(partialEpisodes,"):library.index("items(offlineEpisodes,")]
+saved_rows = library[library.index("items(offlineEpisodes,"):library.index("missingTorrent?.let", library.index("items(offlineEpisodes,"))]
+for rows in (partial_rows, saved_rows):
+    assert "exactFileId = job.index, exactJobId = job.id" in rows
+prepare = library[library.index("private fun prepareTorrent("):library.index("private fun showTorrentGrowing(")]
+exact = prepare[prepare.index("if (exactJobId != null) {"):prepare.index("val existingExternal")]
+assert "TorrPrefetch.exactPlaybackJob" in exact and "TorrPrefetch.start(" not in exact
+assert prepare.index("exactJobId != null -> error") < prepare.index("backend == TorrBackend.BUNDLED -> {")
+offline = prepare[prepare.index("// Preserve offline playback"):]
+assert "TorrPrefetch.exactPlaybackJob" in offline and "exactJobId == null && exactFileId != null" in offline
+assert "showTorrentGrowing(saved, ::openSaved)" in offline and "showTorrentBuffer(" not in offline
 json_candidates = list((CACHE / "org.json/json").glob("*/*/*.jar"))
 json_candidates += list((Path.home() / ".gradle/caches/modules-2/files-2.1/org.json/json").glob("*/*/*.jar"))
 jsonjar = next(p for p in json_candidates if not p.name.endswith(("-sources.jar", "-javadoc.jar")))
@@ -494,31 +506,65 @@ fun main()=runBlocking {
  val replacementTree=Uri.parse("content://provider/tree/replacement")
  ctx.contentResolver.persistedUriPermissions+=Permission(replacementTree)
  ctx.prefs.values["downloads.folder"]=replacementTree.toString()
- fun external(existingId:String?=null) = TorrPrefetch.existingExternalPlaybackJob(
-     ctx,"movie",currentEntry,selectedFile,existingId)
+ fun external() = TorrPrefetch.existingExternalPlaybackJob(ctx,"movie",currentEntry,selectedFile)
+ fun exact(jobId:String,backend:TorrBackend=TorrBackend.EXTERNAL,fileSize:Long?=selectedFile.size) =
+     TorrPrefetch.exactPlaybackJob(ctx,"movie",currentEntry.hash,selectedFile.id,backend,jobId,fileSize)
  store(running)
- check(external()==running && external(running.id)==running)
+ check(external()==running && exact(running.id)==running)
  val waiting=running.copy(state="queued")
  store(waiting)
  check(external()==waiting)
  store(running)
  ctx.prefs.values.remove("downloads.folder")
- check(external()==running && external(running.id)==running)
+ check(external()==running && exact(running.id)==running)
  store(paused)
- check(external()==null && external(paused.id)==paused)
+ check(external()==null && exact(paused.id)==paused)
  store(running, running.copy(id="duplicate", tree=replacementTree.toString()))
- check(external()==null && external(running.id)==running && external("missing")==null)
+ check(external()==null && exact(running.id)==running && exact("missing")==null)
  ctx.prefs.values["downloads.folder"]=replacementTree.toString()
  check(external()==null)
  store(running.copy(prefetchMovieId="other-movie"))
- check(external()==null && external(running.id)==null)
+ check(external()==null && exact(running.id)==null)
  store(running.copy(total=99),running.copy(index=9),running.copy(backend=TorrBackend.BUNDLED))
- check(external()==null && external(running.id)==null)
+ check(external()==null && exact(running.id)==null)
  store(running)
  ctx.contentResolver.persistedUriPermissions.clear()
- check(external()==null && external(running.id)==null)
+ check(external()==null && exact(running.id)==null)
  check(TorrDownloadActions.starts==0 && ctx.contentResolver.creates==0)
  println("PASS: external active playback keeps the exact former job across changed or missing default folders")
+
+ ctx=fixture()
+ ctx.prefs.values["downloads.folder"]=replacementTree.toString()
+ ctx.contentResolver.persistedUriPermissions+=Permission(replacementTree)
+ val replacementDocument=Docs.buildDocumentUriUsingTree(replacementTree,"duplicate-file").toString()
+ ctx.contentResolver.documents["duplicate-file"]=FakeDocument("duplicate-file","replacement",running.finalName,100,"video")
+ for (backend in TorrBackend.entries) {
+  for (state in listOf("running","paused","queued","done")) {
+   val original=running.copy(id="original",backend=backend,state=state)
+   val duplicate=running.copy(id="duplicate",backend=backend,state="done",
+    tree=replacementTree.toString(),document=replacementDocument)
+   store(duplicate,original)
+   check(exact(original.id,backend)?.document==original.document)
+   check(exact(duplicate.id,backend)?.document==replacementDocument)
+   // A failed catalog lookup has no file size to pass. It must still use the tapped job and no network.
+   check(exact(original.id,backend,fileSize=null)==original && exact("missing",backend,fileSize=null)==null)
+   if (state=="done") {
+    check(TorrPrefetch.savedStatus(ctx,original)==SavedVideoIntegrity.Result.VALID)
+    check(TorrPrefetch.savedStatus(ctx,duplicate)==SavedVideoIntegrity.Result.VALID)
+    ctx.contentResolver.deniedDocuments+="file8"
+    check(TorrPrefetch.savedStatus(ctx,checkNotNull(exact(original.id,backend)))==SavedVideoIntegrity.Result.UNAVAILABLE)
+    ctx.contentResolver.deniedDocuments.clear()
+   } else {
+    ctx.contentResolver.persistedUriPermissions.remove(Permission(tree))
+    check(exact(original.id,backend)==null && exact(duplicate.id,backend)==duplicate)
+    ctx.contentResolver.persistedUriPermissions+=Permission(tree)
+   }
+   store(duplicate)
+   check(exact(original.id,backend)==null)
+  }
+ }
+ check(TorrDownloadActions.starts==0 && ctx.contentResolver.creates==0 && TorrServerCatalog.peerRequests==0)
+ println("PASS: exact saved or partial row uses only the tapped job across backends, folders and catalog failure")
 
  val bundled=TorrBackend.BUNDLED
  suspend fun explicit(entry:TorrCatalogEntry,currentId:Int) =

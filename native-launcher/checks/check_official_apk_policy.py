@@ -39,9 +39,9 @@ import kotlinx.coroutines.*
 fun main(args:Array<String>)=runBlocking {
  val pkg=OfficialEmulatorApk.VLC_PACKAGE
  val pin=OfficialApkPolicy.sources.getValue(pkg).pin!!
- check(pkg=="tv.gostex.vlc" && pin.tag=="vlc-gostex-3.7.2-2" && pin.name=="VLC-GOSTEX-3.7.2-android.apk")
- check(pin.bytes==122059778L && pin.versionCode==13070210L)
- check(pin.sha256=="f5aefbf8fed54cbcb25b26fde42ab1c2f751d42aa8cf0e2dc131b0bdef340cc3")
+ check(pkg=="tv.gostex.vlc" && pin.tag=="vlc-gostex-3.7.2-3" && pin.name=="VLC-GOSTEX-3.7.2-android.apk")
+ check(pin.bytes==122063874L && pin.versionCode==13070220L)
+ check(pin.sha256=="d7e1f309ba1c0230a5483eef8fb82696500d5b599d06907560f3353bc4c294f1")
  check(pin.certificateSha256=="9340af47ef933a86522ef340fd33045a874deafe6ddbd02049d3d42a2f6e74c8")
  check(OfficialApkPolicy.MAX_BYTES==160L*1024*1024)
  check(OfficialApkPolicy.releaseUrl(pkg)=="https://api.github.com/repos/sevakode/gostex-ui/releases/tags/${pin.tag}")
@@ -89,7 +89,7 @@ fun main(args:Array<String>)=runBlocking {
  check(OfficialApkPolicy.installedState(pkg,null)==OfficialApkPolicy.InstalledState.MISSING)
  check(OfficialApkPolicy.installedState(pkg,pin.versionCode,listOf(pin.certificateSha256))==OfficialApkPolicy.InstalledState.CURRENT)
  check(OfficialApkPolicy.installedState(pkg,pin.versionCode+1,listOf(pin.certificateSha256))==OfficialApkPolicy.InstalledState.CURRENT)
- check(OfficialApkPolicy.installedState(pkg,pin.versionCode-1,listOf(pin.certificateSha256))==OfficialApkPolicy.InstalledState.UPDATE_AVAILABLE)
+ check(OfficialApkPolicy.installedState(pkg,13070210L,listOf(pin.certificateSha256))==OfficialApkPolicy.InstalledState.UPDATE_AVAILABLE)
  for(signers in listOf(emptyList(),listOf("b".repeat(64)),listOf(pin.certificateSha256,pin.certificateSha256)))
   check(OfficialApkPolicy.installedState(pkg,pin.versionCode,signers)==OfficialApkPolicy.InstalledState.UNTRUSTED)
  check(OfficialApkPolicy.installedState(pkg,-1,listOf(pin.certificateSha256))==OfficialApkPolicy.InstalledState.UNTRUSTED)

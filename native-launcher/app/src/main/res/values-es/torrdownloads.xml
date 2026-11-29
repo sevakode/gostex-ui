@@ -23,6 +23,9 @@
     <string name="torr_download_resume_unmetered_only">Reanudar automáticamente solo en redes sin uso medido</string>
     <string name="torr_download_resume_unmetered_hint">Se aplica al abrir GOSTEX. Puedes iniciar o reanudar descargas manualmente.</string>
     <string name="torr_download_waiting_unmetered">Esperando una red sin uso medido</string>
+    <string name="torr_download_resume_external_power_only">Reanudar automáticamente solo con alimentación externa</string>
+    <string name="torr_download_waiting_external_power">Esperando alimentación externa</string>
+    <string name="torr_download_waiting_network_and_power">Esperando una red sin uso medido y alimentación externa</string>
     <string name="torr_download_retrying">Esperando para reintentar</string>
     <string name="torr_download_waiting_server">Esperando a TorrServer</string>
     <string name="torr_download_waiting_network">Esperando conexión de red</string>

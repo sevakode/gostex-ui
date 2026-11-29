@@ -120,7 +120,7 @@ internal class TorrDownloadService : Service() {
     }
 
     private fun isQueuedForWorker(job: TorrDownloadJob, autoRetry: Boolean): Boolean =
-        job.state == "queued" && job.id !in TorrDownloadStore.networkHeldRecovery.value &&
+        job.state == "queued" && job.id !in TorrDownloadStore.recoveryHold.value.jobIds &&
             (job.error != TORR_WAITING_SERVER || autoRetry)
 
     /** The idle worker can wake for a new ready job, a pause, a setting change or the next retry. */

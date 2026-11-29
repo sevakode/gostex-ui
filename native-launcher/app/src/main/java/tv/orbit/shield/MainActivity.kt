@@ -70,6 +70,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.tv.material3.*
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -926,10 +928,6 @@ class MainActivity : ComponentActivity() {
         }
         startCoverSync()
     }
-    override fun onPostResume() {
-        super.onPostResume()
-        resumeInterruptedDownloads()
-    }
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) resumeInterruptedDownloads() else cancelRecoveredDownloadStart()
@@ -954,7 +952,7 @@ class MainActivity : ComponentActivity() {
     }
     private fun canResumeDownloads(): Boolean = !isFinishing && !isDestroyed && hasWindowFocus() &&
         PortableRestoreStartup.ready && !PortableMaintenance.running &&
-        lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
+        lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
     override fun onPause() {
         cancelRecoveredDownloadStart()
         AndroidDiagnostics.event("launcher.pause")
@@ -1664,6 +1662,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        lifecycle.addObserver(LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) resumeInterruptedDownloads()
+        })
         if (savedInstanceState?.getBoolean("httpDownloadPickerPending") == true) {
             pendingDownloadFolderRequest = DownloadFolderRequest.ExpiredHttp
         }

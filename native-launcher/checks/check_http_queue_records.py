@@ -81,8 +81,10 @@ fun main(args: Array<String>) {
             document = "$TREE/document/manual", finalName = "manual.bin")
         if (args[0] == "network-create") {
             check(!TorrDownloadResumeOptions.unmeteredOnly(ctx))
+            check(!TorrDownloadResumeOptions.externalPowerOnly(ctx))
             TorrDownloadResumeOptions.write(ctx, true)
-            if (args[2] != "enable-later") TorrDownloadResumeOptions.writeUnmeteredOnly(ctx, true)
+            if (args[2] == "power-only") TorrDownloadResumeOptions.writeExternalPowerOnly(ctx, true)
+            else if (args[2] != "enable-later") TorrDownloadResumeOptions.writeUnmeteredOnly(ctx, true)
             listOf(interrupted, waiting, manual).forEach { TorrDownloadStore.add(ctx, it) }
             return
         }
@@ -91,21 +93,24 @@ fun main(args: Array<String>) {
         TorrDownloadStore.recover(ctx)
         val held = setOf(interrupted.id, waiting.id)
         if (args[2] == "enable-later") {
-            check(TorrDownloadStore.networkHeldRecovery.value.isEmpty())
+            check(TorrDownloadStore.recoveryHold.value.jobIds.isEmpty())
             TorrDownloadResumeOptions.writeUnmeteredOnly(ctx, true)
-            TorrDownloadStore.holdRecoveryForNetwork()
+            TorrDownloadStore.holdRecoveryForConditions()
         }
-        check(TorrDownloadResumeOptions.unmeteredOnly(ctx))
-        check(TorrDownloadStore.networkHeldRecovery.value == held)
+        val powerOnly = args[2] == "power-only"
+        check(TorrDownloadResumeOptions.externalPowerOnly(ctx) == powerOnly && TorrDownloadResumeOptions.unmeteredOnly(ctx) != powerOnly)
+        check(TorrDownloadStore.recoveryHold.value.jobIds == held)
+        val reason = if (powerOnly) TorrDownloadRecoveryWait.EXTERNAL_POWER else TorrDownloadRecoveryWait.UNMETERED_NETWORK
+        TorrDownloadStore.reportRecoveryWait(reason)
         check(!TorrDownloadStore.claimWorker(ctx, waiting.id) && !TorrDownloadStore.claimWorker(ctx, interrupted.id))
         check(TorrDownloadStore.claimWorker(ctx, manual.id))
-        check(TorrDownloadStore.networkHeldRecovery.value == held)
+        check(TorrDownloadStore.recoveryHold.value == TorrDownloadRecoveryHold(held, reason))
 
         // An explicit Resume releases just the selected row, while another interrupted transfer waits.
         TorrDownloadStore.queue(ctx, listOf(interrupted.id))
         check(TorrDownloadStore.claimWorker(ctx, interrupted.id))
         check(row(interrupted.id) == interrupted.copy(state = "queued"))
-        check(TorrDownloadStore.networkHeldRecovery.value == setOf(waiting.id))
+        check(TorrDownloadStore.recoveryHold.value == TorrDownloadRecoveryHold(setOf(waiting.id), reason))
         when (args[2]) {
             "pause" -> TorrDownloadStore.update(ctx, waiting.id) { it.asPaused() }
             "disable" -> TorrDownloadStore.pausePendingRecovery(ctx)
@@ -115,8 +120,8 @@ fun main(args: Array<String>) {
             }
         }
         if (args[2] in setOf("pause", "disable")) check(row(waiting.id) == waiting.asPaused())
-        check(TorrDownloadStore.networkHeldRecovery.value.isEmpty() && TorrDownloadStore.takeRecoveredQueue().isEmpty())
-        println("PASS: unmetered recovery holds only recovered IDs and preserves exact rows on ${args[2]}")
+        check(TorrDownloadStore.recoveryHold.value == TorrDownloadRecoveryHold() && TorrDownloadStore.takeRecoveredQueue().isEmpty())
+        println("PASS: conditional recovery holds only recovered IDs and preserves exact rows on ${args[2]}")
         return
     }
 
@@ -422,7 +427,7 @@ with tempfile.TemporaryDirectory(prefix='gostex-http-queue-') as td:
         raise SystemExit(result.stderr)
     cases = [('queue', 'create'), ('queue', 'reload'), ('resume', 'resume-create'), ('resume', 'resume-reload')]
     cases += [(option, phase) for option in ('retry-off', 'resume-off') for phase in ('waiting-create', 'waiting-reload')]
-    cases += [(option, phase) for option in ('allow', 'pause', 'disable', 'enable-later') for phase in ('network-create', 'network-reload')]
+    cases += [(option, phase) for option in ('allow', 'pause', 'disable', 'enable-later', 'power-only') for phase in ('network-create', 'network-reload')]
     for prefs_name, phase in cases:
         prefs = folder / (prefs_name + '.properties')
         result = subprocess.run([str(JAVA), '-cp', f'{folder / "classes"}:{cp}', 'tv.orbit.shield.ChecksKt', phase,

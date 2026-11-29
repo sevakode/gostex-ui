@@ -414,10 +414,11 @@ private fun TorrentDownloads(activity: MainActivity, backend: TorrBackend, initi
         hiddenFinishedState, folderAccessReturnFocusState, folderAccessBusyState, folderAccessRequestState, showFinishedState,
         jobPageState, finishedFocusIdState, finishedTabFocus, needsSiteSession = ::needsSiteSession,
         needsFolderAccess = ::needsFolderAccess)
-    val networkHeldRecovery by TorrDownloadStore.networkHeldRecovery.collectAsStateWithLifecycle()
+    val recoveryHold by TorrDownloadStore.recoveryHold.collectAsStateWithLifecycle()
     val firstJobFocus = remember { FocusRequester() }
     visibleJobs.drop(jobPage * 20).take(20).forEachIndexed { index, job ->
-        TorrDownloadJobRowUi(activity, job, job.id in networkHeldRecovery, scope, liveProgressState, httpRebindReturnIdState, folderAccessReturnFocusState,
+        val recoveryWait = recoveryHold.reason.takeIf { job.id in recoveryHold.jobIds }
+        TorrDownloadJobRowUi(activity, job, recoveryWait, scope, liveProgressState, httpRebindReturnIdState, folderAccessReturnFocusState,
             folderAccessFromGameState, folderAccessBusyState, folderAccessRequestState, busyState, discardErrorIdState,
             openingHttpState, if (index == 0) firstJobFocus else null,
             needsSiteSession = ::needsSiteSession, needsFolderAccess = ::needsFolderAccess,
@@ -494,16 +495,16 @@ private fun TorrDownloadOptionsUi(
     val resumePrefs = remember(activity) { activity.getSharedPreferences("orbit", android.content.Context.MODE_PRIVATE) }
     var resumeInterrupted by remember(activity) { mutableStateOf(TorrDownloadResumeOptions.read(activity)) }
     var unmeteredOnly by remember(activity) { mutableStateOf(TorrDownloadResumeOptions.unmeteredOnly(activity)) }
+    var externalPowerOnly by remember(activity) { mutableStateOf(TorrDownloadResumeOptions.externalPowerOnly(activity)) }
     var savingResumeOption by remember { mutableStateOf(false) }
     DisposableEffect(activity, resumePrefs) {
         fun refreshResumeOptions() {
             resumeInterrupted = TorrDownloadResumeOptions.read(activity)
             unmeteredOnly = TorrDownloadResumeOptions.unmeteredOnly(activity)
+            externalPowerOnly = TorrDownloadResumeOptions.externalPowerOnly(activity)
         }
         val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            if (key == null || key == TorrDownloadResumeOptions.KEY || key == TorrDownloadResumeOptions.UNMETERED_ONLY_KEY) {
-                refreshResumeOptions()
-            }
+            if (TorrDownloadResumeOptions.affects(key)) refreshResumeOptions()
         }
         resumePrefs.registerOnSharedPreferenceChangeListener(listener)
         refreshResumeOptions()
@@ -533,6 +534,10 @@ private fun TorrDownloadOptionsUi(
         SettingRow(tr(R.string.torr_download_resume_unmetered_only), tr(if (unmeteredOnly) R.string.enabled else R.string.disabled), onClick = {
             val enabled = !unmeteredOnly
             saveResumeOption { TorrDownloadResumeOptions.writeUnmeteredOnly(activity.applicationContext, enabled) }
+        })
+        SettingRow(tr(R.string.torr_download_resume_external_power_only), tr(if (externalPowerOnly) R.string.enabled else R.string.disabled), onClick = {
+            val enabled = !externalPowerOnly
+            saveResumeOption { TorrDownloadResumeOptions.writeExternalPowerOnly(activity.applicationContext, enabled) }
         })
         Text(tr(R.string.torr_download_resume_unmetered_hint), color = Color.LightGray, fontSize = 12.sp)
     }
@@ -673,7 +678,7 @@ private fun torrDownloadQueueHeader(
 private fun TorrDownloadJobRowUi(
     activity: MainActivity,
     job: TorrDownloadJob,
-    waitingForUnmetered: Boolean,
+    recoveryWait: TorrDownloadRecoveryWait?,
     scope: CoroutineScope,
     liveProgressState: State<TorrDownloadProgress?>,
     httpRebindReturnIdState: MutableState<String?>,
@@ -752,7 +757,9 @@ private fun TorrDownloadJobRowUi(
     }
     val label = when (job.state) {
         "queued" -> when {
-            waitingForUnmetered -> R.string.torr_download_waiting_unmetered
+            recoveryWait == TorrDownloadRecoveryWait.UNMETERED_NETWORK -> R.string.torr_download_waiting_unmetered
+            recoveryWait == TorrDownloadRecoveryWait.EXTERNAL_POWER -> R.string.torr_download_waiting_external_power
+            recoveryWait == TorrDownloadRecoveryWait.NETWORK_AND_POWER -> R.string.torr_download_waiting_network_and_power
             job.error == TORR_WAITING_SERVER -> R.string.torr_download_waiting_server
             else -> R.string.torr_download_queued
         }

@@ -108,7 +108,8 @@ internal object TorrPreparationDialog {
                             android.text.format.Formatter.formatShortFileSize(activity, now.total), percent)
                     }
                     if (text != message) { message = text; dialog.setMessage(text) }
-                    button.setText(if (resumable) R.string.movies_growing_resume else R.string.movies_buffer_open)
+                    val buttonLabel = activity.getText(if (resumable) R.string.movies_growing_resume else R.string.movies_buffer_open)
+                    if (button.text != buttonLabel) button.text = buttonLabel
                     button.isEnabled = readable || resumable
                     if (readable && TorrPlaybackPreferences.autoPlay(activity)) open(requireNotNull(now))
                     delay(400)

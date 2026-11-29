@@ -32,9 +32,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
@@ -757,7 +759,25 @@ private fun TorrDownloadJobRowUi(
     val displayOffset = downloadDisplayOffset(job, liveProgress)
     val percent = if (job.total == 0L) { if (job.state == "done") 100 else 0 } else (displayOffset.toDouble() / job.total * 100).toInt().coerceIn(0, 100)
     val httpTorrent = job.http != null && job.finalName.endsWith(".torrent", ignoreCase = true)
-    val action = when (job.state) {
+    val torrentVideo = job.http == null && job.total > 0 && TorrPlayback.isVideo(job.finalName) && job.error != "video_invalid"
+    val videoControl = if (!torrentVideo || restoreAccess) null else when (job.state) {
+        "queued", "running" -> R.string.torr_download_pause
+        "paused", "error" -> R.string.torr_download_resume
+        else -> null
+    }
+    var videoControlFocused by remember(job.id) { mutableStateOf(false) }
+    LaunchedEffect(videoControl) {
+        if (videoControl != null && videoControlFocused) {
+            withFrameNanos { }
+            if (videoControlFocused && activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                jobInView.bringIntoView()
+            }
+        }
+    }
+    fun videoControlsAvailable() = !folderAccessBusy && folderAccessRequest == null &&
+        !PortableMaintenance.running && activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+
+    val action = if (torrentVideo && !restoreAccess) "" else when (job.state) {
         "queued", "running" -> tr(R.string.torr_download_pause)
         "paused", "error" -> if (job.error == "video_invalid") "" else tr(when {
             restoreAccess -> R.string.torr_folder_access_restore
@@ -774,12 +794,18 @@ private fun TorrDownloadJobRowUi(
         else -> ""
     }
     val summary = "${tr(label)} · $percent%" + if (action.isNotEmpty()) " · $action" else ""
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         SettingRow(job.name, summary, modifier = Modifier.weight(1f).bringIntoViewRequester(jobInView).focusRequester(jobFocus)
-            .then(if (pageFocus != null) Modifier.focusRequester(pageFocus) else Modifier), onClick = {
+            .then(if (pageFocus != null) Modifier.focusRequester(pageFocus) else Modifier),
+            trailing = if (torrentVideo && !restoreAccess) "" else "›",
+            leadingIcon = CompactIcon.Play.takeIf { torrentVideo && !restoreAccess }, onClick = {
             if (restoreAccess) { restoreFolderAccess(job, false); return@SettingRow }
             if (folderAccessBusy || folderAccessRequest != null) return@SettingRow
             runCatching {
+                if (torrentVideo) {
+                    if (videoControlsAvailable()) activity.playTorrentJob(job)
+                    return@runCatching
+                }
                 when (job.state) {
                     "queued", "running" -> TorrDownloadActions.pause(activity, job.id)
                     "paused", "error" -> when {
@@ -806,11 +832,27 @@ private fun TorrDownloadJobRowUi(
                 }
             }.onFailure { activity.torrDownloadMessage = activity.getString(R.string.torr_download_failed) }
         })
-        if (job.backend == TorrBackend.BUNDLED && TorrPlayback.isVideo(job.finalName) &&
-            !restoreAccess && job.error != "video_invalid") {
-            CompactIconButton(CompactIcon.Play, tr(R.string.torr_play_file), enabled = !folderAccessBusy, onClick = {
-                activity.playTorrentJob(job)
-            })
+        if (videoControl != null) {
+            val pause = videoControl == R.string.torr_download_pause
+            CompactIconButton(
+                if (pause) CompactIcon.Pause else CompactIcon.Download, tr(videoControl),
+                modifier = Modifier.onFocusChanged { videoControlFocused = it.isFocused },
+                enabled = !folderAccessBusy && folderAccessRequest == null, onClick = control@{
+                    if (!videoControlsAvailable()) return@control
+                    val current = TorrDownloadStore.jobs.value.firstOrNull { it.id == job.id } ?: return@control
+                    if (current.http != null || current.error == "video_invalid") return@control
+                    runCatching {
+                        when {
+                            pause && current.state in setOf("queued", "running") -> TorrDownloadActions.pause(activity, current.id)
+                            !pause && current.state in setOf("paused", "error") -> {
+                                if (needsFolderAccess(current)) restoreFolderAccess(current, false)
+                                else activity.startTorrDownload(current.id)
+                            }
+                            else -> Unit
+                        }
+                    }.onFailure { activity.torrDownloadMessage = activity.getString(R.string.torr_download_failed) }
+                },
+            )
         }
         val hideDescription = tr(R.string.torr_download_hide_finished)
         if (job.state == "done") SettingRow("×", modifier = Modifier.width(72.dp).semantics { contentDescription = hideDescription }, trailing = "", onClick = { hideFinished(job) })

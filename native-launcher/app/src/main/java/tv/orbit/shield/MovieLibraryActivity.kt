@@ -875,9 +875,9 @@ class MovieLibraryActivity : ComponentActivity() {
             onError = { toast(R.string.movies_player_missing) }, onReturned = onReturned, onCompleted = onCompleted, episodeOrderUnknown = episodeOrderUnknown, resumeIdentity = resumeIdentity, fromStart = fromStart, askResume = askResume, preferredPackage = preferredPackage, onNavigate = onNavigate, onClosed = onClosed)
     }
 
-    private fun continueSavedEpisode(movieId: String, torrent: MovieTorrentRef, fileId: Int) {
+    private fun continueSavedEpisode(movieId: String, torrent: MovieTorrentRef, fileId: Int, playerPackage: String?) {
         if (selected?.id != movieId || !TorrPlaybackPreferences.autoNext(this)) return
-        prepareTorrent(Uri.parse(torrent.uri), null, false, null, afterFileId = fileId, preferredPackage = videoPlayer.takeCompletedPlayerPackage())
+        prepareTorrent(Uri.parse(torrent.uri), null, false, null, afterFileId = fileId, preferredPackage = playerPackage)
     }
 
     /** Open the retained document itself; Ace asks the user which file to play. */
@@ -969,6 +969,12 @@ class MovieLibraryActivity : ComponentActivity() {
                 fun open(index: Int) {
                     fun stillSelected() = generation == requestGeneration && !isFinishing && !isDestroyed &&
                         lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) && selected?.id == movieId
+                    fun afterPlayerReturn(action: (String?) -> Unit) {
+                        val playerPackage = videoPlayer.takeCompletedPlayerPackage()
+                        lifecycleScope.launch {
+                            lifecycle.withResumed { if (stillSelected()) action(playerPackage) }
+                        }
+                    }
                     fun launchPlayer(localUri: Uri? = null) {
                         if (!stillSelected()) { localUri?.let { TorrGrowingVideo.close(this@MovieLibraryActivity, it) }; return }
                         if (backend == TorrBackend.BUNDLED && localUri == null) return
@@ -986,16 +992,21 @@ class MovieLibraryActivity : ComponentActivity() {
                                 if (seriesId != null) TorrPlaybackPreferences.rememberFile(this@MovieLibraryActivity, seriesId, entry.hash, file.path)
                             },
                             onReturned = {
-                                if (localUri == null && movieId != null && stillSelected()) {
+                                if (localUri == null && movieId != null) afterPlayerReturn {
                                     showTorrentBuffer(entry.hash, file.id, startPreload = false, trackDownload = seriesId != null) { launchPlayer() }
                                 }
-                            }, onCompleted = if (orderedSeries) ({ continueSavedEpisode(seriesId, torrent, file.id) }) else null,
+                            }, onCompleted = if (orderedSeries) ({
+                                afterPlayerReturn { playerPackage -> continueSavedEpisode(seriesId, torrent, file.id, playerPackage) }
+                            }) else null,
                             episodeOrderUnknown = localUri == null && seriesId != null && videos.size > 1 && !orderedSeries,
                             resumeIdentity = if (localUri != null) url else null, askResume = afterFileId == null, preferredPackage = preferredPackage,
                             canPrevious = orderedSeries && index > 0,
                             canNext = orderedSeries && index + 1 < videos.size,
                             onNavigate = if (orderedSeries) ({ direction ->
-                                prepareTorrent(Uri.parse(torrent.uri), null, false, null, afterFileId = file.id, preferredPackage = videoPlayer.takeCompletedPlayerPackage(), step = direction)
+                                afterPlayerReturn { playerPackage ->
+                                    prepareTorrent(Uri.parse(torrent.uri), null, false, null, afterFileId = file.id,
+                                        preferredPackage = playerPackage, step = direction)
+                                }
                             }) else null,
                             onClosed = { localUri?.let { TorrGrowingVideo.close(this@MovieLibraryActivity, it) } })
                     }

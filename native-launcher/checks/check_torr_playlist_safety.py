@@ -13,6 +13,16 @@ for name in ('MovieLibraryActivity.kt', 'VideoPlayerChooser.kt', 'TorrServerCata
     body = (sources / name).read_text(encoding='utf-8')
     assert not re.search(r'VlcSeriesPlaylist|playlistMatchesVideos|isSafeTorrentPlaylist|\.m3u|\bm3u=', body, re.I), name
 
+library = (sources / 'MovieLibraryActivity.kt').read_text(encoding='utf-8')
+handoff = library[library.index('fun afterPlayerReturn('):library.index('fun launchPlayer(localUri:')]
+assert handoff.index('videoPlayer.takeCompletedPlayerPackage()') < handoff.index('lifecycle.withResumed')
+assert 'if (stillSelected()) action(playerPackage)' in handoff
+callbacks = library[library.index('onReturned = {', library.index('fun launchPlayer(localUri:')):]
+for start, end in (('onReturned = {', 'onCompleted ='), ('onCompleted =', 'episodeOrderUnknown ='),
+                   ('onNavigate =', 'onClosed =')):
+    callback = callbacks[callbacks.index(start):callbacks.index(end, callbacks.index(start))]
+    assert 'afterPlayerReturn {' in callback, start
+
 chooser = (sources / 'VideoPlayerChooser.kt').read_text(encoding='utf-8')
 assert 'val intent = Intent(req.intent).setComponent(' in chooser
 assert 'val stream = localTorrentStreamIdentity(req.intent.dataString)' in chooser

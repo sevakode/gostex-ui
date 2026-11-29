@@ -89,7 +89,7 @@ index 0000000..b1887d8
 +internal fun <T> gostexNewViewRequest(isView: Boolean, current: T?, requested: T?): Boolean =
 +    isView && requested != null && requested != current
 diff --git a/application/vlc-android/src/org/videolan/vlc/gui/video/VideoPlayerActivity.kt b/application/vlc-android/src/org/videolan/vlc/gui/video/VideoPlayerActivity.kt
-index 79293d8..3de63b2 100644
+index 79293d8..e81e829 100644
 --- a/application/vlc-android/src/org/videolan/vlc/gui/video/VideoPlayerActivity.kt
 +++ b/application/vlc-android/src/org/videolan/vlc/gui/video/VideoPlayerActivity.kt
 @@ -200,6 +200,7 @@ import org.videolan.vlc.gui.dialogs.RenderersDialog
@@ -108,23 +108,34 @@ index 79293d8..3de63b2 100644
      private var savedTime: Long = -1
  
      lateinit var windowLayoutInfo: WindowLayoutInfo
-@@ -530,6 +532,9 @@ open class VideoPlayerActivity : AppCompatActivity(), PlaybackService.Callback,
+@@ -514,7 +516,7 @@ open class VideoPlayerActivity : AppCompatActivity(), PlaybackService.Callback,
+     private val serviceReceiver = object : BroadcastReceiver() {
+         override fun onReceive(context: Context, intent: Intent) {
+             if (intent.action == PLAY_FROM_SERVICE) onNewIntent(intent)
+-            else if (intent.action == EXIT_PLAYER) exitOK()
++            else if (intent.action == EXIT_PLAYER) onPlaylistExit(intent)
+         }
+     }
+ 
+@@ -530,6 +532,11 @@ open class VideoPlayerActivity : AppCompatActivity(), PlaybackService.Callback,
      @TargetApi(Build.VERSION_CODES.LOLLIPOP)
      override fun onCreate(savedInstanceState: Bundle?) {
          super.onCreate(savedInstanceState)
 +        gostexSeriesId = savedInstanceState?.getString("tv.gostex.extra.SERIES_ID") ?: intent?.getStringExtra("tv.gostex.extra.SERIES_ID")
++        gostexRequestedUri = savedInstanceState?.getString("tv.gostex.state.REQUESTED_URI")
++            ?: intent?.takeIf { it.action == Intent.ACTION_VIEW && it.hasExtra("tv.gostex.extra.SERIES_ID") }?.dataString
 +        gostexHasPrevious = savedInstanceState?.getBoolean("tv.gostex.extra.HAS_PREVIOUS") ?: intent.getBooleanExtra("tv.gostex.extra.HAS_PREVIOUS", false)
 +        gostexHasNext = savedInstanceState?.getBoolean("tv.gostex.extra.HAS_NEXT") ?: intent.getBooleanExtra("tv.gostex.extra.HAS_NEXT", false)
  
          dialogsDelegate.observeDialogs(this, this)
          Util.checkCpuCompatibility(this)
-@@ -691,6 +696,75 @@ open class VideoPlayerActivity : AppCompatActivity(), PlaybackService.Callback,
+@@ -691,6 +698,75 @@ open class VideoPlayerActivity : AppCompatActivity(), PlaybackService.Callback,
          }
      }
  
 +    private val gostexTrackPrefs by lazy { getSharedPreferences("gostex_series_tracks", Context.MODE_PRIVATE) }
 +    private var gostexSeriesId: String? = null
-+    private var gostexEndedUri: String? = null
++    private var gostexRequestedUri: String? = null
 +    var gostexHasPrevious = false
 +        private set
 +    var gostexHasNext = false
@@ -194,17 +205,19 @@ index 79293d8..3de63b2 100644
      override fun onAttachedToWindow() {
          super.onAttachedToWindow()
          hasPhysicalNotch = hasNotch()
-@@ -764,21 +838,34 @@ open class VideoPlayerActivity : AppCompatActivity(), PlaybackService.Callback,
+@@ -764,21 +840,36 @@ open class VideoPlayerActivity : AppCompatActivity(), PlaybackService.Callback,
  
      override fun onNewIntent(intent: Intent) {
          super.onNewIntent(intent)
 +        if (intent.hasExtra("tv.gostex.extra.SERIES_ID")) {
 +            gostexSeriesId = intent.getStringExtra("tv.gostex.extra.SERIES_ID")
++            if (intent.action == Intent.ACTION_VIEW) gostexRequestedUri = intent.dataString
 +            gostexHasPrevious = intent.getBooleanExtra("tv.gostex.extra.HAS_PREVIOUS", false)
 +            gostexHasNext = intent.getBooleanExtra("tv.gostex.extra.HAS_NEXT", false)
 +            gostexEpisodeStep = 0
 +        } else if (intent.action == Intent.ACTION_VIEW) {
 +            gostexSeriesId = null
++            gostexRequestedUri = null
 +            gostexHasPrevious = false
 +            gostexHasNext = false
 +            gostexEpisodeStep = 0
@@ -238,7 +251,7 @@ index 79293d8..3de63b2 100644
              videoUri = uri
              if (isPlaylistVisible) {
                  overlayDelegate.playlistAdapter.currentIndex = currentMediaPosition
-@@ -789,12 +876,17 @@ open class VideoPlayerActivity : AppCompatActivity(), PlaybackService.Callback,
+@@ -789,12 +880,17 @@ open class VideoPlayerActivity : AppCompatActivity(), PlaybackService.Callback,
              lastTime = -1
              forcedTime = lastTime
              enableSubs()
@@ -257,7 +270,7 @@ index 79293d8..3de63b2 100644
          val finishing = isFinishing
          if (finishing)
              overridePendingTransition(0, 0)
-@@ -814,12 +906,15 @@ open class VideoPlayerActivity : AppCompatActivity(), PlaybackService.Callback,
+@@ -814,12 +910,16 @@ open class VideoPlayerActivity : AppCompatActivity(), PlaybackService.Callback,
      @TargetApi(Build.VERSION_CODES.O)
      override fun onUserLeaveHint() {
          if (!isInPictureInPictureMode && displayManager.isPrimary && !isShowingDialog &&
@@ -269,12 +282,13 @@ index 79293d8..3de63b2 100644
      override fun onSaveInstanceState(outState: Bundle) {
          super.onSaveInstanceState(outState)
 +        outState.putString("tv.gostex.extra.SERIES_ID", gostexSeriesId)
++        outState.putString("tv.gostex.state.REQUESTED_URI", gostexRequestedUri)
 +        outState.putBoolean("tv.gostex.extra.HAS_PREVIOUS", gostexHasPrevious)
 +        outState.putBoolean("tv.gostex.extra.HAS_NEXT", gostexHasNext)
          if (videoUri != null && "content" != videoUri?.scheme) {
              outState.putLong(KEY_TIME, savedTime)
              if (playlistModel == null) outState.putParcelable(KEY_URI, videoUri)
-@@ -859,11 +954,14 @@ open class VideoPlayerActivity : AppCompatActivity(), PlaybackService.Callback,
+@@ -859,11 +959,14 @@ open class VideoPlayerActivity : AppCompatActivity(), PlaybackService.Callback,
                      paramBuilder.setActions(listOf())
                      service?.updateWidgetState()
                      enterPictureInPictureMode(paramBuilder.build())
@@ -292,7 +306,7 @@ index 79293d8..3de63b2 100644
          } else {
              if (Permissions.canDrawOverlays(this)) {
                  switchingView = true
-@@ -1020,6 +1118,7 @@ open class VideoPlayerActivity : AppCompatActivity(), PlaybackService.Callback,
+@@ -1020,6 +1123,7 @@ open class VideoPlayerActivity : AppCompatActivity(), PlaybackService.Callback,
      }
  
      override fun onDestroy() {
@@ -300,7 +314,7 @@ index 79293d8..3de63b2 100644
          super.onDestroy()
          playlistModel?.run {
              dataset.removeObserver(playlistObserver)
-@@ -1056,7 +1155,10 @@ open class VideoPlayerActivity : AppCompatActivity(), PlaybackService.Callback,
+@@ -1056,7 +1160,10 @@ open class VideoPlayerActivity : AppCompatActivity(), PlaybackService.Callback,
  
              initUI()
  
@@ -312,7 +326,7 @@ index 79293d8..3de63b2 100644
          }
      }
  
-@@ -1091,7 +1193,9 @@ open class VideoPlayerActivity : AppCompatActivity(), PlaybackService.Callback,
+@@ -1091,7 +1198,9 @@ open class VideoPlayerActivity : AppCompatActivity(), PlaybackService.Callback,
              if (!isFinishing) {
                  currentAudioTrack = audioTrack
                  currentSpuTrack = spuTrack
@@ -323,27 +337,55 @@ index 79293d8..3de63b2 100644
              }
  
              if (isMute) mute(false)
-@@ -1202,6 +1306,7 @@ open class VideoPlayerActivity : AppCompatActivity(), PlaybackService.Callback,
+@@ -1202,6 +1311,7 @@ open class VideoPlayerActivity : AppCompatActivity(), PlaybackService.Callback,
  
      open fun exit(resultCode: Int) {
          if (isFinishing) return
-+        if (gostexEndedUri == null) saveGostexPausedPosition()
++        saveGostexPausedPosition()
          val resultIntent = Intent(ACTION_RESULT)
          videoUri?.let { uri ->
              service?.run {
-@@ -1213,6 +1318,11 @@ open class VideoPlayerActivity : AppCompatActivity(), PlaybackService.Callback,
+@@ -1213,6 +1323,7 @@ open class VideoPlayerActivity : AppCompatActivity(), PlaybackService.Callback,
                  resultIntent.putExtra(EXTRA_DURATION, length)
              }
          }
-+        gostexEndedUri?.let { ended ->
-+            resultIntent.putExtra(EXTRA_URI, ended)
-+            resultIntent.putExtra("tv.gostex.extra.PLAYBACK_FINISHED", true)
-+        }
 +        if (gostexEpisodeStep != 0) resultIntent.putExtra("tv.gostex.extra.EPISODE_STEP", gostexEpisodeStep)
          setResult(resultCode, resultIntent)
          finish()
      }
-@@ -1443,6 +1553,7 @@ open class VideoPlayerActivity : AppCompatActivity(), PlaybackService.Callback,
+@@ -1221,6 +1332,31 @@ open class VideoPlayerActivity : AppCompatActivity(), PlaybackService.Callback,
+         exit(RESULT_OK)
+     }
+ 
++    private fun onPlaylistExit(intent: Intent) {
++        if (isFinishing) return
++        val endedUri = intent.getStringExtra(PlaylistManager.GOSTEX_END_URI)
++        val requestedUri = gostexRequestedUri
++        if (endedUri == null || requestedUri == null || gostexSeriesKey() == null) {
++            exitOK()
++            return
++        }
++        // A queued exit for a previous item must not close a newer scoped VIEW.
++        if (endedUri != videoUri?.toString() || (pendingNewView && endedUri != requestedUri)) return
++        val position = intent.getLongExtra(PlaylistManager.GOSTEX_END_POSITION, -1)
++        val duration = intent.getLongExtra(PlaylistManager.GOSTEX_END_DURATION, -1)
++        if (endedUri != requestedUri || gostexEpisodeStep != 0 || position < 0 || duration < 0) {
++            exitOK()
++            return
++        }
++        gostexProgressKey()?.let { gostexProgress.edit().remove(it).apply() }
++        setResult(RESULT_OK, Intent(ACTION_RESULT)
++            .putExtra(EXTRA_URI, requestedUri)
++            .putExtra(EXTRA_POSITION, position)
++            .putExtra(EXTRA_DURATION, duration)
++            .putExtra("tv.gostex.extra.PLAYBACK_FINISHED", true))
++        finish()
++    }
++
+     override fun onTrackballEvent(event: MotionEvent): Boolean {
+         if (isLoading) return false
+         overlayDelegate.showOverlay()
+@@ -1443,6 +1579,7 @@ open class VideoPlayerActivity : AppCompatActivity(), PlaybackService.Callback,
      }
  
      override fun next() {
@@ -351,7 +393,7 @@ index 79293d8..3de63b2 100644
          if (service?.hasNext() == true) {
              service?.next()
              overlayDelegate.showInfo(getString(R.string.next), 1000)
-@@ -1451,6 +1562,7 @@ open class VideoPlayerActivity : AppCompatActivity(), PlaybackService.Callback,
+@@ -1451,6 +1588,7 @@ open class VideoPlayerActivity : AppCompatActivity(), PlaybackService.Callback,
      }
  
      override fun previous() {
@@ -359,7 +401,7 @@ index 79293d8..3de63b2 100644
          service?.let { service ->
              service.previous(false)
              overlayDelegate.showInfo(getString(R.string.previous), 1000)
-@@ -1578,14 +1690,26 @@ open class VideoPlayerActivity : AppCompatActivity(), PlaybackService.Callback,
+@@ -1578,8 +1716,13 @@ open class VideoPlayerActivity : AppCompatActivity(), PlaybackService.Callback,
          service?.let { service ->
              when (event.type) {
                  MediaPlayer.Event.Playing -> onPlaying()
@@ -371,23 +413,10 @@ index 79293d8..3de63b2 100644
                  MediaPlayer.Event.Opening -> {
 +                    gostexTrackGuard.newMedia()
 +                    handler.removeCallbacks(gostexTrackRestore)
-+                    gostexEndedUri = null
                      forcedTime = -1
                      if (!subtitlesExtraPath.isNullOrEmpty()) {
                          service.addSubtitleTrack(subtitlesExtraPath!!, true)
-                         subtitlesExtraPath = null
-                     }
-                 }
-+                MediaPlayer.Event.EndReached -> {
-+                    if (gostexSeriesKey() != null) {
-+                        gostexEndedUri = videoUri?.toString()
-+                        gostexProgressKey()?.let { gostexProgress.edit().remove(it).apply() }
-+                    }
-+                }
-                 MediaPlayer.Event.Vout -> {
-                     updateNavStatus()
-                     if (event.voutCount > 0)
-@@ -1596,6 +1720,7 @@ open class VideoPlayerActivity : AppCompatActivity(), PlaybackService.Callback,
+@@ -1596,6 +1739,7 @@ open class VideoPlayerActivity : AppCompatActivity(), PlaybackService.Callback,
                  MediaPlayer.Event.ESAdded -> {
                      if (menuIdx == -1) {
                          val mw = service.currentMediaWrapper ?: return
@@ -395,7 +424,7 @@ index 79293d8..3de63b2 100644
                          if (event.esChangedType == IMedia.Track.Type.Audio) {
                              lifecycleScope.launch(Dispatchers.IO) {
                                  val media = medialibrary.findMedia(mw)
-@@ -1620,8 +1745,13 @@ open class VideoPlayerActivity : AppCompatActivity(), PlaybackService.Callback,
+@@ -1620,8 +1764,13 @@ open class VideoPlayerActivity : AppCompatActivity(), PlaybackService.Callback,
                                      "0" -> preferredTrack
                                      else -> savedTrack
                                  }
@@ -411,7 +440,7 @@ index 79293d8..3de63b2 100644
                              }
                          } else if (event.esChangedType == IMedia.Track.Type.Text) {
                              lifecycleScope.launch(Dispatchers.IO) {
-@@ -1646,14 +1776,23 @@ open class VideoPlayerActivity : AppCompatActivity(), PlaybackService.Callback,
+@@ -1646,14 +1795,23 @@ open class VideoPlayerActivity : AppCompatActivity(), PlaybackService.Callback,
                                      "0" -> preferredTrack
                                      else -> savedTrack
                                  }
@@ -443,7 +472,7 @@ index 79293d8..3de63b2 100644
                                  }
                              }
                          }
-@@ -1719,9 +1858,10 @@ open class VideoPlayerActivity : AppCompatActivity(), PlaybackService.Callback,
+@@ -1719,9 +1877,10 @@ open class VideoPlayerActivity : AppCompatActivity(), PlaybackService.Callback,
      }
  
      private fun onPlaying() {
@@ -455,7 +484,7 @@ index 79293d8..3de63b2 100644
          setPlaybackParameters()
          stopLoading()
          overlayDelegate.updateOverlayPausePlay()
-@@ -2223,8 +2363,14 @@ open class VideoPlayerActivity : AppCompatActivity(), PlaybackService.Callback,
+@@ -2223,8 +2382,14 @@ open class VideoPlayerActivity : AppCompatActivity(), PlaybackService.Callback,
                  if (intent.hasExtra(PLAY_EXTRA_ITEM_TITLE))
                      itemTitle = extras.getString(PLAY_EXTRA_ITEM_TITLE)
              }
@@ -471,7 +500,7 @@ index 79293d8..3de63b2 100644
  
              var openedMedia: MediaWrapper? = null
              val resumePlaylist = service.isValidIndex(positionInPlaylist)
-@@ -2256,7 +2402,7 @@ open class VideoPlayerActivity : AppCompatActivity(), PlaybackService.Callback,
+@@ -2256,7 +2421,7 @@ open class VideoPlayerActivity : AppCompatActivity(), PlaybackService.Callback,
  
                          lastAudioTrack = media.audioTrack.toString()
                          lastSpuTrack = media.spuTrack.toString()
@@ -519,8 +548,181 @@ index 8de5429..02b751b 100644
 -}
 \ No newline at end of file
 +}
+diff --git a/application/vlc-android/src/org/videolan/vlc/media/PlaylistManager.kt b/application/vlc-android/src/org/videolan/vlc/media/PlaylistManager.kt
+index b65ff7f..99cc325 100644
+--- a/application/vlc-android/src/org/videolan/vlc/media/PlaylistManager.kt
++++ b/application/vlc-android/src/org/videolan/vlc/media/PlaylistManager.kt
+@@ -113,6 +113,9 @@ class PlaylistManager(val service: PlaybackService) : MediaWrapperList.EventList
+     override val coroutineContext = Dispatchers.Main.immediate + SupervisorJob()
+ 
+     companion object {
++        internal const val GOSTEX_END_URI = "tv.gostex.internal.END_URI"
++        internal const val GOSTEX_END_POSITION = "tv.gostex.internal.END_POSITION"
++        internal const val GOSTEX_END_DURATION = "tv.gostex.internal.END_DURATION"
+         val showAudioPlayer = MutableLiveData<Boolean>().apply { value = false }
+         val currentPlayedMedia = MutableLiveData<MediaWrapper?>().apply { value = null }
+         val playingState = MutableLiveData<Boolean>().apply { value = false }
+@@ -365,7 +368,9 @@ class PlaylistManager(val service: PlaybackService) : MediaWrapperList.EventList
+     }
+ 
+     @MainThread
+-    fun next(force : Boolean = false) {
++    fun next(force : Boolean = false) = next(force, null)
++
++    private fun next(force: Boolean, naturalExit: Intent?) {
+         mediaList.getMedia(currentIndex)?.let {
+             if (it.type == MediaWrapper.TYPE_VIDEO || it.isPodcast) saveMediaMeta()
+         }
+@@ -375,7 +380,7 @@ class PlaylistManager(val service: PlaybackService) : MediaWrapperList.EventList
+             currentIndex = nextIndex
+             if (size == 0 || currentIndex < 0 || currentIndex >= size) {
+                 Log.w(TAG, "Warning: invalid next index, aborted !")
+-                stop()
++                stopWithExit(false, false, naturalExit ?: Intent(EXIT_PLAYER))
+                 return
+             }
+             videoBackground = videoBackground || (!player.isVideoPlaying() && player.canSwitchToVideo())
+@@ -389,7 +394,10 @@ class PlaylistManager(val service: PlaybackService) : MediaWrapperList.EventList
+         if (isPlaying) PlaybackService.loadLastAudio(service)
+     }
+ 
+-    fun stop(systemExit: Boolean = false, video: Boolean = false) {
++    fun stop(systemExit: Boolean = false, video: Boolean = false) =
++        stopWithExit(systemExit, video, Intent(EXIT_PLAYER))
++
++    private fun stopWithExit(systemExit: Boolean, video: Boolean, exit: Intent) {
+         clearABRepeat()
+         if (stopAfter != -1) Settings.getInstance(AppContextProvider.appContext).putSingle(AUDIO_STOP_AFTER, stopAfter)
+         stopAfter = -1
+@@ -414,7 +422,7 @@ class PlaylistManager(val service: PlaybackService) : MediaWrapperList.EventList
+         showAudioPlayer.value = false
+         service.onPlaybackStopped(systemExit)
+         //Close video player if started
+-        LocalBroadcastManager.getInstance(ctx).sendBroadcast(Intent(EXIT_PLAYER))
++        LocalBroadcastManager.getInstance(ctx).sendBroadcast(exit)
+         if (systemExit) launch(start = CoroutineStart.UNDISPATCHED) {
+             job?.join()
+             cancel()
+@@ -879,15 +887,17 @@ class PlaylistManager(val service: PlaybackService) : MediaWrapperList.EventList
+         addUpdateActor.trySend(Unit)
+     }
+ 
+-    private suspend fun determinePrevAndNextIndices(expand: Boolean = false) {
++    private suspend fun determinePrevAndNextIndices(expand: Boolean = false, stillCurrent: () -> Boolean = { true }): Int? {
+         val media = getCurrentMedia()
+-        if (expand && media !== null) {
++        val expandedIndex = if (expand && media !== null) {
+             expanding = true
+-            nextIndex = expand(media.type == MediaWrapper.TYPE_STREAM, media.hasFlag(MediaWrapper.MEDIA_NO_PARSE))
+-            expanding = false
+-        } else {
+-            nextIndex = -1
+-        }
++            try {
++                expand(media.type == MediaWrapper.TYPE_STREAM, media.hasFlag(MediaWrapper.MEDIA_NO_PARSE), stillCurrent)
++            } finally {
++                expanding = false
++            } ?: return null
++        } else -1
++        nextIndex = expandedIndex
+         prevIndex = -1
+ 
+         if (nextIndex == -1) {
+@@ -912,7 +922,7 @@ class PlaylistManager(val service: PlaybackService) : MediaWrapperList.EventList
+                 if (previous.size + 1 == size) {
+                     if (repeating.value == PlaybackStateCompat.REPEAT_MODE_NONE) {
+                         nextIndex = -1
+-                        return
++                        return expandedIndex
+                     } else {
+                         previous.clear()
+                     }
+@@ -931,6 +941,7 @@ class PlaylistManager(val service: PlaybackService) : MediaWrapperList.EventList
+                 }
+             }
+         }
++        return expandedIndex
+     }
+ 
+     fun previousTotalTime(): Long {
+@@ -957,16 +968,20 @@ class PlaylistManager(val service: PlaybackService) : MediaWrapperList.EventList
+ 
+     /**
+      * Expand the current media.
+-     * @return the index of the media was expanded, and -1 if no media was expanded
++     * @return the expanded index, -1 for no subitems, or null if playback changed while awaiting expansion.
+      */
+     @MainThread
+-    private suspend fun expand(updateHistory: Boolean, skipNextParsing:Boolean = false): Int {
+-        entryUrl = null
++    private suspend fun expand(updateHistory: Boolean, skipNextParsing: Boolean, stillCurrent: () -> Boolean): Int? {
+         if (BuildConfig.BETA) Log.d(TAG, "expand with values: ", Exception("Call stack"))
+         val index = currentIndex
+         val expandedMedia = getCurrentMedia()
+         val stream = expandedMedia?.type == MediaWrapper.TYPE_STREAM
+         val ml = player.expand()
++        if (!stillCurrent()) {
++            ml?.release()
++            return null
++        }
++        entryUrl = null
+         var ret = -1
+ 
+         if (ml != null && ml.count > 0) {
+@@ -1231,10 +1246,20 @@ class PlaylistManager(val service: PlaybackService) : MediaWrapperList.EventList
+                     playingState.value = true
+                 }
+                 MediaPlayer.Event.EndReached -> {
++                    // stop() resets player progress before EXIT_PLAYER reaches the activity.
++                    val endedMedia = getCurrentMedia() ?: return
++                    val endedUri = endedMedia.uri.toString()
++                    val endedIndex = currentIndex
++                    val endedPlayer = player.mediaplayer
++                    val endedSingleItem = mediaList.size() == 1
++                    val finalPosition = player.getCurrentTime()
++                    val finalDuration = player.getLength()
++                    fun stillEndedMedia() = currentIndex == endedIndex && player.mediaplayer === endedPlayer &&
++                        getCurrentMedia() === endedMedia && endedMedia.uri.toString() == endedUri
+                     clearABRepeat()
+-                    getCurrentMedia()?.addFlags(MediaWrapper.MEDIA_FROM_START)
++                    endedMedia.addFlags(MediaWrapper.MEDIA_FROM_START)
+                     if (currentIndex != nextIndex) {
+-                        endReachedFor = getCurrentMedia()?.uri.toString()
++                        endReachedFor = endedUri
+                         saveMediaMeta(true)
+                         if (isBenchmark) player.setPreviousStats()
+                         if (nextIndex == -1) savePosition(reset = true)
+@@ -1245,14 +1270,21 @@ class PlaylistManager(val service: PlaybackService) : MediaWrapperList.EventList
+                         stop()
+                     } else {
+                         if (isBenchmark) player.setCurrentStats()
+-                        determinePrevAndNextIndices(true)
+-                        if (!hasNext()) getCurrentMedia()?.let {
+-                            if (AndroidDevices.isAndroidTv && AndroidUtil.isOOrLater && !isAudioList()) {
+-                                setResumeProgram(service.applicationContext, it)
+-                                updateNextProgramAfterThumbnailGeneration(service, service.applicationContext, it)
+-                            }
++                        val expandedIndex = determinePrevAndNextIndices(true, ::stillEndedMedia) ?: return
++                        if (currentIndex != endedIndex || player.mediaplayer !== endedPlayer ||
++                            (expandedIndex == -1 && !stillEndedMedia())) return
++                        if (!hasNext() && AndroidDevices.isAndroidTv && AndroidUtil.isOOrLater && !isAudioList()) {
++                            setResumeProgram(service.applicationContext, endedMedia)
++                            if (!stillEndedMedia()) return
++                            updateNextProgramAfterThumbnailGeneration(service, service.applicationContext, endedMedia)
+                         }
+-                        next()
++                        val naturalExit = if (endedSingleItem && mediaList.size() == 1 && !hasNext() && expandedIndex == -1) {
++                            Intent(EXIT_PLAYER)
++                                .putExtra(GOSTEX_END_URI, endedUri)
++                                .putExtra(GOSTEX_END_POSITION, finalPosition)
++                                .putExtra(GOSTEX_END_DURATION, finalDuration)
++                        } else null
++                        next(false, naturalExit)
+                     }
+                 }
+                 MediaPlayer.Event.EncounteredError -> {
 diff --git a/build.gradle b/build.gradle
-index f0add6a..ee216b1 100644
+index f0add6a..4bfecb1 100644
 --- a/build.gradle
 +++ b/build.gradle
 @@ -60,10 +60,10 @@ allprojects {
@@ -530,10 +732,10 @@ index f0add6a..ee216b1 100644
 -    appId = "org.videolan.vlc"
 -    versionCode = 3070200
 +    appId = "tv.gostex.vlc"
-+    versionCode = 3070210
++    versionCode = 3070220
      vlcMajorVersion = project.hasProperty('forceVlc4') && project.getProperty('forceVlc4') ? 4 : 3
 -    versionName = vlcMajorVersion == 3 ? '3.7.2' : '4.0.0-preview - ' + versionCode
-+    versionName = vlcMajorVersion == 3 ? '3.7.2-gostex.2' : '4.0.0-preview - ' + versionCode
++    versionName = vlcMajorVersion == 3 ? '3.7.2-gostex.3' : '4.0.0-preview - ' + versionCode
      remoteAccessVersion = '0.24.0'
      libvlcVersion = vlcMajorVersion == 3 ? '3.7.7' :'4.0.0-eap29'
      medialibraryVersion = (vlcMajorVersion == 3 ? '0.13.24' : '0.13.22-vlc4')

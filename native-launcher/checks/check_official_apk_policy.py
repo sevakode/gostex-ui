@@ -9,6 +9,21 @@ candidates += list((Path.home() / ".gradle/caches/modules-2/files-2.1/org.json/j
 jsonjar = next(p for p in candidates if not p.name.endswith(("-sources.jar", "-javadoc.jar")))
 base = ROOT / "native-launcher/app/src/main/java/tv/orbit/shield"
 
+
+# A second press in the VLC menu cancels the action while Android still owns the result.
+vlc_setting = (base / "VlcGostexInstall.kt").read_text()
+assert "permission -> installer.abandonPermission(pkg)" in vlc_setting
+installer = (base / "EmulatorInstall.kt").read_text()
+abandon = installer.split("fun abandonPermission(pkg: String)", 1)[1].split("private fun showMessage", 1)[0]
+assert "permissionAbandoned = true" in abandon
+assert "pendingPermissionPackage = null" not in abandon and "finishPermission(" not in abandon
+permission_result = installer.split("private val permissionLauncher", 1)[1].split("private val apkLauncher", 1)[0]
+assert "if (permissionAbandoned)" in permission_result and "} else finishPermission(pkg)" in permission_result
+abandoned_result = permission_result.split("} else finishPermission(pkg)", 1)[0]
+assert "pendingPermissionPackage = null" in abandoned_result and "download(" not in abandoned_result
+assert "downloadJob != null || pendingPermissionPackage != null || installingPackage != null" in installer
+print("PASS: VLC menu cancels an outstanding grant without consuming the Android result slot")
+
 packages = r'''package android.content.pm
 class Signature(private val bytes:ByteArray) { fun toByteArray()=bytes }
 class SigningInfo(val apkContentsSigners:Array<Signature>)

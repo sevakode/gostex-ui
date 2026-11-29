@@ -53,7 +53,7 @@ import androidx.lifecycle.withResumed
         when {
             downloading -> installer.cancelDownload(pkg)
             installing -> { activity.notice = activity.getString(R.string.app_install_confirm) }
-            permission -> installer.finishPermission(pkg)
+            permission -> installer.abandonPermission(pkg)
             status == OfficialEmulatorApk.InstallStatus.UNTRUSTED -> { activity.notice = activity.getString(R.string.vlc_install_conflict) }
             status == OfficialEmulatorApk.InstallStatus.CURRENT -> {
                 val intent = activity.packageManager.getLeanbackLaunchIntentForPackage(pkg)

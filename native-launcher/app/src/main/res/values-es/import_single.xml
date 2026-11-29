@@ -20,6 +20,7 @@
     <string name="import_remove_file">¿Quitar esta fuente de juego?</string>
     <string name="import_file_unavailable">El archivo del juego no está disponible. Selecciónalo de nuevo.</string>
     <string name="import_folder_permission">No se puede acceder a la carpeta. Abre Carpetas en la biblioteca y restaura el acceso.</string>
+    <string name="import_rescan_folder">Volver a escanear esta carpeta</string>
     <string name="import_reconnect_folder">Restaurar acceso a la carpeta</string>
     <string name="import_reconnect_wrong">Elige la misma carpeta en la misma unidad.</string>
     <string name="import_reconnect_stale">Esta fuente ha cambiado. Abre las fuentes de la biblioteca e inténtalo de nuevo.</string>

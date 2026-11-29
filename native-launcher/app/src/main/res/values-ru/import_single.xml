@@ -20,6 +20,7 @@
     <string name="import_remove_file">Убрать эту игру из источников?</string>
     <string name="import_file_unavailable">Файл игры недоступен. Выбери его снова.</string>
     <string name="import_folder_permission">Нет доступа к папке. Откройте «Папки» в библиотеке и восстановите доступ.</string>
+    <string name="import_rescan_folder">Пересканировать эту папку</string>
     <string name="import_reconnect_folder">Восстановить доступ к папке</string>
     <string name="import_reconnect_wrong">Выберите ту же папку на том же накопителе.</string>
     <string name="import_reconnect_stale">Источник изменился. Откройте источники библиотеки и повторите попытку.</string>

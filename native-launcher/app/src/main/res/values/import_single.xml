@@ -20,6 +20,7 @@
     <string name="import_remove_file">Remove this game source?</string>
     <string name="import_file_unavailable">The game file is unavailable. Select it again.</string>
     <string name="import_folder_permission">Folder access is unavailable. Open Folders in the library and restore access.</string>
+    <string name="import_rescan_folder">Scan this folder again</string>
     <string name="import_reconnect_folder">Restore folder access</string>
     <string name="import_reconnect_wrong">Select the same folder on the same storage device.</string>
     <string name="import_reconnect_stale">This source has changed. Open the library sources and try again.</string>

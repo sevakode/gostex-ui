@@ -120,7 +120,8 @@ internal class TorrDownloadService : Service() {
     }
 
     private fun isQueuedForWorker(job: TorrDownloadJob, autoRetry: Boolean): Boolean =
-        job.state == "queued" && (job.error != TORR_WAITING_SERVER || autoRetry)
+        job.state == "queued" && job.id !in TorrDownloadStore.networkHeldRecovery.value &&
+            (job.error != TORR_WAITING_SERVER || autoRetry)
 
     /** The idle worker can wake for a new ready job, a pause, a setting change or the next retry. */
     private fun nextDownload(): TorrDownloadJob? {
@@ -129,7 +130,7 @@ internal class TorrDownloadService : Service() {
             val jobs = TorrDownloadStore.jobs.value
             val autoRetry = TorrDownloadRetryOptions.read(this)
             val deferredIds = deferredRetry.ids()
-            if (deferredIds.isEmpty() && autoRetry) return jobs.firstOrNull { it.state == "queued" }
+            if (deferredIds.isEmpty() && autoRetry) return jobs.firstOrNull { isQueuedForWorker(it, autoRetry) }
             val queued = jobs.filter { it.state == "queued" }
             val waitingIds = queued.filter { it.error == TORR_WAITING_SERVER }.map { it.id }.toSet()
             for (id in deferredIds - waitingIds) {
@@ -187,7 +188,8 @@ internal class TorrDownloadService : Service() {
                     if (!TorrDownloadStore.claimWorker(this, next.id)) {
                         // A prior service instance may still be closing its stream after Pause.
                         // Keep this request alive without spinning until that worker releases it.
-                        if (TorrDownloadStore.jobs.value.any { it.id == next.id && it.state == "queued" }) {
+                        val retryTransient = TorrDownloadRetryOptions.read(this)
+                        if (TorrDownloadStore.jobs.value.any { it.id == next.id && isQueuedForWorker(it, retryTransient) }) {
                             try { Thread.sleep(200) } catch (_: InterruptedException) { Thread.currentThread().interrupt(); break }
                         }
                         continue

@@ -22,7 +22,8 @@ refresh = source.split("fun refreshLibrary(manual:", 1)[1].split("private val pi
 queue = re.search(r"if \(!libraryVisible \|\| scanning \|\| validatingLibraryFile\).*?manualRefreshPending = false",
                   refresh, re.S)
 stop_queue = re.search(r"if \(!validatingLibraryFile\)\s*\{\s*refreshPending = false\s*manualRefreshPending = false\s*\}", stop)
-drain = re.search(r"private fun drainPendingLibraryRefresh\(\) \{[^{}]*(?:\{[^{}]*\}[^{}]*)?\}", source)
+drain = source.split("private fun drainPendingLibraryRefresh()", 1)[1].split("private val picker", 1)[0]
+drain = "private fun drainPendingLibraryRefresh()" + drain.strip()
 assert queue and stop_queue and drain, "Missing production validation gate or pending refresh queue"
 assert re.search(r"finally\s*\{[^{}]*scanning = false\s*drainPendingLibraryRefresh\(\)", refresh)
 assert re.search(r"launch\(start = CoroutineStart\.UNDISPATCHED\)\s*\{\s*validatingLibraryFile = true", validation)
@@ -61,6 +62,13 @@ class RefreshQueue {
  val importRoot = Job()
  var isDestroyed = false
  val scans = mutableListOf<Boolean>()
+ var pendingLibraryFolderScan: String? = null
+ val folderScans = mutableListOf<String>()
+
+ fun scanSavedLibraryFolder(root: String) {
+  folderScans += root
+  scanning = true
+ }
 
  fun refreshLibrary(manual: Boolean = false) {
   __QUEUE__
@@ -109,14 +117,23 @@ fun checkRefreshQueue() {
  check(rejected.scans == listOf(false))
  println("PASS: rejected file finishes in background and queued refresh runs on resume")
 
+ val targeted = RefreshQueue()
+ targeted.libraryVisible = true
+ targeted.pendingLibraryFolderScan = "selected folder"
+ targeted.finishValidation(imported = false)
+ targeted.finishScan()
+ check(targeted.folderScans == listOf("selected folder") && targeted.scans.isEmpty())
+ println("PASS: explicit saved folder scan drains once without a full refresh")
+
  for (blockDrain in listOf<(RefreshQueue) -> Unit>(
   { it.importRoot.cancel() }, { it.isDestroyed = true }, { PortableMaintenance.running = true }
  )) {
   val canceled = RefreshQueue()
   canceled.resume()
+  canceled.pendingLibraryFolderScan = "selected folder"
   blockDrain(canceled)
   canceled.finishValidation(imported = false)
-  check(canceled.scans.isEmpty())
+  check(canceled.scans.isEmpty() && canceled.folderScans.isEmpty())
   PortableMaintenance.running = false
  }
  println("PASS: canceled scope, destroyed activity and maintenance block queued refresh")
@@ -131,7 +148,7 @@ fun main() {
 '''
 CHECKS = CHECKS.replace("__PRODUCTION_POLICY__", policy.group(1))
 CHECKS = CHECKS.replace("__QUEUE__", queue.group(0)).replace("__STOP_QUEUE__", stop_queue.group(0))
-CHECKS = CHECKS.replace("__DRAIN__", drain.group(0))
+CHECKS = CHECKS.replace("__DRAIN__", drain)
 runtime = os.pathsep.join(map(str, [COMPILER[1], COMPILER[4]]))
 report = {"policy": policy.group(1), "sourceSha256": hashlib.sha256(MAIN.read_bytes()).hexdigest(), "scope": __doc__}
 with tempfile.TemporaryDirectory(prefix="gostex-library-cancel-") as directory:

@@ -12,6 +12,26 @@ internal fun libraryRootSnapshot(root: String, scanned: List<Game>?, previous: L
 internal fun portableRootSnapshot(root: String, platform: String, previous: List<Game>): List<Game> =
     previous.filter { it.tree == root && it.platform == platform }
 
+/** Replace only the chosen source. Other grants keep their cards and document ownership. */
+internal fun replaceLibraryRootSnapshot(root: String, platform: String, scanned: List<Game>, previous: List<Game>): List<Game> {
+    fun selected(game: Game) = game.tree == root && game.platform == platform
+    val other = previous.filterNot(::selected)
+    val occupiedFiles = other.asSequence().filter { it.platform == platform }
+        .flatMap { it.files.asSequence().map(::libraryFileKey) }.toHashSet()
+    val occupiedIds = other.mapTo(mutableSetOf()) { it.id }
+    val replacement = mergeImportedVariants(scanned.mapNotNull { game ->
+        check(selected(game))
+        val uniqueFiles = game.files.filter { libraryFileKey(it) !in occupiedFiles }
+        game.copy(files = uniqueFiles).takeIf { uniqueFiles.isNotEmpty() }
+    }).map { game ->
+        val qualified = if (game.id in occupiedIds) game.copy(id = rootQualifiedGameId(game.id, root)) else game
+        check(occupiedIds.add(qualified.id))
+        qualified
+    }
+    val first = previous.indexOfFirst(::selected).takeIf { it >= 0 } ?: previous.size
+    return other.take(first) + replacement + other.drop(first)
+}
+
 /** Normalize only the SAF root identity; a document ID remains opaque and case-sensitive. */
 private fun libraryRootKey(root: String): String = runCatching {
     if (!root.startsWith("content:")) "com.android.externalstorage.documents|$root"

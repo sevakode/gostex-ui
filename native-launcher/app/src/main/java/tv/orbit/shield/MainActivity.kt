@@ -914,11 +914,16 @@ class MainActivity : ComponentActivity() {
         torrDownloadFolder = getSharedPreferences("orbit", MODE_PRIVATE).getString("downloads.folder", "").orEmpty()
         // A translucent activity can pause the launcher without stopping it.
         // Mounted-media observation and explicit refresh requests stay active in that case.
-        val returnedFromStop = !libraryVisible
+        val returningToFolderScan = pendingLibraryReconnectForScan || skipLibraryResumeRefresh || pendingLibraryFolderScan != null
+        val returnedFromStop = !libraryVisible && !returningToFolderScan
         libraryVisible = true
         watchMountedMedia()
         resumeVersion++
         if (returnedFromStop) refreshLibrary()
+        else if (returningToFolderScan) {
+            skipLibraryResumeRefresh = false
+            drainPendingLibraryRefresh()
+        }
         startCoverSync()
     }
     override fun onPostResume() {
@@ -927,21 +932,34 @@ class MainActivity : ComponentActivity() {
     }
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) resumeInterruptedDownloads()
+        if (hasFocus) resumeInterruptedDownloads() else cancelRecoveredDownloadStart()
+    }
+    private fun cancelRecoveredDownloadStart() {
+        recoveredDownloadStart?.cancel()
+        recoveredDownloadStart = null
     }
     private fun resumeInterruptedDownloads() {
         if (recoveredDownloadsHandled || recoveredDownloadStart?.isActive == true || !canResumeDownloads()) return
         recoveredDownloadStart = importScope.launch {
             if (!TorrDownloadStartup.prepare(applicationContext) || !canResumeDownloads()) return@launch
-            recoveredDownloadsHandled = true
-            runCatching { TorrDownloadActions.startRecovered(this@MainActivity) }
-                .onFailure { torrDownloadMessage = getString(R.string.torr_download_failed) }
+            try {
+                recoveredDownloadsHandled = TorrDownloadActions.startRecovered(this@MainActivity, ::canResumeDownloads)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                recoveredDownloadsHandled = true
+                torrDownloadMessage = getString(R.string.torr_download_failed)
+            }
         }
     }
     private fun canResumeDownloads(): Boolean = !isFinishing && !isDestroyed && hasWindowFocus() &&
         PortableRestoreStartup.ready && !PortableMaintenance.running &&
         lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
-    override fun onPause() { AndroidDiagnostics.event("launcher.pause"); super.onPause() }
+    override fun onPause() {
+        cancelRecoveredDownloadStart()
+        AndroidDiagnostics.event("launcher.pause")
+        super.onPause()
+    }
     override fun onStop() {
         gameArchive.stop()
         torrentPlaybackDialog?.dismiss()
@@ -1327,6 +1345,8 @@ class MainActivity : ComponentActivity() {
         }
     }
     private var pendingLibraryReconnect: LibraryImport.Root? = null
+    private var pendingLibraryReconnectForScan = false
+    private var skipLibraryResumeRefresh = false
     private fun canReconnectLibraryFolder(root: LibraryImport.Root): Boolean =
         (root.source == LibrarySource.FILES || root.source == LibrarySource.AZAHAR_INSTALLED) &&
             TorrDownloadFolderAccess.identity(root.uri) != null
@@ -1335,7 +1355,10 @@ class MainActivity : ComponentActivity() {
         "library-folder-reconnect", this, ActivityResultContracts.OpenDocumentTree(),
     ) { selected ->
         val root = pendingLibraryReconnect
+        val rescan = pendingLibraryReconnectForScan
         pendingLibraryReconnect = null
+        pendingLibraryReconnectForScan = false
+        if (rescan && !libraryVisible) skipLibraryResumeRefresh = true
         if (root == null || selected == null || PortableMaintenance.running || !PortableRestoreStartup.ready) return@register
         val roots = rootsOrNotify() ?: return@register
         if (root !in roots) {
@@ -1353,19 +1376,21 @@ class MainActivity : ComponentActivity() {
                 it.isReadPermission && TorrDownloadFolderAccess.identity(it.uri.toString()) == expected
             })
             notice = getString(R.string.import_reconnect_done)
-            refreshLibrary()
+            if (rescan) requestLibraryFolderScan(root) else refreshLibrary()
         } catch (_: Exception) { showLibraryReconnectFailure(R.string.import_reconnect_failed) }
     }
 
-    private fun reconnectLibraryFolder(root: LibraryImport.Root) {
+    private fun reconnectLibraryFolder(root: LibraryImport.Root, rescan: Boolean = false) {
         if (pendingLibraryReconnect != null || PortableMaintenance.running || !canReconnectLibraryFolder(root)) return
         val roots = rootsOrNotify() ?: return
         if (root !in roots) { notice = getString(R.string.import_reconnect_stale); return }
         val tree = Uri.parse(root.uri)
         val initial = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
         pendingLibraryReconnect = root
+        pendingLibraryReconnectForScan = rescan
         if (!launchDocumentPicker(Intent.ACTION_OPEN_DOCUMENT_TREE) { libraryReconnectPicker.launch(initial) }) {
             pendingLibraryReconnect = null
+            pendingLibraryReconnectForScan = false
         }
     }
 
@@ -1378,6 +1403,7 @@ class MainActivity : ComponentActivity() {
         val root = LibraryImport.Root(platform, uri, source)
         if (source.value == sourceValue && PlatformRegistry.find(platform) != null && canReconnectLibraryFolder(root)) {
             pendingLibraryReconnect = root
+            pendingLibraryReconnectForScan = request.getBoolean("rescan")
         }
     }
 
@@ -1387,6 +1413,7 @@ class MainActivity : ComponentActivity() {
                 putString("platform", root.platform)
                 putString("uri", root.uri)
                 putString("source", root.source.value)
+                putBoolean("rescan", pendingLibraryReconnectForScan)
             })
         }
     }
@@ -1410,6 +1437,68 @@ class MainActivity : ComponentActivity() {
             .show()
     }
 
+    private var pendingLibraryFolderScan: LibraryImport.Root? = null
+
+    private fun requestLibraryFolderScan(root: LibraryImport.Root) {
+        if (!canReconnectLibraryFolder(root) || PortableMaintenance.running) return
+        pendingLibraryFolderScan = root
+        drainPendingLibraryRefresh()
+    }
+
+    private fun offerLibraryFolderReconnect(root: LibraryImport.Root) {
+        android.app.AlertDialog.Builder(this).setTitle(R.string.import_reconnect_folder)
+            .setMessage(R.string.import_folder_permission)
+            .setPositiveButton(R.string.import_reconnect_folder) { _, _ -> reconnectLibraryFolder(root, rescan = true) }
+            .setNegativeButton(R.string.cancel, null).show()
+    }
+
+    private fun scanSavedLibraryFolder(root: LibraryImport.Root) {
+        val roots = rootsOrNotify() ?: return
+        if (root !in roots) {
+            showLibraryReconnectFailure(R.string.import_reconnect_stale)
+            return
+        }
+        val identity = TorrDownloadFolderAccess.identity(root.uri)
+        val canRead = runCatching { contentResolver.persistedUriPermissions.any {
+            identity != null && it.isReadPermission && TorrDownloadFolderAccess.identity(it.uri.toString()) == identity
+        } }.getOrDefault(false)
+        if (!canRead) {
+            offerLibraryFolderReconnect(root)
+            return
+        }
+        val catalog = bundled
+        scanning = true
+        importJob = importScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                val (games, summary) = withContext(Dispatchers.IO) {
+                    val previous = LibraryImport.read(this@MainActivity)
+                    val warnings = ImportWarnings()
+                    val scanned = LibraryImport.scan(this@MainActivity, root, catalog, previousSnapshot = previous) { warning ->
+                        warnings.add { warning }
+                    }
+                    val games = replaceLibraryRootSnapshot(root.uri, root.platform, scanned, previous)
+                    val (visible, omitted) = warnings.snapshot()
+                    val messages = if (omitted > 0) visible + getString(R.string.import_warnings_more, omitted) else visible
+                    val summary = summarizeGameImport(root.platform, scanned, previous, games, messages)
+                    currentCoroutineContext().ensureActive()
+                    check(root in LibraryImport.roots(this@MainActivity)) { getString(R.string.import_reconnect_stale) }
+                    LibraryImport.write(this@MainActivity, games)
+                    games to summary
+                }
+                library = games
+                gameImportSummary = summary
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: SecurityException) { offerLibraryFolderReconnect(root) }
+            catch (e: Exception) {
+                gameImportSummary = GameImportSummary(root.platform, 0, 0, true,
+                    listOf(getString(R.string.refresh_error, e.localizedMessage.orEmpty())))
+            } finally {
+                scanning = false
+                drainPendingLibraryRefresh()
+            }
+        }
+    }
+
     fun manageFolders() {
         val roots = rootsOrNotify() ?: return
         if (roots.isEmpty()) { notice = getString(R.string.add_folder_hint); return }
@@ -1422,9 +1511,13 @@ class MainActivity : ComponentActivity() {
         android.app.AlertDialog.Builder(this).setTitle(R.string.import_sources_title).setItems(names) { _, index ->
             val root = roots[index]
             if (canReconnectLibraryFolder(root)) {
-                val actions = arrayOf(getString(R.string.import_reconnect_folder), getString(R.string.remove))
+                val actions = arrayOf(getString(R.string.import_rescan_folder), getString(R.string.import_reconnect_folder), getString(R.string.remove))
                 android.app.AlertDialog.Builder(this).setTitle(names[index]).setItems(actions) { _, action ->
-                    if (action == 0) reconnectLibraryFolder(root) else confirmRemoveLibrarySource(root)
+                    when (action) {
+                        0 -> requestLibraryFolderScan(root)
+                        1 -> reconnectLibraryFolder(root)
+                        else -> confirmRemoveLibrarySource(root)
+                    }
                 }.setNegativeButton(R.string.cancel, null).show()
             } else confirmRemoveLibrarySource(root)
         }.setNegativeButton(R.string.close, null).show()
@@ -1544,8 +1637,13 @@ class MainActivity : ComponentActivity() {
         }
     }
     private fun drainPendingLibraryRefresh() {
-        if (refreshPending && libraryVisible && !scanning && !validatingLibraryFile &&
-            importRoot.isActive && !isDestroyed && !PortableMaintenance.running) refreshLibrary()
+        if (!libraryVisible || scanning || validatingLibraryFile ||
+            !importRoot.isActive || isDestroyed || PortableMaintenance.running) return
+        val root = pendingLibraryFolderScan
+        if (root != null) {
+            pendingLibraryFolderScan = null
+            scanSavedLibraryFolder(root)
+        } else if (refreshPending) refreshLibrary()
     }
     private val picker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (PortableMaintenance.running) return@registerForActivityResult

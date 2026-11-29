@@ -51,6 +51,9 @@ internal object TorrDownloadStore {
     private var initialized = false
     private var recovered = false
     private var recoveredQueue = emptySet<String>()
+    private val manuallyQueuedBeforeRecovery = mutableSetOf<String>()
+    private val mutableNetworkHeld = MutableStateFlow<Set<String>>(emptySet())
+    val networkHeldRecovery: StateFlow<Set<String>> = mutableNetworkHeld
     private val removingTorrents = mutableSetOf<TorrentKey>()
     private val activeJobs = mutableSetOf<String>()
     private val discardingJobs = mutableSetOf<String>()
@@ -58,7 +61,8 @@ internal object TorrDownloadStore {
 
     @Synchronized fun claimWorker(context: Context, id: String): Boolean {
         init(context)
-        if (mutable.value.none { it.id == id && it.state == "queued" } || id in activeJobs || id in discardingJobs) return false
+        if (id in mutableNetworkHeld.value || mutable.value.none { it.id == id && it.state == "queued" } ||
+            id in activeJobs || id in discardingJobs) return false
         activeJobs += id
         return true
     }
@@ -138,7 +142,7 @@ internal object TorrDownloadStore {
         val retryTransient = TorrDownloadRetryOptions.read(context)
         val ready = mutableSetOf<String>()
         val restored = mutable.value.map { job ->
-            if (job.id in activeJobs) return@map job
+            if (job.id in activeJobs || job.id in manuallyQueuedBeforeRecovery) return@map job
             when (job.state) {
                 "running", "queued" -> {
                     val waitingForServer = job.error == TORR_WAITING_SERVER
@@ -153,6 +157,8 @@ internal object TorrDownloadStore {
         }
         persist(restored)
         recoveredQueue = ready
+        if (TorrDownloadResumeOptions.unmeteredOnly(context)) holdRecoveryForNetwork()
+        manuallyQueuedBeforeRecovery.clear()
         recovered = true
     }
 
@@ -168,7 +174,19 @@ internal object TorrDownloadStore {
         if (recoveredQueue.isEmpty()) return emptyList()
         val queued = mutable.value.filter { it.id in recoveredQueue && canStartRecovered(it) }.map { it.id }
         recoveredQueue = emptySet()
+        mutableNetworkHeld.value = emptySet()
         return queued
+    }
+
+    @Synchronized fun holdRecoveryForNetwork() {
+        if (recoveredQueue.isEmpty()) return
+        mutableNetworkHeld.value = mutable.value.filter { it.id in recoveredQueue && canStartRecovered(it) }
+            .mapTo(mutableSetOf()) { it.id }
+    }
+
+    @Synchronized fun pausePendingRecovery(context: Context) {
+        pauseRecovered(context, recoveredQueue.toList())
+        takeRecoveredQueue()
     }
 
     @Synchronized fun pauseRecovered(context: Context, ids: List<String>) {
@@ -319,6 +337,13 @@ internal object TorrDownloadStore {
         if (restartId == null) require(selected.none { it.requiresHttpRestart })
         else require(selected.size == 1 && selected[0].id == restartId && selected[0].requiresHttpRestart)
         persist(mutable.value.map { if (it.id in ids) it.copy(state = "queued", error = "") else it })
+        if (!recovered) manuallyQueuedBeforeRecovery += ids
+        // An explicit Resume selects only these jobs, even when recovery is waiting for a network.
+        if (recoveredQueue.isNotEmpty()) {
+            val manual = ids.toSet()
+            recoveredQueue -= manual
+            mutableNetworkHeld.value -= manual
+        }
     }
 
     private fun persist(jobs: List<TorrDownloadJob>) {
@@ -330,5 +355,9 @@ internal object TorrDownloadStore {
         // A failed transaction leaves the observable queue exactly as it was.
         currentJournal.write(previous, jobs)
         mutable.value = jobs
+        val held = mutableNetworkHeld.value
+        if (held.isNotEmpty()) {
+            mutableNetworkHeld.value = jobs.filter { it.state == "queued" && it.id in held }.mapTo(mutableSetOf()) { it.id }
+        }
     }
 }

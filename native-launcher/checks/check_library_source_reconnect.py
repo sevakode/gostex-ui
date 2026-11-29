@@ -10,6 +10,14 @@ activity = (product / "MainActivity.kt").read_text()
 route = activity.split("    private var pendingLibraryReconnect:", 1)[1].split("    private fun confirmRemoveLibrarySource(", 1)[0]
 route = "    private var pendingLibraryReconnect:" + route
 assert "restoreLibraryReconnect(savedInstanceState)" in activity and "saveLibraryReconnect(outState)" in activity
+selected_scan = activity.split("private fun scanSavedLibraryFolder(", 1)[1].split("fun manageFolders()", 1)[0]
+assert "LibraryImport.scan(this@MainActivity, root, catalog, previousSnapshot = previous)" in selected_scan
+assert "replaceLibraryRootSnapshot(root.uri, root.platform, scanned, previous)" in selected_scan
+assert "LegacyCatalogRecovery" not in selected_scan and "refreshLibrary(" not in selected_scan
+resume = activity.split("override fun onResume()", 1)[1].split("override fun onPostResume()", 1)[0]
+assert "pendingLibraryReconnectForScan || skipLibraryResumeRefresh || pendingLibraryFolderScan != null" in resume
+assert "val returnedFromStop = !libraryVisible && !returningToFolderScan" in resume
+scan_route = "private fun scanSavedLibraryFolder(" + selected_scan.replace("this@MainActivity", "this@Screen")
 
 sources = {
     "Uri.kt": r'''package android.net
@@ -54,6 +62,8 @@ class Bundle {
     fun getBundle(key: String) = stored[key] as? Bundle
     fun putString(key: String, value: String) { stored[key] = value }
     fun getString(key: String) = stored[key] as? String
+    fun putBoolean(key: String, value: Boolean) { stored[key] = value }
+    fun getBoolean(key: String) = stored[key] as? Boolean ?: false
 }
 ''',
     "Documents.kt": '''package android.provider
@@ -66,12 +76,33 @@ object DocumentsContract {
 ''',
     "Checks.kt": '''package tv.orbit.shield
 import android.content.ContentResolver
+import android.content.Grant
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.provider.DocumentsContract
+import kotlinx.coroutines.*
 
-internal object LibraryImport { data class Root(val platform: String, val uri: String, val source: LibrarySource) }
+internal object LibraryImport {
+    data class Root(val platform: String, val uri: String, val source: LibrarySource)
+    fun roots(screen: Screen): List<Root> = screen.roots
+    fun read(screen: Screen): List<Game> = screen.saved
+    fun scan(screen: Screen, root: Root, bundled: List<Game>, previousSnapshot: List<Game>,
+             onWarning: (String) -> Unit): List<Game> {
+        screen.scanned += root
+        check(previousSnapshot == screen.saved)
+        screen.scanError?.let { throw it }
+        for (warning in screen.scanWarnings) onWarning(warning)
+        return screen.newGames
+    }
+    fun write(screen: Screen, games: List<Game>) { screen.writes++; screen.saved = games }
+}
+internal data class Game(val id: String, val tree: String, val platform: String)
+internal data class GameImportSummary(val platform: String, val available: Int, val added: Int, val failed: Boolean, val warnings: List<String>)
+internal fun replaceLibraryRootSnapshot(root: String, platform: String, scanned: List<Game>, previous: List<Game>) =
+    previous.filterNot { it.tree == root && it.platform == platform } + scanned
+internal fun summarizeGameImport(platform: String, scanned: List<Game>, previous: List<Game>, games: List<Game>, messages: List<String>) =
+    GameImportSummary(platform, scanned.size, scanned.count { it !in previous }, false, messages)
 object PlatformRegistry { fun find(platform: String) = platform.takeIf { it == "SNES" || it == "Nintendo 3DS" } }
 object PortableRestoreStartup { var ready = true }
 object PortableMaintenance { var running = false }
@@ -81,17 +112,34 @@ object R { object string {
     const val import_reconnect_wrong = 2
     const val import_reconnect_done = 3
     const val import_reconnect_failed = 4
+    const val import_warnings_more = 5
+    const val refresh_error = 6
 } }
 
 private const val TREE = "content://drive.example/tree/USB%3ASNES"
 private val original = LibraryImport.Root("SNES", TREE, LibrarySource.FILES)
 private val other = original.copy(uri = "content://drive.example/tree/USB%3AOther")
 
-private class Screen {
+internal class Screen {
     val contentResolver = ContentResolver()
     var roots = listOf(original, other)
     var notice = ""
     var scans = 0
+    var libraryVisible = false
+    val folderScans = mutableListOf<LibraryImport.Root>()
+    val reconnectOffers = mutableListOf<LibraryImport.Root>()
+    val scanned = mutableListOf<LibraryImport.Root>()
+    var saved = listOf(Game("old", original.uri, original.platform), Game("sister", other.uri, other.platform))
+    var newGames = emptyList<Game>()
+    var writes = 0
+    var scanError: Exception? = null
+    var scanWarnings = emptyList<String>()
+    var gameImportSummary: GameImportSummary? = null
+    var library = saved
+    private val bundled = emptyList<Game>()
+    private val importScope = CoroutineScope(Dispatchers.Unconfined)
+    private var importJob: Job? = null
+    var scanning = false
     var available = true
     val launches = mutableListOf<String>()
     private lateinit var result: (Uri?) -> Unit
@@ -103,20 +151,28 @@ private class Screen {
         }
     }
     class Picker(private val onLaunch: (Uri) -> Unit) { fun launch(uri: Uri) = onLaunch(uri) }
-    fun getString(id: Int) = id.toString()
+    fun getString(id: Int, vararg args: Any) = (listOf(id) + args).joinToString(":")
     fun showLibraryReconnectFailure(id: Int) { notice = getString(id) }
     fun rootsOrNotify(): List<LibraryImport.Root>? = roots
     fun refreshLibrary() { scans++ }
+    fun requestLibraryFolderScan(root: LibraryImport.Root) { folderScans += root }
+    fun offerLibraryFolderReconnect(root: LibraryImport.Root) { reconnectOffers += root }
+    fun drainPendingLibraryRefresh() = Unit
+    fun scanNow(root: LibraryImport.Root = original) = runBlocking {
+        scanSavedLibraryFolder(root)
+        importJob?.join()
+    }
     fun launchDocumentPicker(action: String, launch: () -> Unit): Boolean {
         check(action == Intent.ACTION_OPEN_DOCUMENT_TREE)
         if (available) launch()
         return available
     }
-    fun choose(root: LibraryImport.Root = original) = reconnectLibraryFolder(root)
+    fun choose(root: LibraryImport.Root = original, rescan: Boolean = false) = reconnectLibraryFolder(root, rescan)
     fun deliver(uri: String? = TREE) = result(uri?.let(Uri::parse))
     fun save() = Bundle().also(::saveLibraryReconnect)
     fun restore(state: Bundle) = restoreLibraryReconnect(state)
-''' + route + '''
+    fun skipsResumeRefresh() = skipLibraryResumeRefresh
+''' + route + scan_route + '''
 }
 
 fun main() {
@@ -149,6 +205,22 @@ fun main() {
     rotated.deliver()
     check(rotated.contentResolver.takes.size == 1 && rotated.scans == 1)
 
+    val rescan = Screen()
+    rescan.choose(rescan = true)
+    val recreated = Screen()
+    recreated.restore(rescan.save())
+    recreated.deliver()
+    check(recreated.folderScans == listOf(original) && recreated.scans == 0 && recreated.skipsResumeRefresh())
+    recreated.deliver()
+    check(recreated.folderScans == listOf(original) && recreated.contentResolver.takes.size == 1)
+    for (uri in listOf(null, other.uri)) {
+        val refused = Screen()
+        refused.choose(rescan = true)
+        refused.deliver(uri)
+        check(refused.contentResolver.takes.isEmpty() && refused.folderScans.isEmpty() &&
+            refused.scans == 0 && refused.skipsResumeRefresh())
+    }
+
     val changed = Screen()
     changed.choose()
     changed.roots = listOf(original.copy(source = LibrarySource.PORTABLE_SNAPSHOT), other)
@@ -173,7 +245,30 @@ fun main() {
     unavailable.deliver()
     check(unavailable.contentResolver.takes.size == 1 && unavailable.scans == 0)
     check(unavailable.notice == R.string.import_reconnect_failed.toString())
+
+    val exact = Screen()
+    val sister = exact.saved.last()
+    val added = Game("added", original.uri, original.platform)
+    exact.newGames = listOf(added)
+    exact.scanWarnings = listOf("Unsupported disc")
+    exact.contentResolver.persistedUriPermissions += Grant(Uri.parse(TREE), true)
+    exact.scanNow()
+    check(exact.scanned == listOf(original) && exact.scans == 0 && exact.writes == 1 && !exact.scanning)
+    check(exact.saved == listOf(sister, added) && exact.library == exact.saved)
+    check(exact.gameImportSummary == GameImportSummary(original.platform, 1, 1, false, exact.scanWarnings))
+    exact.scanError = java.io.IOException("Source unavailable")
+    exact.scanNow()
+    check(exact.writes == 1 && exact.saved == listOf(sister, added) && exact.gameImportSummary?.failed == true)
+    exact.scanError = SecurityException()
+    exact.scanNow()
+    check(exact.reconnectOffers == listOf(original) && exact.writes == 1)
+    exact.contentResolver.persistedUriPermissions.clear()
+    exact.scanNow()
+    check(exact.reconnectOffers == listOf(original, original) && exact.scanned == List(3) { original })
+    check(exact.saved == listOf(sister, added) && exact.scans == 0 && exact.writes == 1)
     println("PASS library reconnect: exact tree/read grant, cancel, recreation, stale result, duplicate launch and denied grant")
+    println("PASS targeted rescan: restored original root only, wrong folder/Cancel never enqueue a full scan")
+    println("PASS production scan: one read-only root, actual summary, no write after disconnection or lost permission")
 }
 ''',
 }
@@ -182,10 +277,11 @@ with tempfile.TemporaryDirectory(prefix="gostex-library-reconnect-") as director
     folder = Path(directory)
     for filename, source in sources.items():
         (folder / filename).write_text(source)
-    runtime = str(COMPILER[1])
+    runtime = ":".join(map(str, [COMPILER[1], COMPILER[4]]))
     subprocess.run([
         str(JAVA), "-cp", ":".join(map(str, COMPILER)), "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler",
         "-no-stdlib", "-no-reflect", "-classpath", runtime, "-d", str(folder / "classes"),
-        str(product / "TorrDownloadFolderAccess.kt"), str(product / "ThreeDsInstalledLayout.kt"), *map(str, folder.glob("*.kt")),
+        str(product / "TorrDownloadFolderAccess.kt"), str(product / "ThreeDsInstalledLayout.kt"),
+        str(product / "ImportWarnings.kt"), *map(str, folder.glob("*.kt")),
     ], check=True, timeout=60)
     subprocess.run([str(JAVA), "-cp", f"{folder / 'classes'}:{runtime}", "tv.orbit.shield.ChecksKt"], check=True, timeout=15)

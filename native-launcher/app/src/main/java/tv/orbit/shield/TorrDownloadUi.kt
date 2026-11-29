@@ -414,9 +414,10 @@ private fun TorrentDownloads(activity: MainActivity, backend: TorrBackend, initi
         hiddenFinishedState, folderAccessReturnFocusState, folderAccessBusyState, folderAccessRequestState, showFinishedState,
         jobPageState, finishedFocusIdState, finishedTabFocus, needsSiteSession = ::needsSiteSession,
         needsFolderAccess = ::needsFolderAccess)
+    val networkHeldRecovery by TorrDownloadStore.networkHeldRecovery.collectAsStateWithLifecycle()
     val firstJobFocus = remember { FocusRequester() }
     visibleJobs.drop(jobPage * 20).take(20).forEachIndexed { index, job ->
-        TorrDownloadJobRowUi(activity, job, scope, liveProgressState, httpRebindReturnIdState, folderAccessReturnFocusState,
+        TorrDownloadJobRowUi(activity, job, job.id in networkHeldRecovery, scope, liveProgressState, httpRebindReturnIdState, folderAccessReturnFocusState,
             folderAccessFromGameState, folderAccessBusyState, folderAccessRequestState, busyState, discardErrorIdState,
             openingHttpState, if (index == 0) firstJobFocus else null,
             needsSiteSession = ::needsSiteSession, needsFolderAccess = ::needsFolderAccess,
@@ -492,22 +493,28 @@ private fun TorrDownloadOptionsUi(
     })
     val resumePrefs = remember(activity) { activity.getSharedPreferences("orbit", android.content.Context.MODE_PRIVATE) }
     var resumeInterrupted by remember(activity) { mutableStateOf(TorrDownloadResumeOptions.read(activity)) }
+    var unmeteredOnly by remember(activity) { mutableStateOf(TorrDownloadResumeOptions.unmeteredOnly(activity)) }
     var savingResumeOption by remember { mutableStateOf(false) }
     DisposableEffect(activity, resumePrefs) {
+        fun refreshResumeOptions() {
+            resumeInterrupted = TorrDownloadResumeOptions.read(activity)
+            unmeteredOnly = TorrDownloadResumeOptions.unmeteredOnly(activity)
+        }
         val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            if (key == null || key == TorrDownloadResumeOptions.KEY) resumeInterrupted = TorrDownloadResumeOptions.read(activity)
+            if (key == null || key == TorrDownloadResumeOptions.KEY || key == TorrDownloadResumeOptions.UNMETERED_ONLY_KEY) {
+                refreshResumeOptions()
+            }
         }
         resumePrefs.registerOnSharedPreferenceChangeListener(listener)
-        resumeInterrupted = TorrDownloadResumeOptions.read(activity)
+        refreshResumeOptions()
         onDispose { resumePrefs.unregisterOnSharedPreferenceChangeListener(listener) }
     }
-    SettingRow(tr(R.string.torr_download_resume_on_open), tr(if (resumeInterrupted) R.string.enabled else R.string.disabled), onClick = {
-        if (savingResumeOption) return@SettingRow
-        val enabled = !resumeInterrupted
+    fun saveResumeOption(save: () -> Unit) {
+        if (savingResumeOption) return
         savingResumeOption = true
         scope.launch {
             try {
-                withContext(Dispatchers.IO) { TorrDownloadResumeOptions.write(activity.applicationContext, enabled) }
+                withContext(Dispatchers.IO) { save() }
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -516,8 +523,19 @@ private fun TorrDownloadOptionsUi(
                 savingResumeOption = false
             }
         }
+    }
+    SettingRow(tr(R.string.torr_download_resume_on_open), tr(if (resumeInterrupted) R.string.enabled else R.string.disabled), onClick = {
+        val enabled = !resumeInterrupted
+        saveResumeOption { TorrDownloadResumeOptions.write(activity.applicationContext, enabled) }
     })
     Text(tr(R.string.torr_download_resume_on_open_hint), color = Color.LightGray, fontSize = 12.sp)
+    if (resumeInterrupted) {
+        SettingRow(tr(R.string.torr_download_resume_unmetered_only), tr(if (unmeteredOnly) R.string.enabled else R.string.disabled), onClick = {
+            val enabled = !unmeteredOnly
+            saveResumeOption { TorrDownloadResumeOptions.writeUnmeteredOnly(activity.applicationContext, enabled) }
+        })
+        Text(tr(R.string.torr_download_resume_unmetered_hint), color = Color.LightGray, fontSize = 12.sp)
+    }
     SettingRow(tr(R.string.torr_media_show_setting), tr(if (showMediaTorrents) R.string.enabled else R.string.disabled), onClick = {
         TorrMediaVisibility.write(activity, !showMediaTorrents)
     })
@@ -655,6 +673,7 @@ private fun torrDownloadQueueHeader(
 private fun TorrDownloadJobRowUi(
     activity: MainActivity,
     job: TorrDownloadJob,
+    waitingForUnmetered: Boolean,
     scope: CoroutineScope,
     liveProgressState: State<TorrDownloadProgress?>,
     httpRebindReturnIdState: MutableState<String?>,
@@ -732,7 +751,11 @@ private fun TorrDownloadJobRowUi(
         }
     }
     val label = when (job.state) {
-        "queued" -> if (job.error == TORR_WAITING_SERVER) R.string.torr_download_waiting_server else R.string.torr_download_queued
+        "queued" -> when {
+            waitingForUnmetered -> R.string.torr_download_waiting_unmetered
+            job.error == TORR_WAITING_SERVER -> R.string.torr_download_waiting_server
+            else -> R.string.torr_download_queued
+        }
         "running" -> when (job.error) {
             "retrying" -> R.string.torr_download_retrying
             "waiting_network" -> R.string.torr_download_waiting_network

@@ -75,6 +75,51 @@ fun main(args: Array<String>) {
         document = "$TREE/document/torrent", name = "torrent.bin", finalName = "torrent.bin", http = null, grouped = true, parentId = "group")
     val waiting = legacy.copy(offset = 19, etag = tag, state = "queued", error = TORR_WAITING_SERVER)
 
+    if (args[0].startsWith("network-")) {
+        val interrupted = pending.copy(state = "running", offset = 7, etag = tag)
+        val manual = legacy.copy(id = "00000000-0000-4000-8000-000000000021", index = 21,
+            document = "$TREE/document/manual", finalName = "manual.bin")
+        if (args[0] == "network-create") {
+            check(!TorrDownloadResumeOptions.unmeteredOnly(ctx))
+            TorrDownloadResumeOptions.write(ctx, true)
+            if (args[2] != "enable-later") TorrDownloadResumeOptions.writeUnmeteredOnly(ctx, true)
+            listOf(interrupted, waiting, manual).forEach { TorrDownloadStore.add(ctx, it) }
+            return
+        }
+        // A manual request can race the service's first journal recovery.
+        TorrDownloadStore.queue(ctx, listOf(manual.id))
+        TorrDownloadStore.recover(ctx)
+        val held = setOf(interrupted.id, waiting.id)
+        if (args[2] == "enable-later") {
+            check(TorrDownloadStore.networkHeldRecovery.value.isEmpty())
+            TorrDownloadResumeOptions.writeUnmeteredOnly(ctx, true)
+            TorrDownloadStore.holdRecoveryForNetwork()
+        }
+        check(TorrDownloadResumeOptions.unmeteredOnly(ctx))
+        check(TorrDownloadStore.networkHeldRecovery.value == held)
+        check(!TorrDownloadStore.claimWorker(ctx, waiting.id) && !TorrDownloadStore.claimWorker(ctx, interrupted.id))
+        check(TorrDownloadStore.claimWorker(ctx, manual.id))
+        check(TorrDownloadStore.networkHeldRecovery.value == held)
+
+        // An explicit Resume releases just the selected row, while another interrupted transfer waits.
+        TorrDownloadStore.queue(ctx, listOf(interrupted.id))
+        check(TorrDownloadStore.claimWorker(ctx, interrupted.id))
+        check(row(interrupted.id) == interrupted.copy(state = "queued"))
+        check(TorrDownloadStore.networkHeldRecovery.value == setOf(waiting.id))
+        when (args[2]) {
+            "pause" -> TorrDownloadStore.update(ctx, waiting.id) { it.asPaused() }
+            "disable" -> TorrDownloadStore.pausePendingRecovery(ctx)
+            else -> {
+                check(TorrDownloadStore.takeRecoveredQueue() == listOf(waiting.id))
+                check(row(waiting.id) == waiting && TorrDownloadStore.claimWorker(ctx, waiting.id))
+            }
+        }
+        if (args[2] in setOf("pause", "disable")) check(row(waiting.id) == waiting.asPaused())
+        check(TorrDownloadStore.networkHeldRecovery.value.isEmpty() && TorrDownloadStore.takeRecoveredQueue().isEmpty())
+        println("PASS: unmetered recovery holds only recovered IDs and preserves exact rows on ${args[2]}")
+        return
+    }
+
     if (args[0].startsWith("waiting-")) {
         val resumeInterrupted = args[2] == "retry-off"
         val ordinary = pending.copy(state = "running", offset = 7, etag = tag, error = "retrying")
@@ -377,6 +422,7 @@ with tempfile.TemporaryDirectory(prefix='gostex-http-queue-') as td:
         raise SystemExit(result.stderr)
     cases = [('queue', 'create'), ('queue', 'reload'), ('resume', 'resume-create'), ('resume', 'resume-reload')]
     cases += [(option, phase) for option in ('retry-off', 'resume-off') for phase in ('waiting-create', 'waiting-reload')]
+    cases += [(option, phase) for option in ('allow', 'pause', 'disable', 'enable-later') for phase in ('network-create', 'network-reload')]
     for prefs_name, phase in cases:
         prefs = folder / (prefs_name + '.properties')
         result = subprocess.run([str(JAVA), '-cp', f'{folder / "classes"}:{cp}', 'tv.orbit.shield.ChecksKt', phase,

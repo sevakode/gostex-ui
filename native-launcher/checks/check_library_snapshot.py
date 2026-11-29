@@ -125,6 +125,23 @@ fun main() {
     verify("URI encoding and literal plus preserve document identity", libraryFileKey(singleUri) == libraryFileKey(rawGame.files.single()) && libraryFileKey(singleUri.replace("%2B", "+")) == libraryFileKey(singleUri))
     verify("Filename case and distinct ROM documents remain separate", libraryFileKey(singleUri.replace("A%2BB", "a%2Bb")) != libraryFileKey(singleUri))
     verify("Same document can belong to separately selected platforms", mergeImportedVariants(listOf(rawGame, singleGame.copy(platform="PSP"))).size == 2)
+    val otherPlatform = original.copy(id = "second-platform", platform = "PSP", description = "keep cover and details")
+    val selectedPrior = listOf(other, original, otherPlatform)
+    val added = game("new-card", "a", "new.sfc")
+    val replaced = replaceLibraryRootSnapshot("a", "SNES", listOf(oneVariant, added), selectedPrior)
+    verify("Selected folder rescan replaces one platform/root without rewriting another source or platform",
+        replaced == listOf(other, oneVariant, added, otherPlatform) && replaced[0] === other && replaced.last() === otherPlatform)
+    verify("An accessible empty selected folder leaves all the other cards intact",
+        replaceLibraryRootSnapshot("a", "SNES", emptyList(), selectedPrior) == listOf(other, otherPlatform))
+    val shared = game("shared", "a", "other.sfc")
+    val colliding = game(other.id, "a", "different.sfc")
+    val isolated = replaceLibraryRootSnapshot("a", "SNES", listOf(shared, colliding), selectedPrior)
+    verify("A selected scan does not steal document ownership or overwrite IDs of another source",
+        isolated.map { it.tree } == listOf("b", "a", "a") && isolated.first() === other &&
+            isolated[1].files == listOf("different.sfc") && isolated[1].id.startsWith(other.id + "-root-") &&
+            isolated.last() === otherPlatform)
+    verify("A mismatched importer result aborts before replacing any snapshot",
+        runCatching { replaceLibraryRootSnapshot("a", "SNES", listOf(other), selectedPrior) }.isFailure)
     val preferences = TestPreferences(); val context = TestContext(preferences)
     verify("Existing installations keep the Library tab by default", LibraryPreferences.read(context).tabVisible)
     LibraryPreferences.setTabVisible(context, false)

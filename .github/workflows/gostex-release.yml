@@ -14,8 +14,26 @@ on:
         description: Include the built-in TorrServer in a preview (always included when publishing)
         type: boolean
         default: false
+      linux_asset_id:
+        description: Reviewed Linux ZIP asset ID in this repository (optional)
+        type: string
+      linux_sha256:
+        description: Independently approved Linux ZIP SHA-256
+        type: string
+      linux_version_code:
+        description: Approved embedded Linux version code
+        type: string
+      linux_version_name:
+        description: Approved embedded Linux version name
+        type: string
 permissions:
   contents: write
+env:
+  GOSTEX_DECK_INPUT: ${{ github.event_name == 'workflow_dispatch' && (inputs.linux_asset_id != '' || inputs.linux_sha256 != '' || inputs.linux_version_code != '' || inputs.linux_version_name != '') }}
+  GOSTEX_DECK_ASSET_ID: ${{ inputs.linux_asset_id }}
+  GOSTEX_DECK_SHA256: ${{ inputs.linux_sha256 }}
+  GOSTEX_DECK_VERSION_CODE: ${{ inputs.linux_version_code }}
+  GOSTEX_DECK_VERSION_NAME: ${{ inputs.linux_version_name }}
 concurrency:
   group: ${{ (github.event_name == 'workflow_dispatch' && inputs.bundle_torrserver && !inputs.publish) && format('gostex-engine-preview-{0}', github.sha) || 'gostex-releases' }}
   cancel-in-progress: false
@@ -27,6 +45,21 @@ jobs:
       BUNDLE_TORRSERVER: ${{ github.event_name == 'workflow_dispatch' && (inputs.publish || inputs.bundle_torrserver) }}
     steps:
       - uses: actions/checkout@v7.0.1
+      - name: Validate reviewed Linux input
+        if: ${{ env.GOSTEX_DECK_INPUT == 'true' }}
+        timeout-minutes: 5
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GOSTEX_PUBLISH: ${{ inputs.publish }}
+        run: |
+          [[ "$GOSTEX_PUBLISH" == true && "$GITHUB_REF" == refs/heads/main ]]
+          python3 -B native-launcher/checks/test_prepare_deck_installer.py
+          python3 -B native-launcher/tools/deck/test_installer.py
+          python3 -B native-launcher/tools/deck/test_one_click_install.py
+          python3 -B native-launcher/tools/release/deck_release_input.py \
+            --repo "$GITHUB_REPOSITORY" --sha256 "$GOSTEX_DECK_SHA256" \
+            --version-code "$GOSTEX_DECK_VERSION_CODE" --version-name "$GOSTEX_DECK_VERSION_NAME" \
+            ingest --asset-id "$GOSTEX_DECK_ASSET_ID" --output "$RUNNER_TEMP/deck-input"
       - name: Check whether VLC policy inputs changed
         id: vlc_policy
         env:
@@ -182,6 +215,20 @@ jobs:
             python3 native-launcher/tools/release/package_torrserver.py verify-external-apk \
               --apk release-assets/gostex-android-arm64-*.apk
           fi
+      - name: Sign and stage the verified Linux release
+        if: ${{ env.GOSTEX_DECK_INPUT == 'true' }}
+        run: |
+          deck_zip="$RUNNER_TEMP/deck-input/gostex-linux-x64-$GOSTEX_DECK_VERSION_NAME.zip"
+          python3 -B native-launcher/tools/release/publish_feed.py \
+            --platform linux-x64 --artifact "$deck_zip" --output release-assets \
+            --version-code "$GOSTEX_DECK_VERSION_CODE" --version-name "$GOSTEX_DECK_VERSION_NAME" \
+            --private-key "$RUNNER_TEMP/gostex-release.pem" \
+            --base-url "https://github.com/$GITHUB_REPOSITORY/releases/download/build-$GITHUB_RUN_NUMBER"
+          cp native-launcher/tools/deck/{bootstrap.py,gostex-install.py,gostex.svg} release-assets/
+          python3 -B native-launcher/tools/release/prepare_deck_installer.py \
+            --source release-assets --output release-assets/gostex-deck-install.py \
+            --repo "$GITHUB_REPOSITORY" --tag "build-$GITHUB_RUN_NUMBER" \
+            --version-code "$GOSTEX_DECK_VERSION_CODE" --version-name "$GOSTEX_DECK_VERSION_NAME"
       - uses: actions/upload-artifact@v7.0.2
         if: ${{ github.event_name == 'workflow_dispatch' }}
         with:
@@ -229,7 +276,7 @@ jobs:
           if len(lines) != len(expected) or dict(line.split('=', 1) for line in lines) != expected:
               raise SystemExit('The signed Android feed does not describe this release APK')
           PY
-      - name: Preserve the current Linux channel unchanged
+      - name: Verify the promoted Linux release or preserve the current Linux channel
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -237,10 +284,20 @@ jobs:
           previous_tag=$(gh release view --repo "$GH_REPO" --json tagName --jq .tagName)
           [[ "$previous_tag" =~ ^build-[0-9]+$ ]]
           mkdir -p "$RUNNER_TEMP/prior-linux"
-          gh release download "$previous_tag" --repo "$GH_REPO" --dir "$RUNNER_TEMP/prior-linux" \
-            --pattern 'linux-x64.properties*' --pattern 'gostex-linux-x64-*.zip' \
-            --pattern 'bootstrap.py' --pattern 'gostex-install.py' --pattern 'gostex-deck-install.py' --pattern 'gostex.svg'
-          python3 native-launcher/tools/release/carry_forward_linux.py --source "$RUNNER_TEMP/prior-linux" --destination release-assets --repo "$GH_REPO" --source-tag "$previous_tag"
+          if [[ "$GOSTEX_DECK_INPUT" == true ]]; then
+            (( 10#$GITHUB_RUN_NUMBER > 10#${previous_tag#build-} ))
+            gh release download "$previous_tag" --repo "$GH_REPO" --dir "$RUNNER_TEMP/prior-linux" \
+              --pattern 'linux-x64.properties*'
+            python3 -B native-launcher/tools/release/deck_release_input.py \
+              --repo "$GH_REPO" --sha256 "$GOSTEX_DECK_SHA256" \
+              --version-code "$GOSTEX_DECK_VERSION_CODE" --version-name "$GOSTEX_DECK_VERSION_NAME" \
+              verify --source release-assets --previous "$RUNNER_TEMP/prior-linux" --tag "build-$GITHUB_RUN_NUMBER"
+          else
+            gh release download "$previous_tag" --repo "$GH_REPO" --dir "$RUNNER_TEMP/prior-linux" \
+              --pattern 'linux-x64.properties*' --pattern 'gostex-linux-x64-*.zip' \
+              --pattern 'bootstrap.py' --pattern 'gostex-install.py' --pattern 'gostex-deck-install.py' --pattern 'gostex.svg'
+            python3 native-launcher/tools/release/carry_forward_linux.py --source "$RUNNER_TEMP/prior-linux" --destination release-assets --repo "$GH_REPO" --source-tag "$previous_tag"
+          fi
           printf '%s' "$previous_tag" > "$RUNNER_TEMP/previous-release-tag"
       - name: Publish complete signed release
         env:
@@ -254,7 +311,11 @@ jobs:
           # but must never replace a newer update feed as the latest release.
           latest=false
           if (( 10#$GITHUB_RUN_NUMBER > 10#${previous_tag#build-} )); then latest=true; fi
-          printf '%s\n' 'GOSTEX Android TV update. The previous Linux release assets are retained unchanged.' \
+          summary='GOSTEX Android TV update. The previous Linux release assets are retained unchanged.'
+          if [[ "$GOSTEX_DECK_INPUT" == true ]]; then
+            summary="GOSTEX update for Android TV and Linux / Steam Deck $GOSTEX_DECK_VERSION_NAME."
+          fi
+          printf '%s\n' "$summary" \
             '' 'Android uses system installation confirmation.' \
             '' 'The corresponding source archive for the optional TorrServer engine is attached below.' > "$RUNNER_TEMP/release-body.md"
           gh release create "build-$GITHUB_RUN_NUMBER" release-assets/* --target "$GITHUB_SHA" --title "GOSTEX 0.33.$GITHUB_RUN_NUMBER" --notes-file "$RUNNER_TEMP/release-body.md" --latest="$latest"

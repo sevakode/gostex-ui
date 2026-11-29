@@ -86,7 +86,9 @@ def install_local(archive: Path, version_code: int, sha256: str, version_name: s
         "Comment[ru]=Ваши игры и приложения вместе\n"
         f"Exec={_desktop_value(_exec_value(str(wrapper)))} --gaming-mode\n"
         f"TryExec={_desktop_value(str(wrapper))}\nIcon={_desktop_value(str(icon))}\n"
-        "Terminal=false\nStartupNotify=true\nStartupWMClass=GOSTEX\nCategories=Game;AudioVideo;\n")
+        "Terminal=false\nStartupNotify=true\n"
+        # Match the X11 window class of the packaged Compose entry point.
+        "StartupWMClass=dev-gostex-desktop-MainKt\nCategories=Game;AudioVideo;\n")
     _atomic_write(desktop, content.encode("utf-8"), 0o644)
     if version_name:
         _atomic_write(data / "installed-version.txt", (version_name + "\n").encode("utf-8"), 0o644)

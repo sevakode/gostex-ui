@@ -11,7 +11,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.*
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.input.key.*
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.font.FontFamily
@@ -32,6 +34,7 @@ import java.nio.file.Files
 import java.util.Locale
 import java.util.ResourceBundle
 import java.util.UUID
+import javax.swing.JFileChooser
 
 private val Ink = GostexBrand.Ink
 private val Panel = GostexBrand.Panel
@@ -66,27 +69,40 @@ internal class LauncherState(val store: DesktopSettingsStore, initial: DesktopSe
     var editor by mutableStateOf<ContentItem?>(null)
     var adding by mutableStateOf(false)
     var updatesPage by mutableStateOf(false)
+    var portablePage by mutableStateOf(false)
+    var savesPage by mutableStateOf(false)
+    var steamPage by mutableStateOf(false)
     var busy by mutableStateOf(false)
     var notice by mutableStateOf<String?>(if (store.warnings.isEmpty()) null else "config_warning")
     var restore by mutableIntStateOf(0)
     var returnAnchor by mutableStateOf<ReturnAnchor?>(null)
     private val writes = Mutex()
     private val launcher = ProcessLauncher()
+    val covers = DesktopCoverStore(store.path.toAbsolutePath().parent.resolve("covers"))
 
     fun save(change: (DesktopSettings) -> DesktopSettings) = save(change, {})
     fun save(change: (DesktopSettings) -> DesktopSettings, after: () -> Unit) {
-        scope.launch {
-            writes.withLock {
-                try {
-                    val next = change(settings)
-                    withContext(Dispatchers.IO) { store.save(next) }
-                    settings = next
-                    after()
-                } catch (cancel: CancellationException) { throw cancel }
-                catch (_: Exception) { notice = "save_failed" }
+        scope.launch { if (saveSettings(change)) after() }
+    }
+
+    suspend fun saveSettings(change: (DesktopSettings) -> DesktopSettings): Boolean = writes.withLock {
+        try {
+            val next = change(settings)
+            // Once the atomic store write starts, update the in-memory snapshot even
+            // if the importing page is dismissed during the final write.
+            withContext(NonCancellable) {
+                withContext(Dispatchers.IO) { store.save(next) }
+                settings = next
             }
+            true
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            notice = "save_failed"
+            false
         }
     }
+
     fun close(onClose: () -> Unit) {
         scope.launch {
             writes.withLock {
@@ -107,18 +123,42 @@ internal class LauncherState(val store: DesktopSettingsStore, initial: DesktopSe
         notice = "opening"
         updates?.log?.event("app.launch")
         scope.launch {
+            var requestWindowFocus = true
             try {
-                val process = launcher.launch(item.target as LaunchTarget.Process)
-                notice = "running"
-                notice = if (launcher.awaitExit(process) == 0) "returned" else "failed"
+                suspend fun track(process: Process) {
+                    notice = "running"
+                    notice = if (launcher.awaitExit(process) == 0) "returned" else "failed"
+                }
+                when (val target = item.target) {
+                    is LaunchTarget.Process -> track(launcher.launch(target))
+                    is LaunchTarget.Rom -> {
+                        val process = launcher.launch(target)
+                        when (target.emulator) {
+                            is RomEmulator.Native -> track(process)
+                            is RomEmulator.Flatpak -> {
+                                if (!launcher.awaitDispatch(process)) throw RomLaunchException("flatpak_launch_failed")
+                                requestWindowFocus = false
+                                notice = "link_dispatched"
+                            }
+                        }
+                    }
+                    is LaunchTarget.Web, is LaunchTarget.Steam -> {
+                        DesktopLinkLauncher.open(target)
+                        requestWindowFocus = false
+                        notice = "link_dispatched"
+                    }
+                }
             } catch (cancel: CancellationException) { throw cancel }
-            catch (error: Exception) { notice = "failed"; updates?.log?.failure("app.launch", error) }
+            catch (error: Exception) {
+                notice = (error as? RomLaunchException)?.messageKey ?: "failed"
+                updates?.log?.failure("app.launch", error)
+            }
             finally {
                 busy = false
                 if (currentCoroutineContext().isActive) {
                     returnAnchor = anchor
                     restore++
-                    onReturn()
+                    if (requestWindowFocus) onReturn()
                 }
             }
         }
@@ -141,11 +181,13 @@ fun main(args: Array<String>) {
     application {
         val scope = rememberCoroutineScope()
         val model = remember { LauncherState(store, settings, scope, updates) }
-        val state = rememberWindowState(width = 1280.dp, height = 800.dp)
-        val strings = remember(model.settings.language) { Strings(model.settings.language) }
         val gamingMode = "--gaming-mode" in args || System.getenv("SteamGameId") != null || System.getenv("SteamDeck") == "1"
-        LaunchedEffect(model.settings.fullscreen, model.settings.gamingFullscreen) {
-            state.placement = if (if (gamingMode) model.settings.gamingFullscreen else model.settings.fullscreen) WindowPlacement.Fullscreen else WindowPlacement.Floating
+        val fullscreen = if (gamingMode) model.settings.gamingFullscreen else model.settings.fullscreen
+        val placement = if (fullscreen) WindowPlacement.Fullscreen else WindowPlacement.Floating
+        val state = rememberWindowState(placement = placement, width = 1280.dp, height = 800.dp)
+        val strings = remember(model.settings.language) { Strings(model.settings.language) }
+        LaunchedEffect(placement) {
+            state.placement = placement
         }
         Window(onCloseRequest = { model.close(::exitApplication) }, title = "GOSTEX", state = state) {
             val mainWindow = window
@@ -180,7 +222,14 @@ fun main(args: Array<String>) {
                         if (file != null) selected(Path.of(directory, file).toAbsolutePath().toString())
                         dispose()
                     }
-                }, onQuit = { model.close(::exitApplication) }, chooseReport = { selected ->
+                }, onQuit = { model.close(::exitApplication) }, chooseDirectory = { selected ->
+                    JFileChooser().apply {
+                        dialogTitle = strings["psp_choose_directory"]
+                        fileSelectionMode = JFileChooser.DIRECTORIES_ONLY
+                        isAcceptAllFileFilterUsed = false
+                        if (showOpenDialog(mainWindow) == JFileChooser.APPROVE_OPTION) selected(selectedFile.absolutePath)
+                    }
+                }, chooseReport = { selected ->
                     FileDialog(mainWindow, strings["debug_export"], FileDialog.SAVE).apply {
                         file = "gostex-diagnostics.zip"
                         isVisible = true
@@ -198,10 +247,18 @@ fun main(args: Array<String>) {
     onLaunch: (ContentItem, List<ContentItem>) -> Unit,
     chooseFile: ((String) -> Unit) -> Unit,
     onQuit: () -> Unit,
-    chooseReport: ((java.io.File) -> Unit) -> Unit = {}
+    chooseReport: ((java.io.File) -> Unit) -> Unit = {},
+    chooseDirectory: ((String) -> Unit) -> Unit = {},
+    steamRoots: () -> List<Path> = { SteamLibrary.defaultRoots() }
 ) {
     val settings = model.settings
-    val items = remember(settings.items, settings.showDemo, s) { settings.items + if (settings.showDemo) demos(s) else emptyList() }
+    val items = remember(settings.items, settings.showDemo, settings.favorites, settings.favoritesOnly, s) {
+        if (settings.favoritesOnly) {
+            val byId = settings.items.associateBy { it.id }
+            settings.favorites.mapNotNull(byId::get)
+        } else settings.items + if (settings.showDemo) demos(s) else emptyList()
+    }
+    val favoriteIds = remember(settings.favorites) { settings.favorites.toSet() }
     val requesters = remember(items.map { it.id }) { items.associate { it.id to FocusRequester() } }
     val emptyFocus = remember { FocusRequester() }
     val selected = items.firstOrNull { it.id == model.selectedId } ?: items.firstOrNull()
@@ -246,10 +303,13 @@ fun main(args: Array<String>) {
         if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
         val first = pressed.add(event.key)
         when (event.key) {
-            Key.F1 -> { if (first) { model.drawer = !model.drawer; model.adding = false; model.editor = null; model.updatesPage = false }; true }
+            Key.F1 -> { if (first) { model.drawer = !model.drawer; model.adding = false; model.editor = null; model.updatesPage = false; model.portablePage = false; model.savesPage = false; model.steamPage = false }; true }
             Key.Escape -> { if (first) {
                 if (model.adding || model.editor != null) { model.adding = false; model.editor = null }
                 else if (model.updatesPage) model.updatesPage = false
+                else if (model.portablePage) model.portablePage = false
+                else if (model.savesPage) model.savesPage = false
+                else if (model.steamPage) model.steamPage = false
                 else model.drawer = !model.drawer
             }; true }
             Key.DirectionLeft, Key.DirectionRight -> if (!model.drawer && items.isNotEmpty()) {
@@ -258,7 +318,8 @@ fun main(args: Array<String>) {
                 model.selectedId = items[next].id
                 true
             } else false
-            Key.DirectionUp, Key.DirectionDown -> if (model.drawer && !model.adding && model.editor == null) {
+            Key.DirectionUp, Key.DirectionDown -> if (model.drawer && !model.adding && model.editor == null &&
+                !model.portablePage && !model.savesPage && !model.steamPage) {
                 focusManager.moveFocus(if (event.key == Key.DirectionUp) FocusDirection.Up else FocusDirection.Down); true
             } else false
             Key.Enter, Key.NumPadEnter, Key.Spacebar -> if (!first) true else false
@@ -293,11 +354,13 @@ fun main(args: Array<String>) {
                 maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth(.72f).heightIn(min = 52.dp))
             Spacer(Modifier.height(30.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(s["library"].uppercase(), color = GostexBrand.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                Text(s[if (settings.favoritesOnly) "favorites" else "library"].uppercase(), color = GostexBrand.White,
+                    fontSize = 18.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                 Spacer(Modifier.width(12.dp)); PixelDigits(items.size.toString().padStart(2, '0'), Modifier.height(14.dp), color = Lime)
             }
             Spacer(Modifier.height(12.dp))
-            if (items.isEmpty()) Text(s["empty"], color = Muted, modifier = Modifier.padding(vertical = 50.dp))
+            if (items.isEmpty()) Text(s[if (settings.favoritesOnly) "favorites_empty" else "empty"], color = Muted,
+                modifier = Modifier.padding(vertical = 50.dp))
             else LazyRow(state = rowState, horizontalArrangement = Arrangement.spacedBy(16.dp), contentPadding = PaddingValues(8.dp)) {
                 itemsIndexed(items, key = { _, item -> item.id }) { index, item ->
                     var focused by remember { mutableStateOf(false) }
@@ -307,10 +370,15 @@ fun main(args: Array<String>) {
                         .clickable(enabled = !model.drawer) { onLaunch(item, items) }) {
                         Box(Modifier.fillMaxWidth().height(142.dp).background(GostexBrand.Card)
                             .border(1.dp, if (focused) Lime else GostexBrand.Line).pixelFocus(focused)) {
-                            PixelAppGlyph(item.kind, Modifier.align(Alignment.Center).size(64.dp),
+                            val cover = settings.coverDigests[item.id]?.takeIf { settings.showCovers }
+                            val bitmap = if (cover == null) null else rememberCardCover(model.covers, cover)
+                            if (bitmap != null) Image(bitmap, s["card_cover"], Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+                            else PixelAppGlyph(item.kind, Modifier.align(Alignment.Center).size(64.dp),
                                 color = if (focused) Lime else Muted)
                             PixelDigits((index + 1).toString().padStart(2, '0'), Modifier.align(Alignment.TopStart).padding(16.dp).height(10.dp),
                                 color = if (focused) Lime else Muted)
+                            if (item.id in favoriteIds) Text("★", color = Lime, fontSize = 17.sp,
+                                modifier = Modifier.align(Alignment.TopEnd).padding(8.dp))
                             if (focused) Text(s["open"].uppercase(), color = Ink, fontSize = 10.sp, fontFamily = FontFamily.Monospace,
                                 modifier = Modifier.align(Alignment.BottomEnd).background(Lime).padding(horizontal = 8.dp, vertical = 4.dp))
                         }
@@ -329,12 +397,18 @@ fun main(args: Array<String>) {
         }
         if (model.drawer) {
             // A focus group owns all drawer controls; closing it restores the saved card.
-            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.6f)).focusProperties { canFocus = false }.clickable { model.drawer = false })
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.6f)).focusProperties { canFocus = false }.clickable {
+                model.drawer = false
+                model.portablePage = false
+                model.savesPage = false
+                model.steamPage = false
+            })
             Column(Modifier.align(Alignment.CenterEnd).width(500.dp).fillMaxHeight().background(Panel)
                 .padding(28.dp).focusGroup().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 val drawerFocus = remember { FocusRequester() }
-                LaunchedEffect(model.adding, model.editor?.id, model.updatesPage) {
-                    if (!model.adding && model.editor == null && !model.updatesPage) {
+                LaunchedEffect(model.adding, model.editor?.id, model.updatesPage, model.portablePage, model.savesPage, model.steamPage) {
+                    if (!model.adding && model.editor == null && !model.updatesPage && !model.portablePage && !model.savesPage &&
+                        !model.steamPage) {
                         withFrameNanos { }
                         runCatching { (drawerRequesters[drawerReturnKey] ?: drawerFocus).requestFocus() }
                     }
@@ -342,10 +416,24 @@ fun main(args: Array<String>) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(s["settings"].uppercase(), color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.Black, letterSpacing = 1.sp)
                     Spacer(Modifier.weight(1f))
-                    Action(s["close"], Modifier.focusRequester(drawerFocus)) { model.drawer = false; model.editor = null; model.adding = false; model.updatesPage = false }
+                    Action(s["close"], Modifier.focusRequester(drawerFocus)) {
+                        model.drawer = false
+                        model.editor = null
+                        model.adding = false
+                        model.updatesPage = false
+                        model.portablePage = false
+                        model.savesPage = false
+                        model.steamPage = false
+                    }
                 }
                 if (model.updatesPage) {
                     UpdatesSettings(model, s, chooseReport) { model.updatesPage = false }
+                } else if (model.portablePage) {
+                    PortableImportUi(model, s, chooseFile)
+                } else if (model.savesPage) {
+                    PspSavesUi(model, s, chooseFile, chooseDirectory)
+                } else if (model.steamPage) {
+                    SteamLibraryUi(model, s, steamRoots, chooseDirectory)
                 } else if (model.adding || model.editor != null) {
                     AppEditor(model.editor, s, chooseFile, onCancel = { model.editor = null; model.adding = false }, onSave = { item ->
                         model.save({ old -> old.copy(items = if (old.items.any { it.id == item.id }) old.items.map { if (it.id == item.id) item else it } else old.items + item) }) {
@@ -360,13 +448,24 @@ fun main(args: Array<String>) {
                     Toggle(s["fullscreen"], settings.fullscreen) { model.save { it.copy(fullscreen = !it.fullscreen) } }
                     Toggle(s["gaming_fullscreen"], settings.gamingFullscreen) { model.save { it.copy(gamingFullscreen = !it.gamingFullscreen) } }
                     Toggle(s["demo_visible"], settings.showDemo) { model.save { it.copy(showDemo = !it.showDemo) } }
+                    Toggle(s["show_covers"], settings.showCovers) { model.save { it.copy(showCovers = !it.showCovers) } }
+                    Toggle(s["favorites_only"], settings.favoritesOnly) { model.save { it.copy(favoritesOnly = !it.favoritesOnly) } }
                     if (model.updates != null) Action(s["updates_title"], Modifier.focusRequester(drawerRequesters.getOrPut("updates") { FocusRequester() })) {
                         drawerReturnKey = "updates"; model.updatesPage = true
                     }
                     HorizontalDivider()
                     Text(s["apps"].uppercase(), color = Lime, fontSize = 14.sp, fontFamily = FontFamily.Monospace)
-                    Action(s["add_app"], Modifier.focusRequester(drawerRequesters.getOrPut("add") { FocusRequester() })) {
+                    Action(s["add_card"], Modifier.focusRequester(drawerRequesters.getOrPut("add") { FocusRequester() })) {
                         drawerReturnKey = "add"; model.adding = true
+                    }
+                    Action(s["steam_library"], Modifier.focusRequester(drawerRequesters.getOrPut("steam") { FocusRequester() })) {
+                        drawerReturnKey = "steam"; model.steamPage = true
+                    }
+                    Action(s["portable_import"], Modifier.focusRequester(drawerRequesters.getOrPut("portable") { FocusRequester() })) {
+                        drawerReturnKey = "portable"; model.portablePage = true
+                    }
+                    Action(s["psp_saves"], Modifier.focusRequester(drawerRequesters.getOrPut("saves") { FocusRequester() })) {
+                        drawerReturnKey = "saves"; model.savesPage = true
                     }
                     if (settings.items.isEmpty()) Text(s["no_apps"], color = Muted)
                     settings.items.forEachIndexed { index, item ->
@@ -375,7 +474,14 @@ fun main(args: Array<String>) {
                             Action(s["edit"], Modifier.focusRequester(drawerRequesters.getOrPut(item.id) { FocusRequester() })) {
                                 drawerReturnKey = item.id; model.editor = item
                             }
-                            Action(s["remove"]) { model.save { old -> old.copy(items = old.items.filterNot { it.id == item.id }) } }
+                            Action(s["remove"]) {
+                                model.save { old -> old.copy(items = old.items.filterNot { it.id == item.id },
+                                    favorites = old.favorites - item.id, coverDigests = old.coverDigests - item.id) }
+                            }
+                        }
+                        Toggle(s["favorite"], item.id in favoriteIds) {
+                            model.save { old -> old.copy(favorites = if (item.id in old.favorites) old.favorites - item.id
+                                else old.favorites + item.id) }
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             if (index > 0) Action(s["move_left"]) { model.save { old -> old.copy(items = moved(old.items, item.id, -1)) } }
@@ -392,6 +498,22 @@ fun main(args: Array<String>) {
             }
         }
     }
+}
+
+@Composable
+private fun rememberCardCover(store: DesktopCoverStore, digest: String): ImageBitmap? = key(store, digest) {
+    val bitmap by produceState<ImageBitmap?>(null, store, digest) {
+        value = withContext(Dispatchers.IO) {
+            try {
+                store.load(digest)
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                null
+            }
+        }
+    }
+    bitmap
 }
 
 private fun moved(items: List<ContentItem>, id: String, delta: Int): List<ContentItem> {
@@ -412,34 +534,152 @@ private fun moved(items: List<ContentItem>, id: String, delta: Int): List<Conten
     Action("${if (value) "✓" else "○"}  $label", Modifier.fillMaxWidth(), onClick)
 }
 
+private enum class CardType(val label: String) {
+    APPLICATION("type_application"), WEB("type_web"), STEAM("type_steam"), ROM("type_rom")
+}
+
 @Composable private fun AppEditor(item: ContentItem?, s: Strings, chooseFile: ((String) -> Unit) -> Unit, onCancel: () -> Unit, onSave: (ContentItem) -> Unit) {
+    var type by remember(item?.id) { mutableStateOf(when (item?.target) {
+        is LaunchTarget.Web -> CardType.WEB
+        is LaunchTarget.Steam -> CardType.STEAM
+        is LaunchTarget.Rom -> CardType.ROM
+        else -> CardType.APPLICATION
+    }) }
     var title by remember(item?.id) { mutableStateOf(item?.title.orEmpty()) }
     var executable by remember(item?.id) { mutableStateOf((item?.target as? LaunchTarget.Process)?.executable.orEmpty()) }
     var args by remember(item?.id) { mutableStateOf((item?.target as? LaunchTarget.Process)?.arguments.orEmpty()) }
+    var url by remember(item?.id) { mutableStateOf((item?.target as? LaunchTarget.Web)?.url.orEmpty()) }
+    var steam by remember(item?.id) { mutableStateOf((item?.target as? LaunchTarget.Steam)?.appId?.toString().orEmpty()) }
+    val existingRom = item?.target as? LaunchTarget.Rom
+    var rom by remember(item?.id) { mutableStateOf(existingRom?.path.orEmpty()) }
+    var flatpak by remember(item?.id) { mutableStateOf(existingRom?.emulator is RomEmulator.Flatpak) }
+    var emulatorExecutable by remember(item?.id) {
+        mutableStateOf((existingRom?.emulator as? RomEmulator.Native)?.executable.orEmpty())
+    }
+    var flatpakId by remember(item?.id) { mutableStateOf((existingRom?.emulator as? RomEmulator.Flatpak)?.appId.orEmpty()) }
+    var romArgs by remember(item?.id) { mutableStateOf(existingRom?.arguments.orEmpty()) }
     var description by remember(item?.id) { mutableStateOf(item?.description.orEmpty()) }
-    var invalid by remember { mutableStateOf(false) }
-    val titleFocus = remember { FocusRequester() }
-    LaunchedEffect(item?.id) { withFrameNanos { }; runCatching { titleFocus.requestFocus() } }
-    Text(s["add_hint"], color = Muted, fontSize = 14.sp)
-    OutlinedTextField(title, { title = it }, label = { Text(s["name"]) }, singleLine = true, modifier = Modifier.fillMaxWidth().focusRequester(titleFocus))
-    OutlinedTextField(executable, { executable = it }, label = { Text(s["executable"]) }, singleLine = true, modifier = Modifier.fillMaxWidth())
-    Action(s["choose"]) { chooseFile { executable = it; if (title.isBlank()) title = Path.of(it).fileName.toString() } }
-    Text(s["arguments"], color = Muted)
-    args.forEachIndexed { index, value ->
-        OutlinedTextField(value, { next -> args = args.toMutableList().apply { set(index, next) } },
-            label = { Text("${s["argument"]} ${index + 1}") }, modifier = Modifier.fillMaxWidth())
-        Action(s["remove"]) { args = args.toMutableList().apply { removeAt(index) } }
-    }
-    Action(s["add_argument"]) { args = args + "" }
-    OutlinedTextField(description, { description = it }, label = { Text(s["description"]) }, modifier = Modifier.fillMaxWidth())
-    if (invalid) Text(s["validation"], color = Color(0xFFFFAD99))
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Action(s["save"]) {
-            val valid = title.isNotBlank() && runCatching { Path.of(executable).isAbsolute }.getOrDefault(false)
-            if (!valid) invalid = true
-            else onSave(ContentItem(item?.id ?: "app:desktop:${UUID.randomUUID()}", title.trim(), description, ContentKind.APP,
-                LaunchTarget.Process(executable, args, (item?.target as? LaunchTarget.Process)?.workingDirectory)))
+    var invalid by remember(item?.id) { mutableStateOf<String?>(null) }
+    val firstFocus = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
+    LaunchedEffect(item?.id) { withFrameNanos { }; runCatching { firstFocus.requestFocus() } }
+    Column(Modifier.onPreviewKeyEvent { event ->
+        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+        when (event.key) {
+            Key.DirectionUp -> focusManager.moveFocus(FocusDirection.Previous)
+            Key.DirectionDown -> focusManager.moveFocus(FocusDirection.Next)
+            else -> false
         }
-        Action(s["cancel"], onClick = onCancel)
+    }, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        CardType.entries.chunked(2).forEach { choices ->
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                choices.forEach { choice ->
+                    val label = s[choice.label]
+                    Action(if (choice == type) "✓  $label" else label,
+                        if (choice == CardType.APPLICATION) Modifier.focusRequester(firstFocus) else Modifier) {
+                        type = choice
+                        invalid = null
+                    }
+                }
+            }
+        }
+        OutlinedTextField(title, { title = it }, label = { Text(s["name"]) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        when (type) {
+            CardType.APPLICATION -> {
+                Text(s["add_hint"], color = Muted, fontSize = 14.sp)
+                OutlinedTextField(executable, { executable = it }, label = { Text(s["executable"]) },
+                    singleLine = true, modifier = Modifier.fillMaxWidth())
+                Action(s["choose"]) { chooseFile { executable = it; if (title.isBlank()) title = Path.of(it).fileName.toString() } }
+                ArgumentFields(args, s) { args = it }
+            }
+            CardType.WEB -> OutlinedTextField(url, { url = it }, label = { Text(s["web_address"]) },
+                singleLine = true, modifier = Modifier.fillMaxWidth())
+            CardType.STEAM -> OutlinedTextField(steam, { steam = it }, label = { Text(s["steam_app_id"]) },
+                singleLine = true, modifier = Modifier.fillMaxWidth())
+            CardType.ROM -> {
+                if (existingRom?.disc != null) Text(s["disc_verified_hint"], color = Muted)
+                OutlinedTextField(rom, { rom = it }, label = { Text(s["rom_path"]) },
+                    readOnly = existingRom?.disc != null, singleLine = true, modifier = Modifier.fillMaxWidth())
+                if (existingRom?.disc == null) {
+                    Action(s["choose_rom"]) {
+                        chooseFile { path ->
+                            rom = path
+                            if (title.isBlank()) title = Path.of(path).fileName.toString().substringBeforeLast('.')
+                        }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Action(if (flatpak) s["emulator_native"] else "✓  ${s["emulator_native"]}") {
+                        flatpak = false
+                        invalid = null
+                    }
+                    Action(if (flatpak) "✓  Flatpak" else "Flatpak") {
+                        flatpak = true
+                        invalid = null
+                    }
+                }
+                if (flatpak) {
+                    OutlinedTextField(flatpakId, { flatpakId = it }, label = { Text(s["flatpak_id"]) },
+                        singleLine = true, modifier = Modifier.fillMaxWidth())
+                } else {
+                    OutlinedTextField(emulatorExecutable, { emulatorExecutable = it }, label = { Text(s["emulator_path"]) },
+                        singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Action(s["choose_emulator"]) { chooseFile { emulatorExecutable = it } }
+                }
+                ArgumentFields(romArgs, s, title = "rom_arguments") { romArgs = it }
+            }
+        }
+        OutlinedTextField(description, { description = it }, label = { Text(s["description"]) }, modifier = Modifier.fillMaxWidth())
+        invalid?.let { Text(s[it], color = Color(0xFFFFAD99)) }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Action(s["save"]) {
+                val target = when (type) {
+                    CardType.APPLICATION -> executable.takeIf(::isAbsolutePath)
+                        ?.let { LaunchTarget.Process(it, args, (item?.target as? LaunchTarget.Process)?.workingDirectory) }
+                    CardType.WEB -> url.trim().takeIf { webAddress(it) != null }?.let { LaunchTarget.Web(it) }
+                    CardType.STEAM -> steamAppId(steam.trim())?.let { LaunchTarget.Steam(it) }
+                    CardType.ROM -> {
+                        val emulator = if (flatpak) {
+                            flatpakId.trim().takeIf(::validFlatpakId)?.let { RomEmulator.Flatpak(it) }
+                        } else {
+                            emulatorExecutable.takeIf(::isAbsolutePath)?.let { RomEmulator.Native(it) }
+                        }
+                        emulator?.takeIf { isAbsolutePath(rom) }?.let { LaunchTarget.Rom(rom, it, romArgs, existingRom?.disc) }
+                    }
+                }
+                invalid = when {
+                    title.isBlank() -> "validation_name"
+                    target != null -> null
+                    type == CardType.WEB -> "validation_web"
+                    type == CardType.STEAM -> "validation_steam"
+                    type == CardType.ROM && !isAbsolutePath(rom) -> "validation_rom"
+                    type == CardType.ROM && flatpak -> "validation_flatpak"
+                    type == CardType.ROM -> "validation_emulator"
+                    else -> "validation"
+                }
+                if (target != null && invalid == null) {
+                    val kind = when (target) {
+                        is LaunchTarget.Process -> item?.kind?.takeIf { item.target is LaunchTarget.Process } ?: ContentKind.APP
+                        is LaunchTarget.Web -> ContentKind.MEDIA
+                        is LaunchTarget.Steam, is LaunchTarget.Rom -> ContentKind.GAME
+                    }
+                    onSave(ContentItem(item?.id ?: "app:desktop:${UUID.randomUUID()}", title.trim(), description, kind, target))
+                }
+            }
+            Action(s["cancel"], onClick = onCancel)
+        }
     }
+}
+
+internal fun isAbsolutePath(path: String): Boolean = runCatching { Path.of(path).isAbsolute }.getOrDefault(false)
+
+@Composable
+internal fun ArgumentFields(args: List<String>, s: Strings, title: String = "arguments", onChange: (List<String>) -> Unit) {
+    Text(s[title], color = Muted)
+    args.forEachIndexed { index, value ->
+        OutlinedTextField(value, { next -> onChange(args.toMutableList().apply { set(index, next) }) },
+            label = { Text("${s["argument"]} ${index + 1}") }, modifier = Modifier.fillMaxWidth())
+        Action(s["remove"]) { onChange(args.toMutableList().apply { removeAt(index) }) }
+    }
+    Action(s["add_argument"]) { onChange(args + "") }
 }

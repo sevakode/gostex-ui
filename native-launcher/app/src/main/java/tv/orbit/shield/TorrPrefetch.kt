@@ -130,6 +130,29 @@ internal object TorrPrefetch {
         else owned.singleOrNull()
     }
 
+    /** A former default folder can still contain the exact file owned by the active worker. */
+    fun existingExternalPlaybackJob(
+        context: Context, movieId: String, entry: TorrCatalogEntry, file: TorrCatalogFile,
+        expectedJobId: String? = null,
+    ): TorrDownloadJob? {
+        if (PortableMaintenance.running || !infoHash.matches(entry.hash) || file.id <= 0 || file.size <= 0 ||
+            file !in entry.files || !TorrPlayback.isVideo(file.path)) return null
+        val matches = matchingJobs(entry, file).filter { it.backend == TorrBackend.EXTERNAL }
+        val job = if (expectedJobId != null) matches.singleOrNull {
+            it.id == expectedJobId && it.prefetchMovieId == movieId
+        } else {
+            val currentFolder = destination(context)?.toString()
+            if (currentFolder != null && singleMovieJob(matches.filter { it.tree == currentFolder }, movieId) != null) return null
+            matches.singleOrNull()?.takeIf {
+                (it.prefetchMovieId == movieId || it.prefetchMovieId.isBlank()) &&
+                    it.state in setOf("queued", "running", "finalizing")
+            }
+        } ?: return null
+        return job.takeIf {
+            it.error != "video_invalid" && (it.state == "done" || writable(context, Uri.parse(it.tree)))
+        }
+    }
+
     private suspend fun startSelected(
         context: Context, movieId: String, entry: TorrCatalogEntry, file: TorrCatalogFile,
         backend: TorrBackend, reuseOnly: Boolean, canStart: () -> Boolean,

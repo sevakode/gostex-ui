@@ -489,6 +489,37 @@ fun main()=runBlocking {
  check(selected()==null && TorrDownloadActions.starts==0)
  println("PASS: cached-only discovery, video integrity and exact selected-episode matching, including disabled prefetch and manual pause")
 
+ ctx=fixture()
+ val selectedFile=currentEntry.files.single { it.id==running.index }
+ val replacementTree=Uri.parse("content://provider/tree/replacement")
+ ctx.contentResolver.persistedUriPermissions+=Permission(replacementTree)
+ ctx.prefs.values["downloads.folder"]=replacementTree.toString()
+ fun external(existingId:String?=null) = TorrPrefetch.existingExternalPlaybackJob(
+     ctx,"movie",currentEntry,selectedFile,existingId)
+ store(running)
+ check(external()==running && external(running.id)==running)
+ val waiting=running.copy(state="queued")
+ store(waiting)
+ check(external()==waiting)
+ store(running)
+ ctx.prefs.values.remove("downloads.folder")
+ check(external()==running && external(running.id)==running)
+ store(paused)
+ check(external()==null && external(paused.id)==paused)
+ store(running, running.copy(id="duplicate", tree=replacementTree.toString()))
+ check(external()==null && external(running.id)==running && external("missing")==null)
+ ctx.prefs.values["downloads.folder"]=replacementTree.toString()
+ check(external()==null)
+ store(running.copy(prefetchMovieId="other-movie"))
+ check(external()==null && external(running.id)==null)
+ store(running.copy(total=99),running.copy(index=9),running.copy(backend=TorrBackend.BUNDLED))
+ check(external()==null && external(running.id)==null)
+ store(running)
+ ctx.contentResolver.persistedUriPermissions.clear()
+ check(external()==null && external(running.id)==null)
+ check(TorrDownloadActions.starts==0 && ctx.contentResolver.creates==0)
+ println("PASS: external active playback keeps the exact former job across changed or missing default folders")
+
  val bundled=TorrBackend.BUNDLED
  suspend fun explicit(entry:TorrCatalogEntry,currentId:Int) =
   TorrPrefetch.start(ctx,"movie",entry,entry.files,currentId,bundled,ensureSelected=true) { true }

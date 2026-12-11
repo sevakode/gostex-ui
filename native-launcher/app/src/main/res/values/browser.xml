@@ -41,4 +41,7 @@
     <string name="browser_settings_history_hint">Visited pages are stored only on this device, up to %1$d entries.</string>
     <string name="browser_settings_history_count">Saved pages: %1$d</string>
     <string name="browser_history_just_now">just now</string>
+    <string name="browser_start_recent">Recent</string>
+    <string name="browser_start_empty">Type an address or a search in the field above. Bookmarks and recent sites will appear here.</string>
+    <string name="browser_settings_text_zoom">Browser text size</string>
 </resources>

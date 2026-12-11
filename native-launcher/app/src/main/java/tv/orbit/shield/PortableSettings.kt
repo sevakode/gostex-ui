@@ -20,7 +20,7 @@ internal object PortableSettingsCodec {
             "apps.tabVisible", "library.tabVisible", "library.groupVersions", "status.networkVisible", "status.mediaPlayerVisible",
             "status.mediaPlayerShowPaused", "covers.onlineLandscape", "covers.automatic",
             "browser.quickDownload").forEach { put(it, Kind.BOOLEAN) }
-        listOf("art.holdSeconds", "grafana.refreshSeconds", "grafana.rotationSeconds").forEach { put(it, Kind.INT) }
+        listOf("art.holdSeconds", "grafana.refreshSeconds", "grafana.rotationSeconds", "browser.textZoom").forEach { put(it, Kind.INT) }
         listOf("home.shelves.visible", "video.visible", "apps.catalogHidden").forEach { put(it, Kind.STRING_SET) }
     }
 

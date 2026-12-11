@@ -30,6 +30,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.EditText
+import android.widget.ScrollView
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ProgressBar
@@ -55,6 +56,7 @@ internal class TvBrowserActivity : ComponentActivity() {
     private var prompt: AlertDialog? = null
     private var active = false
     private var currentUrl: String? = null
+    private var startPanel: View? = null
 
     override fun attachBaseContext(base: Context) = super.attachBaseContext(Language.context(base))
 
@@ -163,8 +165,74 @@ internal class TvBrowserActivity : ComponentActivity() {
         currentUrl?.let(::openPage)
         if (draft != null) address.setText(draft)
         if (intent.getBooleanExtra(RESELECT_DOWNLOAD, false)) showStatus(R.string.http_download_session_pick_same)
-        if (page == null) address.requestFocus()
+        if (page == null) {
+            showStartPanel()
+            address.requestFocus()
+        }
         updateControls()
+    }
+
+    /** Shown instead of an empty area while no page is open: bookmarks and recent visits. */
+    private fun showStartPanel() {
+        if (page != null || isFinishing) return
+        hideStartPanel()
+        val visits = TvBrowserHistory.list(this)
+        val bookmarks = TvBrowserOptions.bookmarks(this).take(START_ITEMS)
+        val recent = if (TvBrowserHistory.enabled(this)) visits.filter { it.url !in bookmarks }.take(START_ITEMS) else emptyList()
+        val column = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(12), 0, dp(12))
+        }
+        val entries = mutableListOf<Button>()
+        fun header(text: Int) = column.addView(TextView(this).apply {
+            setText(text)
+            setTextColor(Color.LTGRAY)
+            setPadding(dp(4), dp(12), 0, dp(6))
+        })
+        fun entry(url: String, title: String?) {
+            val host = Uri.parse(url).host.orEmpty().removePrefix("www.").ifEmpty { url }
+            val button = Button(this).apply {
+                id = View.generateViewId()
+                text = if (title.isNullOrEmpty()) host else "$title\n$host"
+                isAllCaps = false
+                gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                setTextSize(15f)
+                setTextColor(Color.WHITE)
+                setPadding(dp(14), dp(8), dp(14), dp(8))
+                background = focusBackground(accentFill = false)
+                backgroundTintList = null
+                setOnClickListener { openPage(url) }
+            }
+            column.addView(button, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(6) })
+            entries += button
+        }
+        if (bookmarks.isNotEmpty()) {
+            header(R.string.browser_bookmarks)
+            bookmarks.forEach { entry(it, TvBrowserHistory.titleFor(visits, it)) }
+        }
+        if (recent.isNotEmpty()) {
+            header(R.string.browser_start_recent)
+            recent.forEach { entry(it.url, it.title) }
+        }
+        if (entries.isEmpty()) column.addView(TextView(this).apply {
+            setText(R.string.browser_start_empty)
+            setTextColor(Color.LTGRAY)
+            setPadding(dp(4), dp(16), 0, 0)
+        })
+        val panel = ScrollView(this).apply { addView(column) }
+        content.addView(panel, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        startPanel = panel
+        entries.firstOrNull()?.let { first ->
+            first.nextFocusUpId = address.id
+            address.nextFocusDownId = first.id
+            for (index in 0 until tools.childCount) tools.getChildAt(index).nextFocusDownId = first.id
+        }
+    }
+
+    private fun hideStartPanel() {
+        startPanel?.let(content::removeView)
+        startPanel = null
     }
 
     private fun handleAddressDown(event: KeyEvent): Boolean {
@@ -246,6 +314,7 @@ internal class TvBrowserActivity : ComponentActivity() {
                 }
             }
         }
+        hideStartPanel()
         page = web
         address.nextFocusDownId = web.id
         for (index in 0 until tools.childCount) tools.getChildAt(index).nextFocusDownId = web.id
@@ -271,6 +340,7 @@ internal class TvBrowserActivity : ComponentActivity() {
         safeBrowsingEnabled = true
         useWideViewPort = true
         loadWithOverviewMode = true
+        textZoom = TvBrowserOptions.textZoom(this@TvBrowserActivity)
     }
 
     private fun pageClient() = object : WebViewClient() {
@@ -560,6 +630,8 @@ internal class TvBrowserActivity : ComponentActivity() {
         super.onResume()
         active = true
         page?.onResume()
+        // The text size may have changed in Settings while the browser was in the background.
+        page?.settings?.textZoom = TvBrowserOptions.textZoom(this)
     }
 
     override fun onPause() {
@@ -606,6 +678,7 @@ internal class TvBrowserActivity : ComponentActivity() {
         content.removeView(web)
         web.destroy()
         updateControls()
+        showStartPanel()
     }
 
     private fun horizontalBar() = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
@@ -657,6 +730,7 @@ internal class TvBrowserActivity : ComponentActivity() {
         private const val STATE_PAGE = "browser.page"
         private const val STATE_ADDRESS = "browser.address"
         private const val MAX_DRAFT_LENGTH = 8192
+        private const val START_ITEMS = 8
         private const val BACKGROUND = 0xFF0A0A0A.toInt()
         private const val TOOLBAR = 0xFF242426.toInt()
         private const val ACCENT = 0xFFCCFF00.toInt()

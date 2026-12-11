@@ -41,4 +41,7 @@
     <string name="browser_settings_history_hint">Las páginas visitadas se guardan solo en este dispositivo, hasta %1$d entradas.</string>
     <string name="browser_settings_history_count">Páginas guardadas: %1$d</string>
     <string name="browser_history_just_now">ahora mismo</string>
+    <string name="browser_start_recent">Recientes</string>
+    <string name="browser_start_empty">Escribe una dirección o una búsqueda en el campo de arriba. Aquí aparecerán los marcadores y los sitios recientes.</string>
+    <string name="browser_settings_text_zoom">Tamaño del texto del navegador</string>
 </resources>

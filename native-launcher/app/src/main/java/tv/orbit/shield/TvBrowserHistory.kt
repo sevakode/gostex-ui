@@ -141,3 +141,32 @@ internal fun BrowserHistorySettingRows(
                 .getButton(android.app.AlertDialog.BUTTON_NEGATIVE).requestFocus()
         })
 }
+
+/** Page text size for reading from the sofa; applied when the browser resumes. */
+@androidx.compose.runtime.Composable
+internal fun BrowserTextZoomSettingRow(
+    activity: android.app.Activity,
+    prefs: android.content.SharedPreferences,
+    modifier: androidx.compose.ui.Modifier,
+) {
+    var zoom by androidx.compose.runtime.remember(activity) { androidx.compose.runtime.mutableIntStateOf(TvBrowserOptions.textZoom(activity)) }
+    androidx.compose.runtime.DisposableEffect(activity, prefs) {
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == TvBrowserOptions.TEXT_ZOOM || key == null) zoom = TvBrowserOptions.textZoom(activity)
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        zoom = TvBrowserOptions.textZoom(activity)
+        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    SettingRow(tr(R.string.browser_settings_text_zoom), "$zoom%", modifier, onClick = {
+        val choices = TvBrowserOptions.textZooms
+        android.app.AlertDialog.Builder(activity)
+            .setTitle(R.string.browser_settings_text_zoom)
+            .setSingleChoiceItems(choices.map { "$it%" }.toTypedArray(), choices.indexOf(zoom)) { dialog, index ->
+                TvBrowserOptions.setTextZoom(activity, choices[index])
+                dialog.dismiss()
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
+    })
+}

@@ -41,4 +41,7 @@
     <string name="browser_settings_history_hint">Посещённые страницы хранятся только на этом устройстве, до %1$d записей.</string>
     <string name="browser_settings_history_count">Сохранено страниц: %1$d</string>
     <string name="browser_history_just_now">только что</string>
+    <string name="browser_start_recent">Недавние</string>
+    <string name="browser_start_empty">Введите адрес или запрос в строке выше. Здесь появятся закладки и недавние сайты.</string>
+    <string name="browser_settings_text_zoom">Размер текста в браузере</string>
 </resources>

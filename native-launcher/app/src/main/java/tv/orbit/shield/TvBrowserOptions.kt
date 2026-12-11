@@ -32,6 +32,18 @@ internal object TvBrowserOptions {
         prefs(context).edit().putString(SEARCH_PROVIDER, provider.id).apply()
     }
 
+    const val TEXT_ZOOM = "browser.textZoom"
+    val textZooms = listOf(100, 125, 150, 175, 200)
+
+    /** Page text size in percent; an unknown or corrupt stored value falls back to the WebView default. */
+    fun textZoom(context: Context): Int = runCatching { prefs(context).getInt(TEXT_ZOOM, 100) }
+        .getOrDefault(100).takeIf { it in textZooms } ?: 100
+
+    fun setTextZoom(context: Context, percent: Int) {
+        require(percent in textZooms)
+        prefs(context).edit().putInt(TEXT_ZOOM, percent).apply()
+    }
+
     fun quickDownload(context: Context): Boolean = runCatching {
         prefs(context).getBoolean(QUICK_DOWNLOAD, false)
     }.getOrDefault(false)

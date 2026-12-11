@@ -34,6 +34,15 @@ fun main() {
         {"url":"https://z.example/","title":"Z","time":2}]"""
     check(BrowserHistoryCodec.decode(raw, valid).map { it.url } == listOf("https://x.example/", "https://z.example/"))
     check(BrowserHistoryCodec.decode("not json", valid).isEmpty() && BrowserHistoryCodec.decode(null, valid).isEmpty())
+    // Desktop agent: Android/mobile markers removed from the device agent; unknown agents use a desktop fallback.
+    val tv = "Mozilla/5.0 (Linux; Android 11; SHIELD Android TV Build/RQ1A.210105.003; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/120.0.6099.230 Mobile Safari/537.36"
+    check(BrowserUserAgent.desktop(tv) == "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.6099.230 Safari/537.36")
+    val noMobile = "Mozilla/5.0 (Linux; Android 9; SHIELD Android TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/118.0 Safari/537.36"
+    check(BrowserUserAgent.desktop(noMobile) == "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/118.0 Safari/537.36")
+    for (odd in listOf(null, "", "Dalvik/2.1.0", "Mozilla/5.0 (Linux; Android 11) Android-Extra\u0007")) {
+        val agent = BrowserUserAgent.desktop(odd)
+        check("Android" !in agent && agent.startsWith("Mozilla/5.0 (X11; Linux x86_64)") && agent.none(Char::isISOControl)) { agent }
+    }
     // The cap keeps the newest entries.
     var many = emptyList<BrowserVisit>()
     for (i in 1..(BrowserHistoryCodec.MAX_ENTRIES + 20)) many = BrowserHistoryCodec.record(many, "https://p$i.example/", "P$i", i.toLong())
@@ -44,7 +53,7 @@ fun main() {
     check(BrowserHistoryCodec.search(search, "кино RUTRACKER").map { it.title } == listOf("Форум Кино"))
     check(BrowserHistoryCodec.search(search, "news missing").isEmpty())
     check(BrowserHistoryCodec.search(search, "   ") == search)
-    println("PASS: browser history order, caps, malformed data and search")
+    println("PASS: browser history order, caps, malformed data, search and desktop agent")
 }
 '''
 

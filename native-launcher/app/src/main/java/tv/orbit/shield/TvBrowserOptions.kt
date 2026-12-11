@@ -44,6 +44,14 @@ internal object TvBrowserOptions {
         prefs(context).edit().putInt(TEXT_ZOOM, percent).apply()
     }
 
+    const val DESKTOP_SITES = "browser.desktopSites"
+
+    fun desktopSites(context: Context): Boolean = runCatching { prefs(context).getBoolean(DESKTOP_SITES, false) }.getOrDefault(false)
+
+    fun setDesktopSites(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(DESKTOP_SITES, enabled).apply()
+    }
+
     fun quickDownload(context: Context): Boolean = runCatching {
         prefs(context).getBoolean(QUICK_DOWNLOAD, false)
     }.getOrDefault(false)

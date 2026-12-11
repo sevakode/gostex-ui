@@ -57,6 +57,7 @@ internal class TvBrowserActivity : ComponentActivity() {
     private var active = false
     private var currentUrl: String? = null
     private var startPanel: View? = null
+    private var reopenedWithoutGesture = false
 
     override fun attachBaseContext(base: Context) = super.attachBaseContext(Language.context(base))
 
@@ -160,9 +161,14 @@ internal class TvBrowserActivity : ComponentActivity() {
                 if (web?.canGoBack() == true) web.goBack() else finish()
             }
         })
-        currentUrl = savedInstanceState?.getString(STATE_PAGE)?.let(TvBrowserOptions::webUrl)
+        val restored = savedInstanceState?.getString(STATE_PAGE)?.let(TvBrowserOptions::webUrl)
+        val reopened = if (restored == null && savedInstanceState == null && !intent.getBooleanExtra(RESELECT_DOWNLOAD, false))
+            TvBrowserHistory.lastPage(this) else null
+        currentUrl = restored ?: reopened
         val draft = savedInstanceState?.getString(STATE_ADDRESS)
         currentUrl?.let(::openPage)
+        // A page reopened without the owner's action must not start downloads by itself.
+        reopenedWithoutGesture = reopened != null
         if (draft != null) address.setText(draft)
         if (intent.getBooleanExtra(RESELECT_DOWNLOAD, false)) showStatus(R.string.http_download_session_pick_same)
         if (page == null) {
@@ -304,6 +310,9 @@ internal class TvBrowserActivity : ComponentActivity() {
     }
 
     private fun openPage(url: String) {
+        // Every call is the owner's choice (address, bookmark, history, start panel) except the
+        // automatic reopen, which sets the flag again right after this call.
+        reopenedWithoutGesture = false
         currentUrl = url
         val web = page ?: createPage() ?: return
         showStatus(null)
@@ -348,7 +357,9 @@ internal class TvBrowserActivity : ComponentActivity() {
                 if (link == null) {
                     showStatus(R.string.browser_error_download)
                 } else {
-                    handOffDownload(link, size, mime.orEmpty())
+                    // The page that started a download is never reopened automatically.
+                    TvBrowserHistory.forgetLastPage(this@TvBrowserActivity)
+                    handOffDownload(link, size, mime.orEmpty(), allowQuick = !reopenedWithoutGesture)
                 }
             }
         }
@@ -379,12 +390,18 @@ internal class TvBrowserActivity : ComponentActivity() {
         useWideViewPort = true
         loadWithOverviewMode = true
         textZoom = TvBrowserOptions.textZoom(this@TvBrowserActivity)
+        userAgentString = desiredUserAgent()
     }
+
+    /** Null keeps the WebView's own agent; desktop mode asks sites for their computer layout. */
+    private fun desiredUserAgent(): String? = if (!TvBrowserOptions.desktopSites(this)) null
+        else BrowserUserAgent.desktop(runCatching { WebSettings.getDefaultUserAgent(this) }.getOrNull())
 
     private fun pageClient() = object : WebViewClient() {
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
             if (page !== view) return true
             val uri = request.url.toString()
+            if (request.isForMainFrame && request.hasGesture()) reopenedWithoutGesture = false
             if (TvBrowserOptions.webUrl(uri) != null) return false
             if (request.isForMainFrame && request.hasGesture()) {
                 val magnet = TvBrowserOptions.magnet(uri)
@@ -397,6 +414,12 @@ internal class TvBrowserActivity : ComponentActivity() {
             if (page === view) showStatus(null)
         }
 
+        // Pages assume a white canvas; unstyled text, JSON and plain files were black on the dark
+        // background. The dark colour stays until the first paint to avoid a white flash.
+        override fun onPageCommitVisible(view: WebView, url: String?) {
+            if (page === view) view.setBackgroundColor(Color.WHITE)
+        }
+
         override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
             if (page !== view) return
             val visited = url?.let(TvBrowserOptions::webUrl)
@@ -404,6 +427,7 @@ internal class TvBrowserActivity : ComponentActivity() {
                 currentUrl = visited
                 if (!address.hasFocus()) address.setText(visited)
                 if (!isReload) TvBrowserHistory.record(this@TvBrowserActivity, visited, view.title)
+                TvBrowserHistory.rememberPage(this@TvBrowserActivity, visited)
             }
             updateControls()
         }
@@ -578,7 +602,7 @@ internal class TvBrowserActivity : ComponentActivity() {
             .getButton(AlertDialog.BUTTON_NEGATIVE).requestFocus()
     }
 
-    private fun handOffDownload(link: String, size: Long, mime: String) {
+    private fun handOffDownload(link: String, size: Long, mime: String, allowQuick: Boolean = true) {
         if (!active || isFinishing || prompt != null) return
         val attachment = link.substringBefore('#')
         val cookieLookup: (String) -> String? = { CookieManager.getInstance().getCookie(it) }
@@ -586,7 +610,7 @@ internal class TvBrowserActivity : ComponentActivity() {
         // Check for their presence here so public same-origin attachments can still go directly
         // to the queue form. If WebView cannot report cookies, keep the review prompt.
         if (!intent.getBooleanExtra(RESELECT_DOWNLOAD, false) &&
-            link.startsWith("https://", ignoreCase = true) && TvBrowserOptions.quickDownload(this) &&
+            allowQuick && link.startsWith("https://", ignoreCase = true) && TvBrowserOptions.quickDownload(this) &&
             runCatching { cookieLookup(attachment).isNullOrBlank() }.getOrDefault(false)) {
             returnDownloadLink(link)
         } else {
@@ -673,6 +697,15 @@ internal class TvBrowserActivity : ComponentActivity() {
         page?.onResume()
         // The text size may have changed in Settings while the browser was in the background.
         page?.settings?.textZoom = TvBrowserOptions.textZoom(this)
+        // Desktop mode may also have changed; the page is asked again with the new agent.
+        page?.let { web ->
+            val wanted = desiredUserAgent()
+            val effective = wanted ?: runCatching { WebSettings.getDefaultUserAgent(this) }.getOrNull()
+            if (effective != null && web.settings.userAgentString != effective) {
+                web.settings.userAgentString = wanted
+                if (currentUrl != null) web.reload()
+            }
+        }
     }
 
     override fun onPause() {

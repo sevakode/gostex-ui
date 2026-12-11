@@ -44,4 +44,9 @@
     <string name="browser_start_recent">Recent</string>
     <string name="browser_start_empty">Type an address or a search in the field above. Bookmarks and recent sites will appear here.</string>
     <string name="browser_settings_text_zoom">Browser text size</string>
+    <string name="browser_settings_desktop">Desktop version of sites</string>
+    <string name="browser_settings_desktop_hint">Ask sites for their computer layout instead of the mobile one. Applies when you return to the browser.</string>
+    <string name="browser_settings_reopen">Reopen last page</string>
+    <string name="browser_settings_reopen_hint">The browser opens the page you left instead of the start screen.</string>
+    <string name="browser_settings_reopen_needs_history">Works only while browser history is saved.</string>
 </resources>

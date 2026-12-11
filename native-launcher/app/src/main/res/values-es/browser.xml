@@ -44,4 +44,9 @@
     <string name="browser_start_recent">Recientes</string>
     <string name="browser_start_empty">Escribe una dirección o una búsqueda en el campo de arriba. Aquí aparecerán los marcadores y los sitios recientes.</string>
     <string name="browser_settings_text_zoom">Tamaño del texto del navegador</string>
+    <string name="browser_settings_desktop">Versión de escritorio de los sitios</string>
+    <string name="browser_settings_desktop_hint">Pide a los sitios su diseño para ordenador en lugar del móvil. Se aplica al volver al navegador.</string>
+    <string name="browser_settings_reopen">Reabrir la última página</string>
+    <string name="browser_settings_reopen_hint">El navegador abre la página donde lo dejaste en lugar de la pantalla de inicio.</string>
+    <string name="browser_settings_reopen_needs_history">Solo funciona mientras se guarda el historial del navegador.</string>
 </resources>

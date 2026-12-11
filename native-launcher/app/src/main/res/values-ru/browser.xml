@@ -44,4 +44,9 @@
     <string name="browser_start_recent">Недавние</string>
     <string name="browser_start_empty">Введите адрес или запрос в строке выше. Здесь появятся закладки и недавние сайты.</string>
     <string name="browser_settings_text_zoom">Размер текста в браузере</string>
+    <string name="browser_settings_desktop">Полные версии сайтов</string>
+    <string name="browser_settings_desktop_hint">Просить у сайтов версию для компьютера вместо мобильной. Применяется при возврате в браузер.</string>
+    <string name="browser_settings_reopen">Открывать последнюю страницу</string>
+    <string name="browser_settings_reopen_hint">Браузер открывает страницу, на которой вы остановились, а не стартовый экран.</string>
+    <string name="browser_settings_reopen_needs_history">Работает, только пока сохраняется история браузера.</string>
 </resources>

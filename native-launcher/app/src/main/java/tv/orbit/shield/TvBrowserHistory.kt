@@ -59,11 +59,29 @@ internal object BrowserHistoryCodec {
     }
 }
 
+/** Desktop layout request: the device's own WebView agent without its Android and mobile markers. */
+internal object BrowserUserAgent {
+    private const val FALLBACK = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+    private val platform = Regex("""\(Linux; Android[^)]*\)""")
+    private val legacyVersion = Regex("""\s*\bVersion/\d+(?:\.\d+)*""")
+    private val mobile = Regex("""\s+Mobile(?=\s|$)""")
+
+    fun desktop(default: String?): String {
+        val agent = default.orEmpty().filterNot(Char::isISOControl)
+        if (!platform.containsMatchIn(agent)) return FALLBACK
+        val result = agent.replaceFirst(platform, "(X11; Linux x86_64)").replace(legacyVersion, "").replace(mobile, "")
+            .replace(Regex("\\s+"), " ").trim()
+        return result.takeIf { "Android" !in it && "Mozilla/" in it } ?: FALLBACK
+    }
+}
+
 /** Visited pages stay on this device; the on/off choice is a regular "orbit" preference. */
 internal object TvBrowserHistory {
     const val ENABLED = "browser.historyEnabled"
     private const val FILE = "orbit.browserHistory"
     private const val ENTRIES = "entries"
+    private const val LAST_PAGE = "lastPage"
+    const val REOPEN_LAST = "browser.reopenLast"
 
     private fun settings(context: Context) = context.getSharedPreferences("orbit", Context.MODE_PRIVATE)
     private fun store(context: Context) = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
@@ -72,6 +90,33 @@ internal object TvBrowserHistory {
 
     fun setEnabled(context: Context, enabled: Boolean) {
         settings(context).edit().putBoolean(ENABLED, enabled).apply()
+        if (!enabled) store(context).edit().remove(LAST_PAGE).apply()
+    }
+
+    /** The owner's choice to reopen the page they left; it only takes effect while history is saved. */
+    fun reopenLastChosen(context: Context): Boolean = runCatching { settings(context).getBoolean(REOPEN_LAST, false) }.getOrDefault(false)
+
+    private fun reopenLast(context: Context) = enabled(context) && reopenLastChosen(context)
+
+    fun setReopenLast(context: Context, enabled: Boolean) {
+        settings(context).edit().putBoolean(REOPEN_LAST, enabled).apply()
+        if (!enabled) store(context).edit().remove(LAST_PAGE).apply()
+    }
+
+    fun rememberPage(context: Context, url: String) {
+        if (!reopenLast(context)) return
+        TvBrowserOptions.webUrl(url)?.let { store(context).edit().putString(LAST_PAGE, it).apply() }
+    }
+
+    fun lastPage(context: Context): String? {
+        // A value left behind while the choice was off (for example by a settings import) is dropped, not revived.
+        if (!reopenLast(context)) { forgetLastPage(context); return null }
+        return runCatching { store(context).getString(LAST_PAGE, null) }.getOrNull()?.let(TvBrowserOptions::webUrl)
+    }
+
+    fun forgetLastPage(context: Context) {
+        val store = store(context)
+        if (store.contains(LAST_PAGE)) store.edit().remove(LAST_PAGE).apply()
     }
 
     fun list(context: Context): List<BrowserVisit> =
@@ -94,7 +139,14 @@ internal object TvBrowserHistory {
         if (visits.firstOrNull()?.url == page) save(context, BrowserHistoryCodec.retitle(visits, page, title))
     }
 
-    fun remove(context: Context, url: String) = save(context, BrowserHistoryCodec.remove(list(context), url))
+    /** Removing a page from history also stops it from being reopened. */
+    fun remove(context: Context, url: String) {
+        val store = store(context)
+        val edit = store.edit().putString(ENTRIES, BrowserHistoryCodec.encode(BrowserHistoryCodec.remove(list(context), url)))
+        val last = runCatching { store.getString(LAST_PAGE, null) }.getOrNull()
+        if (last != null && last == (TvBrowserOptions.webUrl(url) ?: url)) edit.remove(LAST_PAGE)
+        edit.apply()
+    }
 
     fun clear(context: Context) {
         store(context).edit().clear().apply()
@@ -180,4 +232,36 @@ internal fun BrowserTextZoomSettingRow(
             .setNegativeButton(R.string.cancel, null)
             .show()
     })
+}
+
+/** Desktop layouts and reopening the last page: owner choices for the TV browser. */
+@androidx.compose.runtime.Composable
+internal fun BrowserPageSettingRows(
+    activity: android.app.Activity,
+    prefs: android.content.SharedPreferences,
+    rowFocus: (String) -> androidx.compose.ui.Modifier,
+) {
+    var desktop by androidx.compose.runtime.remember(activity) { androidx.compose.runtime.mutableStateOf(TvBrowserOptions.desktopSites(activity)) }
+    var reopen by androidx.compose.runtime.remember(activity) { androidx.compose.runtime.mutableStateOf(TvBrowserHistory.reopenLastChosen(activity)) }
+    var history by androidx.compose.runtime.remember(activity) { androidx.compose.runtime.mutableStateOf(TvBrowserHistory.enabled(activity)) }
+    androidx.compose.runtime.DisposableEffect(activity, prefs) {
+        fun read() {
+            desktop = TvBrowserOptions.desktopSites(activity)
+            reopen = TvBrowserHistory.reopenLastChosen(activity)
+            history = TvBrowserHistory.enabled(activity)
+        }
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == null || key == TvBrowserOptions.DESKTOP_SITES || key == TvBrowserHistory.REOPEN_LAST || key == TvBrowserHistory.ENABLED) read()
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        read()
+        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    SettingRow(tr(R.string.browser_settings_desktop), tr(R.string.browser_settings_desktop_hint), rowFocus("browserDesktop"),
+        isSelected = desktop, trailing = if (desktop) "✓" else "—",
+        onClick = { TvBrowserOptions.setDesktopSites(activity, !TvBrowserOptions.desktopSites(activity)) })
+    SettingRow(tr(R.string.browser_settings_reopen),
+        tr(if (history) R.string.browser_settings_reopen_hint else R.string.browser_settings_reopen_needs_history),
+        rowFocus("browserReopen"), isSelected = reopen, trailing = if (reopen) "✓" else "—",
+        onClick = { TvBrowserHistory.setReopenLast(activity, !TvBrowserHistory.reopenLastChosen(activity)) })
 }

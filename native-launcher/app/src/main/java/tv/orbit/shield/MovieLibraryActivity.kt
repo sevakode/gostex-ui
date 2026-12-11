@@ -973,47 +973,59 @@ class MovieLibraryActivity : ComponentActivity() {
             if (!stillSelected()) return@launch
             val videos = entry.files.filter { TorrPlayback.isVideo(it.path) && it.size > 0 }
             if (videos.isEmpty()) { toast(R.string.movies_no_video); return@launch }
-            fun save(file: TorrCatalogFile) {
+            /** Returns the message for one file; a stale record of a deleted copy is forgotten and re-queued. */
+            suspend fun saveOne(file: TorrCatalogFile): Int {
+                suspend fun request() = TorrPrefetch.start(this@MovieLibraryActivity, movieId, entry, listOf(file), file.id,
+                    backend = backend, ensureSelected = true, canStart = ::stillSelected)
+                return try {
+                    val first = request() ?: return R.string.offline_save_failed
+                    if (first.state != "done") return R.string.offline_save_queued
+                    val context = this@MovieLibraryActivity
+                    val retry = withContext(Dispatchers.IO) {
+                        when {
+                            TorrPrefetch.savedStatus(context, first) == SavedVideoIntegrity.Result.VALID -> false
+                            first.prefetchMovieId == movieId && TorrDownloadDocuments.confirmedMissing(context, first) -> {
+                                TorrDownloadDocuments.deletePrefetch(context, first)
+                                true
+                            }
+                            else -> null
+                        }
+                    }
+                    when (retry) {
+                        false -> R.string.offline_save_already
+                        null -> R.string.prefetch_missing
+                        true -> if (stillSelected() && request()?.state?.let { it != "done" } == true)
+                            R.string.offline_save_queued else R.string.offline_save_failed
+                    }
+                } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                catch (_: Exception) { R.string.offline_save_failed }
+            }
+            fun save(files: List<TorrCatalogFile>) {
                 if (!stillSelected()) return
                 busy = true; progressMessage = getString(R.string.offline_save_preparing)
                 lifecycleScope.launch {
-                    suspend fun request() = TorrPrefetch.start(this@MovieLibraryActivity, movieId, entry, listOf(file), file.id,
-                        backend = backend, ensureSelected = true, canStart = ::stillSelected)
-                    var savedValid = false
-                    val job = try {
-                        val first = request()
-                        var forgotten = false
-                        val checked = if (first?.state != "done") first else withContext(Dispatchers.IO) {
-                            val context = this@MovieLibraryActivity
-                            when {
-                                TorrPrefetch.savedStatus(context, first) == SavedVideoIntegrity.Result.VALID -> { savedValid = true; first }
-                                // The copy was deleted outside GOSTEX: forget the stale record and download again.
-                                first.prefetchMovieId == movieId && TorrDownloadDocuments.confirmedMissing(context, first) -> {
-                                    TorrDownloadDocuments.deletePrefetch(context, first)
-                                    forgotten = true
-                                    null
-                                }
-                                else -> first
-                            }
+                    val outcomes = mutableListOf<Int>()
+                    try {
+                        for (file in files) {
+                            if (!stillSelected()) break
+                            outcomes += saveOne(file)
                         }
-                        if (forgotten && stillSelected()) request() else checked
-                    } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-                    catch (_: Exception) { null }
-                    finally { if (generation == requestGeneration) busy = false }
-                    if (!stillSelected()) return@launch
-                    toast(when {
-                        job == null -> R.string.offline_save_failed
-                        job.state != "done" -> R.string.offline_save_queued
-                        savedValid -> R.string.offline_save_already
-                        else -> R.string.prefetch_missing
-                    })
+                    } finally { if (generation == requestGeneration) busy = false }
+                    if (!stillSelected() || outcomes.isEmpty()) return@launch
+                    if (files.size == 1) toast(outcomes.single())
+                    else android.widget.Toast.makeText(this@MovieLibraryActivity, getString(R.string.offline_save_all_result,
+                        outcomes.count { it == R.string.offline_save_queued },
+                        outcomes.count { it == R.string.offline_save_already },
+                        outcomes.count { it != R.string.offline_save_queued && it != R.string.offline_save_already }),
+                        android.widget.Toast.LENGTH_LONG).show()
                 }
             }
-            if (videos.size == 1) { save(videos.single()); return@launch }
+            if (videos.size == 1) { save(videos); return@launch }
             val paths = videos.map { it.path }
             val suggested = suggestFilename(paths, source.filenameHint)
             val dialog = AlertDialog.Builder(this@MovieLibraryActivity).setTitle(R.string.offline_save_choose)
-                .setItems(mediaFileLabels(videos).toTypedArray()) { _, index -> save(videos[index]) }
+                .setItems(mediaFileLabels(videos).toTypedArray()) { _, index -> save(listOf(videos[index])) }
+                .setNeutralButton(getString(R.string.offline_save_all, videos.size)) { _, _ -> save(videos) }
                 .setNegativeButton(R.string.movies_cancel, null).create()
             dialog.show()
             suggested?.let { dialog.listView?.apply { setSelection(it); requestFocus() } }

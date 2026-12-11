@@ -9,4 +9,6 @@
     <string name="offline_save_choose">Elige el archivo que quieres guardar</string>
     <string name="offline_in_progress">Guardando sin conexión</string>
     <string name="offline_saved_files">Guardado sin conexión</string>
+    <string name="offline_save_all">Guardar todos (%1$d)</string>
+    <string name="offline_save_all_result">En cola: %1$d · ya guardados: %2$d · no añadidos: %3$d</string>
 </resources>

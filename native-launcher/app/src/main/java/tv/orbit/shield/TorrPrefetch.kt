@@ -288,6 +288,9 @@ internal object TorrPrefetch {
             listOfNotNull(episodes.singleOrNull { it.id == currentId && it.id !in existingIds && it.bytes > 0 })
         } else planEpisodePrefetch(episodes, currentId, count(context), existingIds,
             Long.MAX_VALUE, reserve, cap, used, includeCurrent)
+        // Bytes still owed to unfinished downloads in this folder are already spoken for.
+        val owed = existing.filter { it.tree == tree.toString() && it.state in setOf("queued", "running", "paused", "finalizing") }
+            .fold(0L) { sum, job -> val left = (job.total - job.offset).coerceAtLeast(0); if (Long.MAX_VALUE - sum < left) Long.MAX_VALUE else sum + left }
         val prepared = mutableListOf<TorrDownloadJob>()
         for (candidate in candidates) {
             val file = videos.first { it.id == candidate.id }
@@ -301,7 +304,8 @@ internal object TorrPrefetch {
             val enough = runCatching {
                 TorrSafTarget.open(context.contentResolver, Uri.parse(job.document)).use { target ->
                     val free = target.availableBytes()
-                    free >= reserve && candidate.bytes <= free - reserve - prepared.filter { it.state != "done" }.sumOf { it.total }
+                    val pending = prepared.filter { it.state != "done" }.sumOf { it.total }
+                    free >= reserve && owed <= free - reserve && candidate.bytes <= free - reserve - owed - pending
                 }
             }.getOrDefault(false)
             if (!enough) { runCatching { TorrDownloadDocuments.discard(context, job.id) }; break }

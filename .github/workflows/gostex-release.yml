@@ -173,6 +173,7 @@ jobs:
             native-launcher/checks/check_http_queue_records.py \
             native-launcher/checks/check_torr_playback_logic.py \
             native-launcher/checks/check_torr_prefetch_plan.py \
+            native-launcher/checks/check_browser_history.py \
             native-launcher/checks/check_torr_completed_store.py \
             native-launcher/checks/check_torr_store_race.py \
             native-launcher/checks/check_torr_download_history.py \

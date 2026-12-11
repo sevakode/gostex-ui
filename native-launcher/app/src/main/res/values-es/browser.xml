@@ -25,4 +25,20 @@
     <string name="browser_pointer">Puntero</string>
     <string name="browser_pointer_hint">Flechas para mover · OK para seleccionar · Atrás para salir del puntero</string>
     <string name="browser_use_site_session">Usar la sesión del sitio</string>
+    <string name="browser_history">Historial</string>
+    <string name="browser_history_hint">Historial · mantén OK para acciones</string>
+    <string name="browser_history_empty">Todavía no hay páginas visitadas.</string>
+    <string name="browser_history_off">El historial está desactivado. Actívalo en Ajustes → Sistema → Guardar historial del navegador.</string>
+    <string name="browser_history_search">Buscar en el historial</string>
+    <string name="browser_history_search_again">Buscar en el historial · «%1$s»</string>
+    <string name="browser_history_search_go">Buscar</string>
+    <string name="browser_history_not_found">No se encontró nada</string>
+    <string name="browser_history_open">Abrir</string>
+    <string name="browser_history_remove">Quitar del historial</string>
+    <string name="browser_history_clear">Borrar historial</string>
+    <string name="browser_history_clear_confirm">¿Borrar todo el historial del navegador en este dispositivo? Los marcadores se conservan.</string>
+    <string name="browser_settings_history">Guardar historial del navegador</string>
+    <string name="browser_settings_history_hint">Las páginas visitadas se guardan solo en este dispositivo, hasta %1$d entradas.</string>
+    <string name="browser_settings_history_count">Páginas guardadas: %1$d</string>
+    <string name="browser_history_just_now">ahora mismo</string>
 </resources>

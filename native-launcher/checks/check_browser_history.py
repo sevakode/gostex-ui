@@ -1,0 +1,69 @@
+"""Exercise the production browser-history list logic (order, dedup, caps, search, malformed data).
+
+SharedPreferences persistence, WebView callbacks, dialogs and TV focus are device checks.
+"""
+import hashlib
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+from kotlin_toolchain import ROOT, JAVA, COMPILER as compiler, jar as gradle_jar
+
+SOURCE = ROOT / 'native-launcher/app/src/main/java/tv/orbit/shield/TvBrowserHistory.kt'
+source = SOURCE.read_text()
+codec = source[source.index('internal data class BrowserVisit'):source.index('/** Visited pages stay on this device')]
+
+CHECKS = '''package tv.orbit.shield
+fun main() {
+    val valid: (String) -> String? = { if (it.startsWith("https://") || it.startsWith("http://")) it else null }
+    var visits = emptyList<BrowserVisit>()
+    visits = BrowserHistoryCodec.record(visits, "https://a.example/", "A", 1)
+    visits = BrowserHistoryCodec.record(visits, "https://b.example/", " B\\u0007 ", 2)
+    check(visits.map { it.url } == listOf("https://b.example/", "https://a.example/"))
+    check(visits.first().title == "B")
+    // A repeat visit moves up and keeps the known title when the new one is blank.
+    visits = BrowserHistoryCodec.record(visits, "https://a.example/", "", 3)
+    check(visits.map { it.url } == listOf("https://a.example/", "https://b.example/") && visits.first().title == "A")
+    check(BrowserHistoryCodec.retitle(visits, "https://a.example/", "New").first().title == "New")
+    check(BrowserHistoryCodec.retitle(visits, "https://a.example/", "  ").first().title == "A")
+    check(BrowserHistoryCodec.remove(visits, "https://a.example/").map { it.url } == listOf("https://b.example/"))
+    // Encode/decode round trip and filtering of malformed, duplicate and invalid entries.
+    check(BrowserHistoryCodec.decode(BrowserHistoryCodec.encode(visits), valid) == visits)
+    val raw = """[{"url":"https://x.example/","title":"X","time":5},{"url":"https://x.example/","title":"dup","time":4},
+        {"url":"javascript:alert(1)","title":"bad","time":3},{"url":"https://y.example/","time":0},7,null,
+        {"url":"https://z.example/","title":"Z","time":2}]"""
+    check(BrowserHistoryCodec.decode(raw, valid).map { it.url } == listOf("https://x.example/", "https://z.example/"))
+    check(BrowserHistoryCodec.decode("not json", valid).isEmpty() && BrowserHistoryCodec.decode(null, valid).isEmpty())
+    // The cap keeps the newest entries.
+    var many = emptyList<BrowserVisit>()
+    for (i in 1..(BrowserHistoryCodec.MAX_ENTRIES + 20)) many = BrowserHistoryCodec.record(many, "https://p$i.example/", "P$i", i.toLong())
+    check(many.size == BrowserHistoryCodec.MAX_ENTRIES && many.first().url == "https://p${BrowserHistoryCodec.MAX_ENTRIES + 20}.example/")
+    check(BrowserHistoryCodec.record(emptyList(), "https://t.example/", "t".repeat(1000), 1).first().title.length == 300)
+    // Search: every word in the title or address, case-insensitive; blank query keeps all.
+    val search = listOf(BrowserVisit("https://rutracker.org/forum", "Форум Кино", 1), BrowserVisit("https://news.example/", "News", 2))
+    check(BrowserHistoryCodec.search(search, "кино RUTRACKER").map { it.title } == listOf("Форум Кино"))
+    check(BrowserHistoryCodec.search(search, "news missing").isEmpty())
+    check(BrowserHistoryCodec.search(search, "   ") == search)
+    println("PASS: browser history order, caps, malformed data and search")
+}
+'''
+
+local_json = ROOT / '.tools/native/test-json/json-20240303.jar'
+json_jar = (Path(os.environ['PORTABLE_TEST_JSON_JAR']) if os.environ.get('PORTABLE_TEST_JSON_JAR')
+            else local_json if local_json.is_file() else gradle_jar('org.json', 'json', '20180813'))
+verified_json = {
+    '3cf6cd6892e32e2b4c1c39e0f52f5248a2f5b37646fdfbb79a66b46b618414ed',
+    '518080049ba83181914419d11a25d9bc9833a2d729b6a6e7469fa52851356da8',
+}
+if not json_jar.is_file() or hashlib.sha256(json_jar.read_bytes()).hexdigest() not in verified_json:
+    raise SystemExit('Provide a verified org.json 20180813 or 20240303 test jar in PORTABLE_TEST_JSON_JAR')
+classpath = ':'.join(map(str, [compiler[1], compiler[-1], json_jar]))
+with tempfile.TemporaryDirectory(prefix='gostex-browser-history-') as folder:
+    temporary = Path(folder)
+    (temporary / 'Codec.kt').write_text('package tv.orbit.shield\nimport org.json.JSONArray\nimport org.json.JSONObject\n' + codec)
+    (temporary / 'Checks.kt').write_text(CHECKS)
+    classes = temporary / 'classes'
+    subprocess.run([str(JAVA), '-cp', ':'.join(map(str, compiler)), 'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler',
+                    '-no-stdlib', '-no-reflect', '-classpath', classpath, '-d', str(classes),
+                    str(temporary / 'Codec.kt'), str(temporary / 'Checks.kt')], check=True)
+    subprocess.run([str(JAVA), '-cp', f'{classes}:{classpath}', 'tv.orbit.shield.ChecksKt'], check=True)

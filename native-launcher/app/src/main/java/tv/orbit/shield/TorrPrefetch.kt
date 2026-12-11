@@ -284,7 +284,8 @@ internal object TorrPrefetch {
         // Shared group paths must not create duplicate physical copies for the other engine.
         val existingIds = existing.filter { it.hash.equals(entry.hash, true) }.map { it.index }.toSet()
         val candidates = if (ensureSelected) {
-            listOfNotNull(episodes.singleOrNull { it.id == currentId && it.id !in existingIds && it.bytes in 1..(cap - used) })
+            // The user chose this exact file; the automatic-series quota does not apply, free space is checked below.
+            listOfNotNull(episodes.singleOrNull { it.id == currentId && it.id !in existingIds && it.bytes > 0 })
         } else planEpisodePrefetch(episodes, currentId, count(context), existingIds,
             Long.MAX_VALUE, reserve, cap, used, includeCurrent)
         val prepared = mutableListOf<TorrDownloadJob>()

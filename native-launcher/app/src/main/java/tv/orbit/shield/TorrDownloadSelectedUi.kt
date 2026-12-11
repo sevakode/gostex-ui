@@ -196,6 +196,11 @@ internal fun TorrDownloadSelectedUi(
         if (chosenFiles.isNotEmpty()) SettingRow(tr(R.string.torr_download_selected, chosenFiles.size), onClick = {
             if (!busy) activity.chooseTorrDestination(current, current.files.filter { it.id in chosenFiles }, backend)
         })
+        // A single-file torrent (a typical movie) gets a direct action instead of select-then-download.
+        if (current.files.size == 1 && chosenFiles.isEmpty()) SettingRow(tr(R.string.torr_download_single),
+            android.text.format.Formatter.formatShortFileSize(activity, current.files.single().size), onClick = {
+                if (!busy) activity.chooseTorrDestination(current, current.files, backend)
+            })
         if (current.files.size in 2..100) SettingRow(tr(R.string.torr_download_all, current.files.size), onClick = {
             if (!busy) activity.chooseTorrDestination(current, current.files, backend)
         })

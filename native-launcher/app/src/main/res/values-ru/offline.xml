@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="offline_save">Сохранить для офлайна</string>
+    <string name="offline_save_preparing">Готовим офлайн-копию…</string>
+    <string name="offline_save_folder">Выберите папку загрузок в «Загрузки → Параметры», чтобы сохранять офлайн.</string>
+    <string name="offline_save_failed">Файл не добавлен в загрузки. Проверьте папку и свободное место.</string>
+    <string name="offline_save_already">Этот файл уже сохранён для просмотра офлайн.</string>
+    <string name="offline_save_queued">Сохраняем для офлайна. Прогресс виден в этой карточке.</string>
+    <string name="offline_save_choose">Выберите файл для сохранения</string>
+    <string name="offline_in_progress">Сохранение для офлайна</string>
+    <string name="offline_saved_files">Сохранено для офлайна</string>
+</resources>

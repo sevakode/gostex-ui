@@ -3481,6 +3481,7 @@ private fun SettingsSystemGroupRows(
         trailing = if (quickDownload) "✓" else "—",
         onClick = { TvBrowserOptions.setQuickDownload(activity, !TvBrowserOptions.quickDownload(activity)) }
     )
+    BrowserHistorySettingRows(activity, prefs, rowFocus)
     DefaultHomeSetting(activity, rowFocus("defaultHome"))
     SettingRow(tr(R.string.settings_device_title), modifier = rowFocus("shield"), onClick = { activity.openSettings() })
     SettingRow(tr(R.string.settings_services_title), tr(R.string.settings_services_summary), rowFocus("services"), onClick = { onSection("services") })

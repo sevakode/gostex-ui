@@ -1,0 +1,143 @@
+package tv.orbit.shield
+
+import android.content.Context
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import org.json.JSONArray
+import org.json.JSONObject
+
+internal data class BrowserVisit(val url: String, val title: String, val visitedAt: Long)
+
+/** Pure list operations, kept free of Android types so host checks can exercise them. */
+internal object BrowserHistoryCodec {
+    const val MAX_ENTRIES = 300
+    private const val MAX_TITLE = 300
+    private const val MAX_URL = 8192
+
+    private fun cleanTitle(title: String?): String =
+        title.orEmpty().filterNot(Char::isISOControl).trim().take(MAX_TITLE)
+
+    fun decode(json: String?, validUrl: (String) -> String?): List<BrowserVisit> = runCatching {
+        val array = JSONArray(json ?: "[]")
+        val seen = HashSet<String>()
+        (0 until minOf(array.length(), MAX_ENTRIES)).mapNotNull { index ->
+            val item = array.optJSONObject(index) ?: return@mapNotNull null
+            val url = item.optString("url").takeIf { it.length in 1..MAX_URL }?.let(validUrl) ?: return@mapNotNull null
+            val time = item.optLong("time", -1).takeIf { it > 0 } ?: return@mapNotNull null
+            if (!seen.add(url)) null else BrowserVisit(url, cleanTitle(item.optString("title")), time)
+        }
+    }.getOrDefault(emptyList())
+
+    fun encode(visits: List<BrowserVisit>): String = JSONArray().apply {
+        visits.take(MAX_ENTRIES).forEach { put(JSONObject().put("url", it.url).put("title", it.title).put("time", it.visitedAt)) }
+    }.toString()
+
+    /** Most recent first; a repeat visit moves the page up and keeps a known title. */
+    fun record(visits: List<BrowserVisit>, url: String, title: String?, now: Long): List<BrowserVisit> {
+        val previous = visits.firstOrNull { it.url == url }
+        val name = cleanTitle(title).ifEmpty { previous?.title.orEmpty() }
+        return (listOf(BrowserVisit(url, name, now)) + visits.filter { it.url != url }).take(MAX_ENTRIES)
+    }
+
+    fun retitle(visits: List<BrowserVisit>, url: String, title: String?): List<BrowserVisit> {
+        val name = cleanTitle(title)
+        if (name.isEmpty()) return visits
+        return visits.map { if (it.url == url) it.copy(title = name) else it }
+    }
+
+    fun remove(visits: List<BrowserVisit>, url: String): List<BrowserVisit> = visits.filter { it.url != url }
+
+    /** Every word must appear in the title or the address, ignoring case. */
+    fun search(visits: List<BrowserVisit>, query: String): List<BrowserVisit> {
+        val words = query.trim().lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        if (words.isEmpty()) return visits
+        return visits.filter { visit ->
+            val text = (visit.title + " " + visit.url).lowercase()
+            words.all { it in text }
+        }
+    }
+}
+
+/** Visited pages stay on this device; the on/off choice is a regular "orbit" preference. */
+internal object TvBrowserHistory {
+    const val ENABLED = "browser.historyEnabled"
+    private const val FILE = "orbit.browserHistory"
+    private const val ENTRIES = "entries"
+
+    private fun settings(context: Context) = context.getSharedPreferences("orbit", Context.MODE_PRIVATE)
+    private fun store(context: Context) = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+
+    fun enabled(context: Context): Boolean = runCatching { settings(context).getBoolean(ENABLED, true) }.getOrDefault(true)
+
+    fun setEnabled(context: Context, enabled: Boolean) {
+        settings(context).edit().putBoolean(ENABLED, enabled).apply()
+    }
+
+    fun list(context: Context): List<BrowserVisit> =
+        BrowserHistoryCodec.decode(runCatching { store(context).getString(ENTRIES, null) }.getOrNull(), TvBrowserOptions::webUrl)
+
+    private fun save(context: Context, visits: List<BrowserVisit>) {
+        store(context).edit().putString(ENTRIES, BrowserHistoryCodec.encode(visits)).apply()
+    }
+
+    fun record(context: Context, url: String, title: String?) {
+        if (!enabled(context)) return
+        val page = TvBrowserOptions.webUrl(url) ?: return
+        save(context, BrowserHistoryCodec.record(list(context), page, title, System.currentTimeMillis()))
+    }
+
+    fun retitle(context: Context, url: String, title: String?) {
+        if (!enabled(context)) return
+        val page = TvBrowserOptions.webUrl(url) ?: return
+        val visits = list(context)
+        if (visits.firstOrNull()?.url == page) save(context, BrowserHistoryCodec.retitle(visits, page, title))
+    }
+
+    fun remove(context: Context, url: String) = save(context, BrowserHistoryCodec.remove(list(context), url))
+
+    fun clear(context: Context) {
+        store(context).edit().clear().apply()
+    }
+
+    fun titleFor(visits: List<BrowserVisit>, url: String): String? =
+        visits.firstOrNull { it.url == url }?.title?.takeIf { it.isNotEmpty() }
+}
+
+/** Settings rows for the system group of the right-side panel. */
+@androidx.compose.runtime.Composable
+internal fun BrowserHistorySettingRows(
+    activity: android.app.Activity,
+    prefs: android.content.SharedPreferences,
+    rowFocus: (String) -> androidx.compose.ui.Modifier,
+) {
+    var enabled by androidx.compose.runtime.remember(activity) { androidx.compose.runtime.mutableStateOf(TvBrowserHistory.enabled(activity)) }
+    var count by androidx.compose.runtime.remember(activity) { androidx.compose.runtime.mutableIntStateOf(0) }
+    androidx.compose.runtime.DisposableEffect(activity, prefs) {
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == TvBrowserHistory.ENABLED || key == null) enabled = TvBrowserHistory.enabled(activity)
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        enabled = TvBrowserHistory.enabled(activity)
+        count = TvBrowserHistory.list(activity).size
+        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    SettingRow(
+        tr(R.string.browser_settings_history),
+        tr(R.string.browser_settings_history_hint, BrowserHistoryCodec.MAX_ENTRIES),
+        rowFocus("browserHistory"), isSelected = enabled,
+        trailing = if (enabled) "✓" else "—",
+        onClick = { TvBrowserHistory.setEnabled(activity, !TvBrowserHistory.enabled(activity)) },
+    )
+    if (count > 0) SettingRow(tr(R.string.browser_history_clear), tr(R.string.browser_settings_history_count, count),
+        rowFocus("browserHistoryClear"), onClick = {
+            android.app.AlertDialog.Builder(activity).setTitle(R.string.browser_history_clear)
+                .setMessage(R.string.browser_history_clear_confirm)
+                .setPositiveButton(R.string.browser_history_clear) { _, _ ->
+                    TvBrowserHistory.clear(activity)
+                    count = 0
+                }
+                .setNegativeButton(R.string.cancel, null)
+                .show()
+                .getButton(android.app.AlertDialog.BUTTON_NEGATIVE).requestFocus()
+        })
+}

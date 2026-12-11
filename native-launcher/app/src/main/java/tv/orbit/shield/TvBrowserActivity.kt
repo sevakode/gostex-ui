@@ -107,6 +107,7 @@ internal class TvBrowserActivity : ComponentActivity() {
             addControl(forwardButton)
             addControl(reloadButton)
             addControl(control("☆", R.string.browser_bookmarks, ::showBookmarks))
+            addControl(control("☰", R.string.browser_history) { showHistory() })
             addControl(pointerButton)
             addControl(control("↓", R.string.browser_downloads, ::finish))
         }
@@ -229,6 +230,10 @@ internal class TvBrowserActivity : ComponentActivity() {
                     loadingBar.progress = value
                     loadingBar.visibility = if (value < 100) View.VISIBLE else View.INVISIBLE
                 }
+
+                override fun onReceivedTitle(view: WebView, title: String?) {
+                    if (page === view) view.url?.let { TvBrowserHistory.retitle(this@TvBrowserActivity, it, title) }
+                }
             }
             webViewClient = pageClient()
             setDownloadListener { url, _, _, mime, size ->
@@ -290,6 +295,7 @@ internal class TvBrowserActivity : ComponentActivity() {
             if (visited != null) {
                 currentUrl = visited
                 if (!address.hasFocus()) address.setText(visited)
+                if (!isReload) TvBrowserHistory.record(this@TvBrowserActivity, visited, view.title)
             }
             updateControls()
         }
@@ -325,9 +331,12 @@ internal class TvBrowserActivity : ComponentActivity() {
     private fun showBookmarks() {
         val bookmarks = TvBrowserOptions.bookmarks(this)
         val url = currentUrl
+        val visits = TvBrowserHistory.list(this)
+        // Show the page title remembered in history, when there is one, above the address.
+        val labels = bookmarks.map { link -> TvBrowserHistory.titleFor(visits, link)?.let { "$it\n$link" } ?: link }
         AlertDialog.Builder(this).setTitle(R.string.browser_bookmarks).apply {
             if (bookmarks.isEmpty()) setMessage(R.string.browser_no_bookmarks)
-            else setItems(bookmarks.toTypedArray()) { _, index -> openPage(bookmarks[index]) }
+            else setItems(labels.toTypedArray()) { _, index -> openPage(bookmarks[index]) }
             if (url != null) {
                 val action = if (url in bookmarks) R.string.browser_bookmark_remove else R.string.browser_bookmark_add
                 setNeutralButton(action) { _, _ ->
@@ -340,6 +349,122 @@ internal class TvBrowserActivity : ComponentActivity() {
             }
             setNegativeButton(R.string.cancel, null)
         }.show()
+    }
+
+    private fun showHistory(query: String? = null) {
+        if (isFinishing) return
+        val all = TvBrowserHistory.list(this)
+        val visits = if (query == null) all else BrowserHistoryCodec.search(all, query)
+        val now = System.currentTimeMillis()
+        val labels = visits.map { visit ->
+            val host = Uri.parse(visit.url).host.orEmpty().removePrefix("www.").ifEmpty { visit.url }
+            val time = if (now - visit.visitedAt in 0 until 60_000) getString(R.string.browser_history_just_now)
+                else android.text.format.DateUtils.getRelativeTimeSpanString(visit.visitedAt, now,
+                    android.text.format.DateUtils.MINUTE_IN_MILLIS, android.text.format.DateUtils.FORMAT_ABBREV_RELATIVE)
+            "${visit.title.ifEmpty { host }}\n$host · $time"
+        }
+        // The first row searches the full history; entries follow it.
+        val searchRow = if (all.isNotEmpty()) listOf(
+            if (query == null) getString(R.string.browser_history_search) else getString(R.string.browser_history_search_again, query)
+        ) else emptyList()
+        val builder = AlertDialog.Builder(this)
+            .setTitle(when {
+                all.isEmpty() -> getString(R.string.browser_history)
+                visits.isEmpty() -> getString(R.string.browser_history_not_found)
+                else -> getString(R.string.browser_history_hint)
+            })
+            .setNegativeButton(R.string.cancel, null)
+        when {
+            all.isEmpty() -> builder.setMessage(if (TvBrowserHistory.enabled(this)) R.string.browser_history_empty else R.string.browser_history_off)
+            visits.isEmpty() -> builder.setItems(searchRow.toTypedArray()) { _, _ -> searchHistory(query) }
+            else -> builder.setItems((searchRow + labels).toTypedArray()) { _, index ->
+                if (index == 0) searchHistory(query) else openPage(visits[index - 1].url)
+            }
+        }
+        if (all.isNotEmpty()) builder.setNeutralButton(R.string.browser_history_clear) { _, _ -> confirmClearHistory() }
+        val dialog = builder.create()
+        var actionsShown = false
+        fun actions(index: Int): Boolean {
+            val visit = visits.getOrNull(index - 1) ?: return true
+            if (!actionsShown) { actionsShown = true; dialog.dismiss(); showVisitActions(visit, query) }
+            return true
+        }
+        dialog.setOnShowListener {
+            dialog.listView?.apply {
+                setOnItemLongClickListener { _, _, index, _ -> actions(index) }
+                // Holding OK on a remote marks the first key repeat as a long press.
+                setOnKeyListener { list, keyCode, event ->
+                    val confirm = keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER ||
+                        keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER || keyCode == KeyEvent.KEYCODE_BUTTON_A
+                    if (confirm && event.action == KeyEvent.ACTION_DOWN && event.isLongPress) actions((list as android.widget.ListView).selectedItemPosition)
+                    else false
+                }
+            }
+        }
+        dialog.show()
+        // Start on the newest entry rather than the search row.
+        if (visits.isNotEmpty()) dialog.listView?.apply { setSelection(1); requestFocus() }
+    }
+
+    private fun searchHistory(previous: String?) {
+        val input = EditText(this).apply {
+            setSingleLine()
+            setText(previous.orEmpty())
+            setSelectAllOnFocus(true)
+            imeOptions = EditorInfo.IME_ACTION_SEARCH or EditorInfo.IME_FLAG_NO_EXTRACT_UI
+        }
+        val frame = FrameLayout(this).apply {
+            setPadding(dp(20), dp(8), dp(20), 0)
+            addView(input, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT))
+        }
+        val dialog = AlertDialog.Builder(this).setTitle(R.string.browser_history_search)
+            .setView(frame)
+            .setPositiveButton(R.string.browser_history_search_go) { _, _ ->
+                getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(input.windowToken, 0)
+                showHistory(input.text.toString().trim().take(200).ifEmpty { null })
+            }
+            .setNegativeButton(R.string.cancel) { _, _ -> showHistory(previous) }
+            .create()
+        input.setOnEditorActionListener { _, action, event ->
+            if (action == EditorInfo.IME_ACTION_SEARCH ||
+                (event?.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN)) {
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick(); true
+            } else false
+        }
+        dialog.show()
+        input.requestFocus()
+    }
+
+    private fun showVisitActions(visit: BrowserVisit, query: String?) {
+        val bookmarked = visit.url in TvBrowserOptions.bookmarks(this)
+        val actions = listOf(
+            getString(R.string.browser_history_open),
+            getString(if (bookmarked) R.string.browser_bookmark_remove else R.string.browser_bookmark_add),
+            getString(R.string.browser_history_remove),
+        )
+        AlertDialog.Builder(this).setTitle(visit.title.ifEmpty { visit.url })
+            .setItems(actions.toTypedArray()) { _, index ->
+                when (index) {
+                    0 -> openPage(visit.url)
+                    1 -> {
+                        try { TvBrowserOptions.toggleBookmark(this, visit.url) }
+                        catch (_: IllegalArgumentException) { showStatus(R.string.browser_bookmark_limit) }
+                        showHistory(query)
+                    }
+                    else -> { TvBrowserHistory.remove(this, visit.url); showHistory(query) }
+                }
+            }
+            .setNegativeButton(R.string.cancel) { _, _ -> showHistory(query) }
+            .show()
+    }
+
+    private fun confirmClearHistory() {
+        AlertDialog.Builder(this).setTitle(R.string.browser_history_clear)
+            .setMessage(R.string.browser_history_clear_confirm)
+            .setPositiveButton(R.string.browser_history_clear) { _, _ -> TvBrowserHistory.clear(this) }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
+            .getButton(AlertDialog.BUTTON_NEGATIVE).requestFocus()
     }
 
     private fun handOffDownload(link: String, size: Long, mime: String) {

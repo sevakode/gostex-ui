@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="offline_save">Save for offline</string>
+    <string name="offline_save_preparing">Preparing the offline copy…</string>
+    <string name="offline_save_folder">Choose a download folder in “Downloads → Settings” to save offline.</string>
+    <string name="offline_save_failed">The file was not added to downloads. Check the folder and free space.</string>
+    <string name="offline_save_already">This file is already saved for offline viewing.</string>
+    <string name="offline_save_queued">Saving for offline. Progress is shown on this card.</string>
+    <string name="offline_save_choose">Choose the file to save</string>
+    <string name="offline_in_progress">Saving for offline</string>
+    <string name="offline_saved_files">Saved for offline</string>
+</resources>

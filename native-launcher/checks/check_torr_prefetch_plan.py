@@ -31,6 +31,13 @@ fun main() {
     check(plan(files = episodes.map { it.copy(id = 1) }).isEmpty())
     check(plan(files = episodes.map { it.copy(bytes = -1) }).isEmpty())
     check(plan(free = Long.MAX_VALUE, quota = Long.MAX_VALUE, used = Long.MAX_VALUE - 50).isEmpty())
+    // A single-file or unordered torrent still saves the watched file, but never guesses the next one.
+    val single = listOf(PrefetchEpisode(7, "Movie.2024.1080p.mkv", 100))
+    check(plan(files = single, current = 7).isEmpty())
+    check(planEpisodePrefetch(single, 7, 1, emptySet(), 500, 100, 500, 0, true).map { it.id } == listOf(7))
+    check(planEpisodePrefetch(single, 7, 1, setOf(7), 500, 100, 500, 0, true).isEmpty())
+    check(planEpisodePrefetch(single, 7, 1, emptySet(), 150, 100, 500, 0, true).isEmpty())
+    check(planEpisodePrefetch(episodes.reversed(), 3, 2, emptySet(), 500, 100, 500, 0, true).map { it.id } == listOf(3))
     println("PASS: safe episode prefetch planning")
 }
 '''

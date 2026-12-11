@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="offline_save">Guardar sin conexión</string>
+    <string name="offline_save_preparing">Preparando la copia sin conexión…</string>
+    <string name="offline_save_folder">Elige una carpeta de descargas en «Descargas → Ajustes» para guardar sin conexión.</string>
+    <string name="offline_save_failed">El archivo no se añadió a las descargas. Revisa la carpeta y el espacio libre.</string>
+    <string name="offline_save_already">Este archivo ya está guardado para verlo sin conexión.</string>
+    <string name="offline_save_queued">Guardando sin conexión. El progreso se muestra en esta ficha.</string>
+    <string name="offline_save_choose">Elige el archivo que quieres guardar</string>
+    <string name="offline_in_progress">Guardando sin conexión</string>
+    <string name="offline_saved_files">Guardado sin conexión</string>
+</resources>

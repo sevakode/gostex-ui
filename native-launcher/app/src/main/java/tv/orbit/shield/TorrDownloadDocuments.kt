@@ -30,9 +30,47 @@ internal fun suggestHttpDownloadName(admission: HttpDownloadAdmissionResult): St
 
 internal object TorrDownloadDocuments {
     /** Delete only a recorded offline file, after explicit confirmation. */
+    /**
+     * True only when the saved file's folder is reachable and lists its children, the document
+     * itself is gone and no child carries its name. An unplugged drive or a refused query is never
+     * reported as missing, so the library's offline reference survives temporary unavailability.
+     */
+    fun confirmedMissing(context: Context, job: TorrDownloadJob): Boolean = try {
+        val tree = Uri.parse(job.tree)
+        val document = Uri.parse(job.document)
+        val resolver = context.contentResolver
+        if (job.state != "done" || tree.authority != document.authority) false else {
+            val rootId = DocumentsContract.getTreeDocumentId(tree)
+            val parent = job.parentId.ifBlank { rootId }
+            val idColumn = arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+            fun present(uri: Uri): Boolean? = try {
+                resolver.query(uri, idColumn, null, null, null)?.use { it.moveToFirst() }
+            } catch (_: Exception) { false }
+            fun childNames(parentId: String): Set<String>? = resolver.query(
+                DocumentsContract.buildChildDocumentsUriUsingTree(tree, parentId),
+                arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null,
+            )?.use { cursor -> buildSet { while (cursor.moveToNext()) cursor.getString(0)?.let(::add) } }
+            // The chosen download folder itself must be reachable and listable (drive mounted, grant valid).
+            val rootReady = present(DocumentsContract.buildDocumentUriUsingTree(tree, rootId)) == true && childNames(rootId) != null
+            when {
+                !rootReady -> false
+                present(document) != false -> false
+                parent == rootId -> childNames(rootId)?.contains(job.finalName) == false
+                // The per-torrent folder may have been removed together with the file.
+                present(DocumentsContract.buildDocumentUriUsingTree(tree, parent)) == false -> true
+                else -> childNames(parent)?.contains(job.finalName) == false
+            }
+        }
+    } catch (_: Exception) { false }
+
     fun deletePrefetch(context: Context, expected: TorrDownloadJob) {
         val job = TorrDownloadStore.beginDeletePrefetch(context, expected) ?: throw IOException("Download unavailable")
         try {
+            // A file already removed outside GOSTEX leaves only the record to forget.
+            if (confirmedMissing(context, job)) {
+                TorrDownloadStore.finishDeletePrefetch(context, job.id)
+                return
+            }
             val tree = Uri.parse(job.tree)
             val document = Uri.parse(job.document)
             if (tree.authority != document.authority) throw IOException("Unexpected provider")

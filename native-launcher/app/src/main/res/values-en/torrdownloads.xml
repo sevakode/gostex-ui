@@ -1,5 +1,6 @@
 <resources>
     <string name="torr_download_selected">Download selected (%1$d)</string>
+    <string name="torr_download_single">Download file</string>
     <string name="torr_download_all">Download all (%1$d)</string>
     <string name="torr_download_channel">Downloads</string>
     <string name="torr_download_open">Open TorrServer</string>

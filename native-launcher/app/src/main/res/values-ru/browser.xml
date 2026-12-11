@@ -25,4 +25,20 @@
     <string name="browser_pointer">Указатель</string>
     <string name="browser_pointer_hint">Стрелки — движение · ОК — выбор · Назад — выход из режима</string>
     <string name="browser_use_site_session">Использовать вход на сайте</string>
+    <string name="browser_history">История</string>
+    <string name="browser_history_hint">История · удерживайте ОК для действий</string>
+    <string name="browser_history_empty">Посещённых страниц пока нет.</string>
+    <string name="browser_history_off">История выключена. Включите её в «Настройки → Система → Сохранять историю браузера».</string>
+    <string name="browser_history_search">Поиск по истории</string>
+    <string name="browser_history_search_again">Поиск по истории · «%1$s»</string>
+    <string name="browser_history_search_go">Найти</string>
+    <string name="browser_history_not_found">Ничего не найдено</string>
+    <string name="browser_history_open">Открыть</string>
+    <string name="browser_history_remove">Удалить из истории</string>
+    <string name="browser_history_clear">Очистить историю</string>
+    <string name="browser_history_clear_confirm">Удалить всю историю браузера на этом устройстве? Закладки останутся.</string>
+    <string name="browser_settings_history">Сохранять историю браузера</string>
+    <string name="browser_settings_history_hint">Посещённые страницы хранятся только на этом устройстве, до %1$d записей.</string>
+    <string name="browser_settings_history_count">Сохранено страниц: %1$d</string>
+    <string name="browser_history_just_now">только что</string>
 </resources>

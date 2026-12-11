@@ -637,7 +637,9 @@ fun main()=runBlocking {
  check(TorrServerCatalog.peerRequests==0 && ctx.contentResolver.lists.isEmpty() && TorrDownloadStore.jobs.value.isEmpty())
  ctx=downloadFixture()
  val huge=bundledEntry.copy(files=listOf(newFile.copy(size=9L*1024*1024*1024)))
- check(explicit(huge,newFile.id)==null && ctx.contentResolver.creates==0)
+ // The automatic-series space limit does not block a file the user chose explicitly; free space still does.
+ check(explicit(huge,newFile.id)?.total==huge.files.single().size && ctx.contentResolver.creates==1)
+ ctx=downloadFixture()
  ctx.contentResolver.availableBytes=99
  ctx.contentResolver.allowDelete=true
  check(explicit(bundledEntry,newFile.id)==null && ctx.contentResolver.creates==1 && ctx.contentResolver.deletes==1)
@@ -657,7 +659,7 @@ fun main()=runBlocking {
  store()
  TorrPrefetch.refillAfterDelete(ctx,completed) { true }
  check(TorrServerCatalog.peerRequests==2)
- println("PASS: explicit playback reuses one exact local file across engines and enforces route, grants and quota")
+ println("PASS: explicit playback reuses one exact local file across engines and enforces route, grants and free space")
 }
 '''
 

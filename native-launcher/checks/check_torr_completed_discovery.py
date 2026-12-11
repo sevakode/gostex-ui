@@ -186,7 +186,7 @@ object TorrServerCatalog {
 internal data class TorrDownloadJob(val id:String,val hash:String,val index:Int,val total:Long,val name:String,
  val tree:String,val document:String,val finalName:String,val offset:Long=0,val state:String="paused",
  val parentId:String="",val grouped:Boolean=false,val prefetchMovieId:String="",val http:HttpDownloadOrigin?=null,
- val backend:TorrBackend=TorrBackend.EXTERNAL,val error:String="")
+ val backend:TorrBackend=TorrBackend.EXTERNAL,val error:String="",val pinned:Boolean=false)
 internal enum class TorrBackend { EXTERNAL, BUNDLED }
 internal suspend fun <T> withDownloadTorrServer(context:Context,backend:TorrBackend,call:(Int,((HttpURLConnection)->Unit)?)->T):T {
  check(backend==TorrBackend.BUNDLED)
@@ -573,7 +573,7 @@ fun main()=runBlocking {
  TorrPrefetch.setCount(ctx,0)
  val bundledEntry=TorrServerCatalog.entry.copy(files=listOf(newFile,TorrCatalogFile(42,"Season/Disc/other.mkv",100)))
  val created=checkNotNull(explicit(bundledEntry,newFile.id))
- check(created.backend==bundled && created.prefetchMovieId=="movie" && created.state=="queued")
+ check(created.backend==bundled && created.prefetchMovieId=="movie" && created.state=="queued" && created.pinned)
  check(TorrDownloadActions.lastStarted==listOf(created.id) && ctx.contentResolver.creates==1 && TorrDownloadStore.jobs.value==listOf(created))
  val formerTree=Uri.parse("content://provider/tree/other")
  ctx.prefs.values["downloads.folder"]=formerTree.toString()
@@ -639,6 +639,8 @@ fun main()=runBlocking {
  val huge=bundledEntry.copy(files=listOf(newFile.copy(size=9L*1024*1024*1024)))
  // The automatic-series space limit does not block a file the user chose explicitly; free space still does.
  check(explicit(huge,newFile.id)?.total==huge.files.single().size && ctx.contentResolver.creates==1)
+ // Explicit saves are pinned and stay out of the automatic prefetch quota.
+ check(TorrDownloadStore.jobs.value.single().pinned)
  ctx=downloadFixture()
  ctx.contentResolver.availableBytes=99
  ctx.contentResolver.allowDelete=true

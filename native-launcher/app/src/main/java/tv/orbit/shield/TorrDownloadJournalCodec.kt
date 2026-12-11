@@ -43,6 +43,8 @@ internal object TorrDownloadJournalCodec {
         put("name", job.name); put("tree", job.tree); put("document", job.document); put("finalName", job.finalName)
         put("offset", job.offset); put("etag", job.etag ?: JSONObject.NULL); put("state", job.state); put("error", job.error)
         put("parentId", job.parentId); put("grouped", job.grouped); put("prefetchMovieId", job.prefetchMovieId)
+        // Written only when set: older readers ignore unknown torrent-record keys.
+        if (job.pinned && job.http == null) put("pinned", true)
     }.toString()
 
     fun decode(text: String): TorrDownloadJob {
@@ -91,7 +93,8 @@ internal object TorrDownloadJournalCodec {
             obj.getString("name"), obj.getString("tree"), obj.getString("document"), obj.getString("finalName"),
             obj.getLong("offset"), if (obj.isNull("etag")) null else obj.getString("etag"), obj.getString("state"), obj.optString("error", ""),
             obj.optString("parentId", ""), obj.optBoolean("grouped", false), obj.optString("prefetchMovieId", ""),
-            http, if (torrent == null) TorrBackend.EXTERNAL else TorrBackend.BUNDLED)
+            http, if (torrent == null) TorrBackend.EXTERNAL else TorrBackend.BUNDLED,
+            pinned = http == null && obj.opt("pinned") == true && obj.optString("prefetchMovieId", "").isNotBlank())
         validateJob(job)
         return job
     }

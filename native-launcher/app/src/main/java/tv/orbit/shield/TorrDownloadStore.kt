@@ -22,6 +22,8 @@ internal data class TorrDownloadJob(
     val prefetchMovieId: String = "",
     val http: HttpDownloadOrigin? = null,
     val backend: TorrBackend = TorrBackend.EXTERNAL,
+    /** Saved by the user's explicit choice; kept out of the automatic prefetch quota. */
+    val pinned: Boolean = false,
 ) {
     val requiresHttpRestart: Boolean get() = http != null && http.expectedEtag == null && offset > 0 && offset < total
     val requiresHttpSession: Boolean get() = http?.sessionBound == true && offset < total
@@ -293,7 +295,7 @@ internal object TorrDownloadStore {
         if (updated == old) return old
         require(updated.id == old.id && updated.hash == old.hash && updated.index == old.index && updated.total == old.total &&
             updated.tree == old.tree && updated.parentId == old.parentId && updated.grouped == old.grouped &&
-            updated.finalName == old.finalName && updated.prefetchMovieId == old.prefetchMovieId && updated.backend == old.backend)
+            updated.finalName == old.finalName && updated.prefetchMovieId == old.prefetchMovieId && updated.backend == old.backend && updated.pinned == old.pinned)
         if (old.http == null) require(updated.http == null)
         else {
             require(updated.name == old.name)

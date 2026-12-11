@@ -31,9 +31,14 @@ internal fun suggestHttpDownloadName(admission: HttpDownloadAdmissionResult): St
 internal object TorrDownloadDocuments {
     /** Delete only a recorded offline file, after explicit confirmation. */
     /**
-     * True only when the saved file's folder is reachable and lists its children, the document
-     * itself is gone and no child carries its name. An unplugged drive or a refused query is never
-     * reported as missing, so the library's offline reference survives temporary unavailability.
+     * True only when a complete listing proves the saved file is gone: the chosen folder is reachable,
+     * the document does not answer, and the file's folder lists completely without it. A removed
+     * per-torrent folder is proven by the recorded group folder being absent from a complete root
+     * listing. Errors, refused queries and listings still loading are never reported as missing, so
+     * the library's offline reference survives temporary unavailability. Because a folder or file
+     * renamed in a file manager also disappears from its recorded place, the whole download folder is
+     * finally searched (bounded) for a file with the same name and size; finding one, or failing to
+     * finish the search, keeps the record.
      */
     fun confirmedMissing(context: Context, job: TorrDownloadJob): Boolean = try {
         val tree = Uri.parse(job.tree)
@@ -41,25 +46,75 @@ internal object TorrDownloadDocuments {
         val resolver = context.contentResolver
         if (job.state != "done" || tree.authority != document.authority) false else {
             val rootId = DocumentsContract.getTreeDocumentId(tree)
+            val documentId = DocumentsContract.getDocumentId(document)
             val parent = job.parentId.ifBlank { rootId }
-            val idColumn = arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
             fun present(uri: Uri): Boolean? = try {
-                resolver.query(uri, idColumn, null, null, null)?.use { it.moveToFirst() }
-            } catch (_: Exception) { false }
-            fun childNames(parentId: String): Set<String>? = resolver.query(
-                DocumentsContract.buildChildDocumentsUriUsingTree(tree, parentId),
-                arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null,
-            )?.use { cursor -> buildSet { while (cursor.moveToNext()) cursor.getString(0)?.let(::add) } }
-            // The chosen download folder itself must be reachable and listable (drive mounted, grant valid).
-            val rootReady = present(DocumentsContract.buildDocumentUriUsingTree(tree, rootId)) == true && childNames(rootId) != null
-            when {
-                !rootReady -> false
-                present(document) != false -> false
-                parent == rootId -> childNames(rootId)?.contains(job.finalName) == false
-                // The per-torrent folder may have been removed together with the file.
-                present(DocumentsContract.buildDocumentUriUsingTree(tree, parent)) == false -> true
-                else -> childNames(parent)?.contains(job.finalName) == false
+                resolver.query(uri, arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID), null, null, null)?.use { it.moveToFirst() }
+            } catch (_: Exception) { null }
+            data class Row(val id: String, val name: String, val directory: Boolean, val size: Long?)
+            /** Children, or null unless the provider reports a finished, error-free listing. */
+            fun listing(parentId: String): List<Row>? = try {
+                resolver.query(
+                    DocumentsContract.buildChildDocumentsUriUsingTree(tree, parentId),
+                    arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                        DocumentsContract.Document.COLUMN_MIME_TYPE, DocumentsContract.Document.COLUMN_SIZE), null, null, null,
+                )?.use { cursor ->
+                    val extras = cursor.extras
+                    if (extras.getBoolean(DocumentsContract.EXTRA_LOADING) || extras.getString(DocumentsContract.EXTRA_ERROR) != null) null
+                    else {
+                        val rows = mutableListOf<Row>()
+                        var complete = true
+                        while (cursor.moveToNext()) {
+                            val id = cursor.getString(0)
+                            if (id == null) { complete = false; break }
+                            rows += Row(id, cursor.getString(1) ?: "", cursor.getString(2) == DocumentsContract.Document.MIME_TYPE_DIR,
+                                if (cursor.isNull(3)) null else cursor.getLong(3))
+                        }
+                        rows.takeIf { complete }
+                    }
+                }
+            } catch (_: Exception) { null }
+            fun lacksFile(rows: List<Row>) =
+                rows.none { it.id == documentId || it.name.equals(job.finalName, ignoreCase = true) }
+            /** False when [found] matches anything below [top] or the walk cannot finish; bounded for huge folders. */
+            fun absentBelow(top: String, found: (Row) -> Boolean): Boolean {
+                val queue = ArrayDeque(listOf(top to 0))
+                var seen = 0
+                while (queue.isNotEmpty()) {
+                    val (folder, depth) = queue.removeFirst()
+                    val rows = listing(folder) ?: return false
+                    seen += rows.size
+                    if (seen > 5000 || rows.any(found)) return false
+                    if (depth < 8) rows.filter { it.directory }.forEach { queue.addLast(it.id to depth + 1) }
+                    else if (rows.any { it.directory }) return false
+                }
+                return true
             }
+            // The chosen download folder itself must be reachable and list completely (drive mounted, grant valid).
+            val root = if (present(DocumentsContract.buildDocumentUriUsingTree(tree, rootId)) == true) listing(rootId) else null
+            fun noRenamedCopy() = absentBelow(rootId) { row ->
+                !row.directory && row.name.equals(job.finalName, ignoreCase = true) && (row.size == null || row.size == job.total)
+            }
+            if (root == null) false else when {
+                present(document) == true -> false
+                parent == rootId -> lacksFile(root)
+                else -> {
+                    val siblings = listing(parent)
+                    if (siblings != null) lacksFile(siblings)
+                    else {
+                        // The per-torrent folder may have been removed together with the file. Prove it: the folder
+                        // is not a child of the root and, if this torrent's group folder exists (perhaps recreated by
+                        // a newer download), the folder is not anywhere inside it either.
+                        val group = if (job.grouped) TorrDownloadGroups.recordedFolder(context, tree, job.hash) else null
+                        val current = group?.let { (id, name) -> root.filter { it.id == id || it.name.equals(name, ignoreCase = true) } }
+                        group != null && root.none { it.id == parent } && when (current?.size) {
+                            0 -> true
+                            1 -> current.single().directory && absentBelow(current.single().id) { it.id == parent }
+                            else -> false
+                        }
+                    }
+                }
+            } && noRenamedCopy()
         }
     } catch (_: Exception) { false }
 
@@ -155,7 +210,7 @@ internal object TorrDownloadDocuments {
     /** Creates a new uniquely named partial document; never opens or replaces an existing file. */
     @Synchronized fun enqueue(
         context: Context, tree: Uri, entry: TorrCatalogEntry, file: TorrCatalogFile,
-        prefetchMovieId: String = "", backend: TorrBackend = TorrBackend.EXTERNAL,
+        prefetchMovieId: String = "", backend: TorrBackend = TorrBackend.EXTERNAL, pinned: Boolean = false,
     ): TorrDownloadJob {
         require(file in entry.files && file.size >= 0 && tree.scheme == "content")
         prepareTree(context, tree)
@@ -165,7 +220,8 @@ internal object TorrDownloadDocuments {
         val parentId = TorrDownloadGroups.parent(context, tree, entry, parts)
         return createPartial(context, tree, id, parentId, base) { document ->
             TorrDownloadJob(id, entry.hash, file.id, file.size, base, tree.toString(), document.toString(), base,
-                parentId = parentId, grouped = true, prefetchMovieId = prefetchMovieId, backend = backend)
+                parentId = parentId, grouped = true, prefetchMovieId = prefetchMovieId, backend = backend,
+                pinned = pinned && prefetchMovieId.isNotBlank())
         }
     }
 
@@ -265,14 +321,16 @@ internal object TorrDownloadDocuments {
     }
 
     /** Recover a matching completed file in this torrent's managed folder without changing it. */
-    @Synchronized fun recoverCompleted(context: Context, tree: Uri, entry: TorrCatalogEntry, file: TorrCatalogFile, movieId: String): TorrDownloadJob {
-        return recoverCompletedFiles(context, tree, entry, listOf(file), movieId).singleOrNull()
+    @Synchronized fun recoverCompleted(context: Context, tree: Uri, entry: TorrCatalogEntry, file: TorrCatalogFile, movieId: String,
+                                       pinned: Boolean = false): TorrDownloadJob {
+        return recoverCompletedFiles(context, tree, entry, listOf(file), movieId, pinned = pinned).singleOrNull()
             ?: throw IOException("Completed file unavailable")
     }
 
     /** Directory listings live only for this pass; one slow/missing file must not hide its siblings. */
     @Synchronized fun recoverCompletedFiles(context: Context, tree: Uri, entry: TorrCatalogEntry,
                                            files: List<TorrCatalogFile>, movieId: String,
+                                           pinned: Boolean = false,
                                            checkActive: () -> Unit = {}): List<TorrDownloadJob> {
         require(files.size <= 100 && files.all { it in entry.files && it.size > 0 } && movieId.isNotBlank() && tree.scheme == "content")
         checkActive()
@@ -342,7 +400,7 @@ internal object TorrDownloadDocuments {
                 }
                 checkActive()
                 val job = TorrDownloadJob(UUID.randomUUID().toString(), entry.hash, file.id, file.size, parts.last(), tree.toString(),
-                    document.toString(), parts.last(), offset = file.size, state = "done", parentId = parentId, grouped = true, prefetchMovieId = movieId)
+                    document.toString(), parts.last(), offset = file.size, state = "done", parentId = parentId, grouped = true, prefetchMovieId = movieId, pinned = pinned)
                 TorrDownloadStore.add(context, job)
                 recovered += job
             } catch (cancelled: kotlinx.coroutines.CancellationException) {

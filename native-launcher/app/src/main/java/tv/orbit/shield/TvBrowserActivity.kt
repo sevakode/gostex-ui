@@ -230,6 +230,44 @@ internal class TvBrowserActivity : ComponentActivity() {
         }
     }
 
+    /** Rebuilds the visible start panel after bookmarks or history changed; focus returns to the address bar. */
+    private fun refreshStartPanel() {
+        val panel = startPanel ?: return
+        if (page != null) return
+        // Keep focus on the toolbar button that opened the dialog; only a focus inside the old panel moves.
+        val focused = currentFocus
+        val inPanel = focused == null || generateSequence(focused as View?) { it.parent as? View }.any { it === panel }
+        showStartPanel()
+        if (inPanel) address.requestFocus()
+    }
+
+    /** "5 min ago" in the GOSTEX language, not the system locale; older visits show their date. */
+    private inner class VisitTimes {
+        private val locale = resources.configuration.locales[0]
+        private val now = System.currentTimeMillis()
+        private val relative by lazy {
+            android.icu.text.RelativeDateTimeFormatter.getInstance(android.icu.util.ULocale.forLocale(locale), null,
+                android.icu.text.RelativeDateTimeFormatter.Style.SHORT, android.icu.text.DisplayContext.CAPITALIZATION_NONE)
+        }
+        private val date by lazy { java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM, locale) }
+        fun label(then: Long) = relativeTime(then, now, { relative }, { date })
+    }
+
+    private fun relativeTime(then: Long, now: Long, relative: () -> android.icu.text.RelativeDateTimeFormatter,
+                             date: () -> java.text.DateFormat): String {
+        val diff = now - then
+        if (diff in 0 until 60_000L) return getString(R.string.browser_history_just_now)
+        val minute = 60_000L; val hour = 60 * minute; val day = 24 * hour
+        if (diff < 0 || diff >= 7 * day) return date().format(java.util.Date(then))
+        val formatter = relative()
+        val (amount, unit) = when {
+            diff < hour -> diff / minute to android.icu.text.RelativeDateTimeFormatter.RelativeUnit.MINUTES
+            diff < day -> diff / hour to android.icu.text.RelativeDateTimeFormatter.RelativeUnit.HOURS
+            else -> diff / day to android.icu.text.RelativeDateTimeFormatter.RelativeUnit.DAYS
+        }
+        return formatter.format(amount.toDouble(), android.icu.text.RelativeDateTimeFormatter.Direction.LAST, unit)
+    }
+
     private fun hideStartPanel() {
         startPanel?.let(content::removeView)
         startPanel = null
@@ -415,6 +453,7 @@ internal class TvBrowserActivity : ComponentActivity() {
                     } catch (_: IllegalArgumentException) {
                         showStatus(R.string.browser_bookmark_limit)
                     }
+                    refreshStartPanel()
                 }
             }
             setNegativeButton(R.string.cancel, null)
@@ -425,12 +464,10 @@ internal class TvBrowserActivity : ComponentActivity() {
         if (isFinishing) return
         val all = TvBrowserHistory.list(this)
         val visits = if (query == null) all else BrowserHistoryCodec.search(all, query)
-        val now = System.currentTimeMillis()
+        val times = VisitTimes()
         val labels = visits.map { visit ->
             val host = Uri.parse(visit.url).host.orEmpty().removePrefix("www.").ifEmpty { visit.url }
-            val time = if (now - visit.visitedAt in 0 until 60_000) getString(R.string.browser_history_just_now)
-                else android.text.format.DateUtils.getRelativeTimeSpanString(visit.visitedAt, now,
-                    android.text.format.DateUtils.MINUTE_IN_MILLIS, android.text.format.DateUtils.FORMAT_ABBREV_RELATIVE)
+            val time = times.label(visit.visitedAt)
             "${visit.title.ifEmpty { host }}\n$host · $time"
         }
         // The first row searches the full history; entries follow it.
@@ -494,6 +531,7 @@ internal class TvBrowserActivity : ComponentActivity() {
                 showHistory(input.text.toString().trim().take(200).ifEmpty { null })
             }
             .setNegativeButton(R.string.cancel) { _, _ -> showHistory(previous) }
+            .setOnCancelListener { showHistory(previous) }
             .create()
         input.setOnEditorActionListener { _, action, event ->
             if (action == EditorInfo.IME_ACTION_SEARCH ||
@@ -519,19 +557,22 @@ internal class TvBrowserActivity : ComponentActivity() {
                     1 -> {
                         try { TvBrowserOptions.toggleBookmark(this, visit.url) }
                         catch (_: IllegalArgumentException) { showStatus(R.string.browser_bookmark_limit) }
+                        refreshStartPanel()
                         showHistory(query)
                     }
-                    else -> { TvBrowserHistory.remove(this, visit.url); showHistory(query) }
+                    else -> { TvBrowserHistory.remove(this, visit.url); refreshStartPanel(); showHistory(query) }
                 }
             }
             .setNegativeButton(R.string.cancel) { _, _ -> showHistory(query) }
+            // Back steps out to the history list, like Cancel.
+            .setOnCancelListener { showHistory(query) }
             .show()
     }
 
     private fun confirmClearHistory() {
         AlertDialog.Builder(this).setTitle(R.string.browser_history_clear)
             .setMessage(R.string.browser_history_clear_confirm)
-            .setPositiveButton(R.string.browser_history_clear) { _, _ -> TvBrowserHistory.clear(this) }
+            .setPositiveButton(R.string.browser_history_clear) { _, _ -> TvBrowserHistory.clear(this); refreshStartPanel() }
             .setNegativeButton(R.string.cancel, null)
             .show()
             .getButton(AlertDialog.BUTTON_NEGATIVE).requestFocus()

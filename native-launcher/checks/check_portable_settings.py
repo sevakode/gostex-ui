@@ -25,9 +25,11 @@ fun main() {
         "clock.visible" to false, "library.groupVersions" to false, "art.holdSeconds" to 30, "art.speed" to "future-choice",
         "video.visible" to setOf("tv.example", "missing.app"),
         "apps.catalogOrder" to "[\"future.app\",\"com.brouken.player\"]", "apps.catalogHidden" to setOf("future.hidden", "me.magnum.melonds"), "home.shelves.visible" to emptySet<String>(),
+        "browser.historyEnabled" to false, "browser.textZoom" to 150, "orbit.browserHistory.entries" to "[]",
         "covers.steamgriddbKey" to "secret", "grafana.url" to "https://private.example", "library.uri" to "content://private")
     val captured = PortableSettingsCodec.capture(prefs)
-    ok(captured.size == 10, "only reviewed fields captured")
+    ok(captured.size == 12, "only reviewed fields captured")
+    ok(captured["browser.historyEnabled"] == false && captured["browser.textZoom"] == 150, "browser choices carried, history entries not")
     val encoded = PortableSettingsCodec.encode(captured)
     ok(!encoded.contains("secret") && !encoded.contains("private"), "sensitive keys excluded")
     ok(PortableSettingsCodec.decode(encoded) == captured, "round trip choices, empty set and missing apps")

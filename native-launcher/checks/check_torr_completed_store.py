@@ -209,6 +209,11 @@ fun main(args: Array<String>) {
             check(runCatching { TorrDownloadJournalCodec.decode(TorrDownloadJournalCodec.encode(pending.copy(offset=1025))) }.isFailure)
             val missingOptional = encode(pending).apply { remove("prefetchMovieId"); remove("parentId"); remove("grouped"); remove("error") }
             check(TorrDownloadJournalCodec.decode(missingOptional.toString()).prefetchMovieId.isEmpty())
+            // "pinned" is written only when set, survives a round trip and needs an owning card.
+            check(!encode(pending).has("pinned") && !TorrDownloadJournalCodec.decode(missingOptional.toString()).pinned)
+            val pinned = pending.copy(prefetchMovieId = "movie", pinned = true)
+            check(TorrDownloadJournalCodec.decode(TorrDownloadJournalCodec.encode(pinned)) == pinned)
+            check(!TorrDownloadJournalCodec.decode(encode(pending).apply { put("pinned", true) }.toString()).pinned)
             println("PASS: combined/split legacy codec, limits, optional fields and malformed-state rejection")
         }
         else -> error("Unknown phase")

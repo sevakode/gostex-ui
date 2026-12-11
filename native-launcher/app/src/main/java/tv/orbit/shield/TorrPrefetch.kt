@@ -275,7 +275,8 @@ internal object TorrPrefetch {
     ): List<TorrDownloadJob> {
         TorrDownloadStore.recover(context)
         val existing = TorrDownloadStore.jobs.value
-        val used = existing.filter { it.prefetchMovieId.isNotBlank() }.fold(0L) { sum, job ->
+        // Files the user saved explicitly do not consume the automatic prefetch allowance.
+        val used = existing.filter { it.prefetchMovieId.isNotBlank() && !it.pinned }.fold(0L) { sum, job ->
             if (Long.MAX_VALUE - sum < job.total) Long.MAX_VALUE else sum + job.total
         }
         val reserve = TorrDownloadSpace.read(context).toLong() * 1024 * 1024
@@ -288,24 +289,27 @@ internal object TorrPrefetch {
             listOfNotNull(episodes.singleOrNull { it.id == currentId && it.id !in existingIds && it.bytes > 0 })
         } else planEpisodePrefetch(episodes, currentId, count(context), existingIds,
             Long.MAX_VALUE, reserve, cap, used, includeCurrent)
-        // Bytes still owed to unfinished downloads in this folder are already spoken for.
-        val owed = existing.filter { it.tree == tree.toString() && it.state in setOf("queued", "running", "paused", "finalizing") }
+        // Bytes still owed to downloads that are actually progressing in this folder are already spoken for;
+        // paused jobs stay under the user's control and do not block new files.
+        val owed = existing.filter { it.tree == tree.toString() && it.state in setOf("queued", "running", "finalizing") }
             .fold(0L) { sum, job -> val left = (job.total - job.offset).coerceAtLeast(0); if (Long.MAX_VALUE - sum < left) Long.MAX_VALUE else sum + left }
         val prepared = mutableListOf<TorrDownloadJob>()
         for (candidate in candidates) {
             val file = videos.first { it.id == candidate.id }
-            val job = try { TorrDownloadDocuments.enqueue(context, tree, entry, file, movieId, backend) }
+            val job = try { TorrDownloadDocuments.enqueue(context, tree, entry, file, movieId, backend, pinned = ensureSelected) }
                 catch (_: TorrDownloadDestinationExists) {
                     if (backend == TorrBackend.BUNDLED) break
-                    try { TorrDownloadDocuments.recoverCompleted(context, tree, entry, file, movieId) }
+                    try { TorrDownloadDocuments.recoverCompleted(context, tree, entry, file, movieId, pinned = ensureSelected) }
                     catch (_: Exception) { break }
                 } catch (_: Exception) { break }
             if (job.state == "done") { prepared += job; continue }
             val enough = runCatching {
                 TorrSafTarget.open(context.contentResolver, Uri.parse(job.document)).use { target ->
                     val free = target.availableBytes()
-                    val pending = prepared.filter { it.state != "done" }.sumOf { it.total }
-                    free >= reserve && owed <= free - reserve && candidate.bytes <= free - reserve - owed - pending
+                    val pending = prepared.filter { it.state != "done" }.fold(0L) { sum, it -> if (Long.MAX_VALUE - sum < it.total) Long.MAX_VALUE else sum + it.total }
+                    // Subtract step by step so huge totals cannot overflow into a positive budget.
+                    var budget = free - reserve
+                    free >= reserve && owed <= budget && run { budget -= owed; pending <= budget } && candidate.bytes <= budget - pending
                 }
             }.getOrDefault(false)
             if (!enough) { runCatching { TorrDownloadDocuments.discard(context, job.id) }; break }

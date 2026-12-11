@@ -979,6 +979,8 @@ class MovieLibraryActivity : ComponentActivity() {
                     backend = backend, ensureSelected = true, canStart = ::stillSelected)
                 return try {
                     val first = request() ?: return R.string.offline_save_failed
+                    // An existing manual download of this file is reused; it is listed in Downloads, not on this card.
+                    if (first.prefetchMovieId != movieId) return R.string.offline_save_in_downloads
                     if (first.state != "done") return R.string.offline_save_queued
                     val context = this@MovieLibraryActivity
                     val retry = withContext(Dispatchers.IO) {
@@ -1016,7 +1018,8 @@ class MovieLibraryActivity : ComponentActivity() {
                     else android.widget.Toast.makeText(this@MovieLibraryActivity, getString(R.string.offline_save_all_result,
                         outcomes.count { it == R.string.offline_save_queued },
                         outcomes.count { it == R.string.offline_save_already },
-                        outcomes.count { it != R.string.offline_save_queued && it != R.string.offline_save_already }),
+                        outcomes.count { it != R.string.offline_save_queued && it != R.string.offline_save_already && it != R.string.offline_save_in_downloads },
+                        outcomes.count { it == R.string.offline_save_in_downloads }),
                         android.widget.Toast.LENGTH_LONG).show()
                 }
             }

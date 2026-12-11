@@ -10,5 +10,6 @@
     <string name="offline_in_progress">Сохранение для офлайна</string>
     <string name="offline_saved_files">Сохранено для офлайна</string>
     <string name="offline_save_all">Сохранить все (%1$d)</string>
-    <string name="offline_save_all_result">В очереди: %1$d · уже сохранено: %2$d · не добавлено: %3$d</string>
+    <string name="offline_save_all_result">В очереди: %1$d · уже сохранено: %2$d · не добавлено: %3$d · в «Загрузках»: %4$d</string>
+    <string name="offline_save_in_downloads">Этот файл уже есть в «Загрузках»; его прогресс показан там.</string>
 </resources>

@@ -13,6 +13,14 @@ internal object TorrDownloadGroups {
     private const val KEY = "downloads.torrserver.groups"
     internal data class Child(val id: String, val name: String, val mime: String, val size: Long? = null)
 
+    /** The recorded top-level folder (document id to name) of a torrent's group, or null when unknown or ambiguous. */
+    fun recordedFolder(context: Context, tree: Uri, hash: String): Pair<String, String>? = runCatching {
+        val groups = JSONArray(context.getSharedPreferences("orbit", Context.MODE_PRIVATE).getString(KEY, "[]"))
+        (0 until groups.length()).map { groups.getJSONObject(it) }
+            .filter { it.optString("tree") == tree.toString() && it.optString("hash").equals(hash, ignoreCase = true) }
+            .singleOrNull()?.let { record -> record.getString("id").takeIf(String::isNotEmpty)?.let { it to record.getString("name") } }
+    }.getOrNull()
+
     private fun children(context: Context, tree: Uri, parent: String): List<Child> {
         val columns = arrayOf(Docs.Document.COLUMN_DOCUMENT_ID, Docs.Document.COLUMN_DISPLAY_NAME, Docs.Document.COLUMN_MIME_TYPE)
         return context.contentResolver.query(Docs.buildChildDocumentsUriUsingTree(tree, parent), columns, null, null, null)?.use { c ->

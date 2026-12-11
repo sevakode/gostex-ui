@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import org.json.JSONArray
 import org.json.JSONObject
+import androidx.compose.ui.focus.focusRequester
 
 internal data class BrowserVisit(val url: String, val title: String, val visitedAt: Long)
 
@@ -112,6 +113,15 @@ internal fun BrowserHistorySettingRows(
 ) {
     var enabled by androidx.compose.runtime.remember(activity) { androidx.compose.runtime.mutableStateOf(TvBrowserHistory.enabled(activity)) }
     var count by androidx.compose.runtime.remember(activity) { androidx.compose.runtime.mutableIntStateOf(0) }
+    // After "Clear history" its row disappears; focus moves to the history switch instead of being lost.
+    val toggleFocus = androidx.compose.runtime.remember { androidx.compose.ui.focus.FocusRequester() }
+    var refocus by androidx.compose.runtime.remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    androidx.compose.runtime.LaunchedEffect(refocus) {
+        if (refocus > 0) {
+            androidx.compose.runtime.withFrameNanos { }
+            runCatching { toggleFocus.requestFocus() }
+        }
+    }
     androidx.compose.runtime.DisposableEffect(activity, prefs) {
         val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
             if (key == TvBrowserHistory.ENABLED || key == null) enabled = TvBrowserHistory.enabled(activity)
@@ -124,7 +134,7 @@ internal fun BrowserHistorySettingRows(
     SettingRow(
         tr(R.string.browser_settings_history),
         tr(R.string.browser_settings_history_hint, BrowserHistoryCodec.MAX_ENTRIES),
-        rowFocus("browserHistory"), isSelected = enabled,
+        androidx.compose.ui.Modifier.focusRequester(toggleFocus).then(rowFocus("browserHistory")), isSelected = enabled,
         trailing = if (enabled) "✓" else "—",
         onClick = { TvBrowserHistory.setEnabled(activity, !TvBrowserHistory.enabled(activity)) },
     )
@@ -135,6 +145,7 @@ internal fun BrowserHistorySettingRows(
                 .setPositiveButton(R.string.browser_history_clear) { _, _ ->
                     TvBrowserHistory.clear(activity)
                     count = 0
+                    refocus++
                 }
                 .setNegativeButton(R.string.cancel, null)
                 .show()

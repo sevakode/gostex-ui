@@ -10,5 +10,6 @@
     <string name="offline_in_progress">Saving for offline</string>
     <string name="offline_saved_files">Saved for offline</string>
     <string name="offline_save_all">Save all (%1$d)</string>
-    <string name="offline_save_all_result">Queued: %1$d · already saved: %2$d · not added: %3$d</string>
+    <string name="offline_save_all_result">Queued: %1$d · already saved: %2$d · not added: %3$d · in Downloads: %4$d</string>
+    <string name="offline_save_in_downloads">This file is already in Downloads; its progress is shown there.</string>
 </resources>

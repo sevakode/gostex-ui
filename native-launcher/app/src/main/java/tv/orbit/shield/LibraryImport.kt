@@ -2,12 +2,17 @@ package tv.orbit.shield
 
 import android.content.Context
 import android.net.Uri
+import android.os.CancellationSignal
 import android.provider.DocumentsContract as Docs
 import org.json.JSONArray
 import org.json.JSONObject
 import java.security.MessageDigest
 import java.util.Locale
-import kotlinx.coroutines.currentCoroutineContext
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.ensureActive
 
 internal object LibraryImport {
@@ -105,15 +110,56 @@ internal object LibraryImport {
             Game(o.getString("id"),o.getString("title"),o.getString("platform"),o.getString("emulator"),o.getString("component"),(0 until fs.length()).map { fs.getString(it) },o.optString("tree"),o.optString("cover"),o.optString("scene"),o.optString("genre"),o.optString("year"),o.optString("developer"),o.optString("players"),o.optBoolean("demo"),o.optString("description"))
         }
     }
+    private class ScanContext(private val coroutine: CoroutineContext) {
+        val signal = CancellationSignal()
+        fun ensureActive() = coroutine.ensureActive()
+
+        // The typed asset path for read-only ContentResolver opens can drop the
+        // signal before DocumentsProvider.openDocument on API 31. Keep the
+        // provider client alive for the full lifetime of the document read.
+        fun <T> readDocument(context: Context, uri: Uri, unavailable: Int = R.string.folder_unavailable,
+                             read: (android.os.ParcelFileDescriptor) -> T): T {
+            ensureActive()
+            val provider = context.contentResolver.acquireContentProviderClient(uri)
+                ?: throw java.io.IOException(context.getString(unavailable))
+            return provider.use { client ->
+                ensureActive()
+                val descriptor = client.openFile(uri, "r", signal)
+                    ?: throw java.io.IOException(context.getString(unavailable))
+                descriptor.use {
+                    ensureActive()
+                    read(it)
+                }
+            }
+        }
+    }
+
     suspend fun scan(context: Context, root: Root, bundled: List<Game>, showHints: Boolean = true,
-                     previousSnapshot: List<Game>? = null, onWarning: (String) -> Unit = {}): List<Game> {
-        val scanContext = currentCoroutineContext()
+                     previousSnapshot: List<Game>? = null, onWarning: (String) -> Unit = {}): List<Game> =
+        withContext(Dispatchers.IO) {
+            // One signal per sequential scan. A cancelled provider may report an Android
+            // exception or an empty cursor. Neither is an authoritative library result.
+            suspendCancellableCoroutine { continuation ->
+                val scan = ScanContext(continuation.context)
+                continuation.invokeOnCancellation {
+                    // Cancelling can call a remote provider. Never wait on the UI thread.
+                    Dispatchers.IO.dispatch(EmptyCoroutineContext) { runCatching { scan.signal.cancel() } }
+                }
+                continuation.resumeWith(runCatching {
+                    scanSource(context, root, bundled, showHints, previousSnapshot, onWarning, scan)
+                        .also { scan.ensureActive() }
+                })
+            }
+        }
+
+    private fun scanSource(context: Context, root: Root, bundled: List<Game>, showHints: Boolean,
+                           previousSnapshot: List<Game>?, onWarning: (String) -> Unit, scanContext: ScanContext): List<Game> {
         scanContext.ensureActive()
         val previous = previousSnapshot ?: read(context)
         if (root.source == LibrarySource.PORTABLE_SNAPSHOT)
             return portableRootSnapshot(root.uri, root.platform, previous)
         val platform = PlatformRegistry.find(root.platform) ?: error(context.getString(R.string.platform_unknown))
-        if (root.source == LibrarySource.SINGLE_FILE) return scanSingle(context, root, bundled, previous)
+        if (root.source == LibrarySource.SINGLE_FILE) return scanSingle(context, root, bundled, previous, scanContext)
         val tree = Uri.parse(root.uri)
         val rootId = Docs.getTreeDocumentId(tree)
         val columns = arrayOf(Docs.Document.COLUMN_DOCUMENT_ID, Docs.Document.COLUMN_DISPLAY_NAME, Docs.Document.COLUMN_MIME_TYPE)
@@ -137,7 +183,7 @@ internal object LibraryImport {
             check(depth <= 16) { context.getString(R.string.too_deep) }
             check(directories.add(id)) { context.getString(R.string.folder_unavailable) }
             val children = Docs.buildChildDocumentsUriUsingTree(tree, id)
-            val rows = context.contentResolver.query(children, columns, null, null, null)
+            val rows = context.contentResolver.query(children, columns, null, null, null, scanContext.signal)
                 ?: error(context.getString(R.string.folder_unavailable))
             rows.use { c ->
                 c.extras.let { requireComplete(it.getBoolean(Docs.EXTRA_LOADING), it.getString(Docs.EXTRA_ERROR)) }
@@ -171,7 +217,7 @@ internal object LibraryImport {
         scanContext.ensureActive()
         // A missing drive can look like an empty child cursor. Confirm that the root itself exists.
         val rootDocument = Docs.buildDocumentUriUsingTree(tree, rootId)
-        context.contentResolver.query(rootDocument, columns, null, null, null)?.use { c ->
+        context.contentResolver.query(rootDocument, columns, null, null, null, scanContext.signal)?.use { c ->
             c.extras.let { requireComplete(it.getBoolean(Docs.EXTRA_LOADING), it.getString(Docs.EXTRA_ERROR)) }
             check(c.moveToFirst() && c.getString(0) == rootId && c.getString(2) == Docs.Document.MIME_TYPE_DIR &&
                 !c.moveToNext()) { context.getString(R.string.folder_unavailable) }
@@ -184,18 +230,20 @@ internal object LibraryImport {
             val descriptors = DiscImport.inspect(indexed, readText = { file ->
                 scanContext.ensureActive()
                 val uri = Docs.buildDocumentUriUsingTree(tree, file.id)
-                val bytes = context.contentResolver.openInputStream(uri)?.use { input ->
-                    val output = java.io.ByteArrayOutputStream()
-                    val buffer = ByteArray(4096)
-                    while (true) {
-                        scanContext.ensureActive()
-                        val count = input.read(buffer)
-                        if (count < 0) break
-                        if (output.size() + count > DiscImport.MAX_DESCRIPTOR_BYTES) throw DiscImport.Invalid(DiscImport.Reason.TOO_LARGE)
-                        output.write(buffer, 0, count)
+                val bytes = scanContext.readDocument(context, uri) { descriptor ->
+                    android.os.ParcelFileDescriptor.AutoCloseInputStream(descriptor).use { input ->
+                        val output = java.io.ByteArrayOutputStream()
+                        val buffer = ByteArray(4096)
+                        while (true) {
+                            scanContext.ensureActive()
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            if (output.size() + count > DiscImport.MAX_DESCRIPTOR_BYTES) throw DiscImport.Invalid(DiscImport.Reason.TOO_LARGE)
+                            output.write(buffer, 0, count)
+                        }
+                        output.toByteArray()
                     }
-                    output.toByteArray()
-                } ?: error(context.getString(R.string.folder_unavailable))
+                }
                 try {
                     Charsets.UTF_8.newDecoder().onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
                         .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT).decode(java.nio.ByteBuffer.wrap(bytes)).toString()
@@ -240,7 +288,7 @@ internal object LibraryImport {
                 }
                 archiveFailures.remove(key)
             }
-            gameForFile(context, root, bundled, known, previousByFile, child, name, documentUri, raw, installed)?.also {
+            gameForFile(context, scanContext, root, bundled, known, previousByFile, child, name, documentUri, raw, installed)?.also {
                 check(++imported <= MAX_GAME_ENTRIES) { context.getString(R.string.library_scan_game_limit, MAX_GAME_ENTRIES) }
             }
         }
@@ -251,18 +299,32 @@ internal object LibraryImport {
     }
 
     /** A document grant authorizes precisely one file; never infer permission to siblings. */
-    private suspend fun scanSingle(context: Context, root: Root, bundled: List<Game>, previous: List<Game>): List<Game> {
-        val scanContext = currentCoroutineContext()
+    private fun scanSingle(context: Context, root: Root, bundled: List<Game>, previous: List<Game>, scanContext: ScanContext): List<Game> {
         scanContext.ensureActive()
         val platform = PlatformRegistry.find(root.platform) ?: error(context.getString(R.string.platform_unknown))
         val uri = Uri.parse(root.uri)
-        val cursor = context.contentResolver.query(uri, arrayOf(Docs.Document.COLUMN_DOCUMENT_ID, Docs.Document.COLUMN_DISPLAY_NAME, Docs.Document.COLUMN_MIME_TYPE), null, null, null)
+        val cursor = context.contentResolver.query(uri, arrayOf(Docs.Document.COLUMN_DOCUMENT_ID, Docs.Document.COLUMN_DISPLAY_NAME, Docs.Document.COLUMN_MIME_TYPE), null, null, null, scanContext.signal)
             ?: error(context.getString(R.string.import_file_unavailable))
         val document = cursor.use { c ->
-            // An empty, accessible provider response means the selected document was removed.
-            if (!c.moveToNext()) return emptyList()
-            Triple(c.getString(0), c.getString(1), c.getString(2))
-        }
+            fun requireComplete() {
+                scanContext.ensureActive()
+                val extras = c.extras
+                check(!extras.getBoolean(Docs.EXTRA_LOADING) && extras.getString(Docs.EXTRA_ERROR) == null) {
+                    context.getString(R.string.import_file_incomplete)
+                }
+            }
+            requireComplete()
+            val row = if (c.moveToFirst()) {
+                val record = Triple(c.getString(0), c.getString(1), c.getString(2))
+                check(record.first == Docs.getDocumentId(uri) && !c.moveToNext()) {
+                    context.getString(R.string.import_file_incomplete)
+                }
+                record
+            } else null
+            // Some providers expose a loading flag only after fetching the first window.
+            requireComplete()
+            row
+        } ?: return emptyList()
         scanContext.ensureActive()
         val (id, name, mime) = document
         require(!id.isNullOrBlank() && !name.isNullOrBlank() && mime != Docs.Document.MIME_TYPE_DIR) { context.getString(R.string.import_file_unavailable) }
@@ -281,35 +343,33 @@ internal object LibraryImport {
         require(platform.accepts(name)) { context.getString(R.string.import_file_wrong_type, name, PlatformRegistry.title(context, root.platform)) }
         require(platform.launchKind != LaunchKind.DUCKSTATION || uri.authority == "com.android.externalstorage.documents") { context.getString(R.string.disc_unsupported) }
         // Existence metadata alone is not proof that a cloud/offline document is readable.
-        val readable = context.contentResolver.openFileDescriptor(uri, "r")
-            ?: error(context.getString(R.string.import_file_unavailable))
-        readable.use { scanContext.ensureActive() }
-        val game = gameForFile(context, root, bundled, catalogFiles(bundled, root.platform), previousIndex(context, previous, root), id, name, uri, uri.toString(), false)
+        scanContext.readDocument(context, uri, R.string.import_file_unavailable) { Unit }
+        val game = gameForFile(context, scanContext, root, bundled, catalogFiles(bundled, root.platform), previousIndex(context, previous, root), id, name, uri, uri.toString(), false)
             ?: error(context.getString(R.string.import_file_not_game))
         scanContext.ensureActive()
         return listOf(game)
     }
 
-    private fun archiveStamp(context: Context, uri: Uri, scanContext: kotlin.coroutines.CoroutineContext): ArchiveFileStamp? = try {
+    private fun archiveStamp(context: Context, uri: Uri, scanContext: ScanContext): ArchiveFileStamp? = try {
         scanContext.ensureActive()
-        context.contentResolver.query(uri, arrayOf(Docs.Document.COLUMN_SIZE, Docs.Document.COLUMN_LAST_MODIFIED), null, null, null)?.use { cursor ->
+        context.contentResolver.query(uri, arrayOf(Docs.Document.COLUMN_SIZE, Docs.Document.COLUMN_LAST_MODIFIED), null, null, null, scanContext.signal)?.use { cursor ->
             if (!cursor.moveToFirst() || cursor.isNull(0) || cursor.isNull(1)) null else {
                 val size = cursor.getLong(0); val modified = cursor.getLong(1)
                 if (size > 0 && modified > 0) ArchiveFileStamp(size, modified) else null
             }
         }
     } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-    catch (_: Exception) { null }
+    catch (_: Exception) { scanContext.ensureActive(); null }
 
-    private fun verifyZip(context: Context, uri: Uri, platform: PlatformSpec, scanContext: kotlin.coroutines.CoroutineContext,
+    private fun verifyZip(context: Context, uri: Uri, platform: PlatformSpec, scanContext: ScanContext,
                           key: Triple<String, String, String>): Boolean { return try {
         val before = archiveStamp(context, uri, scanContext)
         scanContext.ensureActive()
         if (archiveSuccesses.reuse(key, before, System.nanoTime() / 1_000_000)) return true
-        val verified = context.contentResolver.openFileDescriptor(uri, "r")?.use { descriptor ->
+        val verified = scanContext.readDocument(context, uri) { descriptor ->
             verifySelectedZip(java.io.File("/proc/self/fd/${descriptor.fd}"),
                 platform.extensions - setOf("zip", "7z", "rar")) { scanContext.ensureActive() }
-        } ?: false
+        }
         if (!verified) return false
         val after = archiveStamp(context, uri, scanContext)
         scanContext.ensureActive()
@@ -317,7 +377,7 @@ internal object LibraryImport {
         archiveSuccesses.remember(key, before, after, System.nanoTime() / 1_000_000)
         true
     } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-    catch (_: Exception) { false } }
+    catch (_: Exception) { scanContext.ensureActive(); false } }
 
     private fun catalogFiles(bundled: List<Game>, platform: String): Map<String, Game> =
         bundled.filter { it.platform == platform }.flatMap { game -> game.files.map { libraryFileKey(it) to game } }.toMap()
@@ -326,7 +386,7 @@ internal object LibraryImport {
         try { previousImportIndex(previous, root.uri, root.platform) }
         catch (e: IllegalStateException) { throw IllegalStateException(context.getString(R.string.folder_unavailable), e) }
 
-    private suspend fun gameForFile(context: Context, root: Root, bundled: List<Game>, known: Map<String, Game>, previous: Map<String, Game>, documentId: String, name: String, uri: Uri, raw: String, installed: Boolean): Game? {
+    private fun gameForFile(context: Context, scanContext: ScanContext, root: Root, bundled: List<Game>, known: Map<String, Game>, previous: Map<String, Game>, documentId: String, name: String, uri: Uri, raw: String, installed: Boolean): Game? {
         val platform = PlatformRegistry.find(root.platform) ?: error(context.getString(R.string.platform_unknown))
         val threeDs = root.platform == "Nintendo 3DS"
         val existing = previous[libraryFileKey(raw)]
@@ -335,7 +395,7 @@ internal object LibraryImport {
         // Installed .app contents still need validation before retaining a card.
         if (!installed && !name.endsWith(".app", ignoreCase = true) && existing != null)
             return existing.copy(files = listOf(raw), tree = root.uri)
-        val metadata = if (threeDs) readThreeDsMetadata(context, uri, installed || name.endsWith(".app", ignoreCase = true)) else null
+        val metadata = if (threeDs) readThreeDsMetadata(context, scanContext, uri, installed || name.endsWith(".app", ignoreCase = true)) else null
         // Installed numeric data-only contents must never become launch cards.
         if (threeDs && name.endsWith(".app", ignoreCase = true) && metadata == null) return null
         // The installed snapshot is authoritative for this source's existing cards.
@@ -352,11 +412,9 @@ internal object LibraryImport {
     }
 
     /** Only bounded header/icon reads; never copy or decode the entire ROM. */
-    private suspend fun readThreeDsMetadata(context: Context, uri: Uri, required: Boolean): ThreeDsGameMetadata? {
-        val scanContext = currentCoroutineContext()
+    private fun readThreeDsMetadata(context: Context, scanContext: ScanContext, uri: Uri, required: Boolean): ThreeDsGameMetadata? {
         return try {
-            val descriptor = context.contentResolver.openFileDescriptor(uri, "r") ?: throw java.io.IOException(context.getString(R.string.folder_unavailable))
-            descriptor.use {
+            scanContext.readDocument(context, uri) { descriptor ->
                 android.os.ParcelFileDescriptor.AutoCloseInputStream(descriptor).use { stream ->
                     val channel = stream.channel
                     ThreeDsMetadata.read(channel.size(), context.resources.configuration.locales[0].language) { offset, length ->

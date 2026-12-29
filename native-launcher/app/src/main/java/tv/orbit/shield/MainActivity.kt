@@ -926,6 +926,8 @@ class MainActivity : ComponentActivity() {
     private var refreshPending = false
     private var manualRefreshPending = false
     private var validatingLibraryFile = false
+    private var fileValidationJob: Job? = null
+    private var interruptedFile: LibraryImport.Root? = null
     private var libraryVisible = false
     private var importJob: Job? = null
     private var mediaReceiverRegistered = false
@@ -961,6 +963,7 @@ class MainActivity : ComponentActivity() {
         val returningToFolderScan = pendingLibraryReconnectForScan || skipLibraryResumeRefresh || pendingLibraryFolderScan != null
         val returnedFromStop = !libraryVisible && !returningToFolderScan
         libraryVisible = true
+        resumeFileValidation()
         watchMountedMedia()
         resumeVersion++
         if (returnedFromStop) refreshLibrary()
@@ -1016,6 +1019,7 @@ class MainActivity : ComponentActivity() {
             refreshPending = false
             manualRefreshPending = false
         }
+        fileValidationJob?.cancel()
         importJob?.cancel()
         super.onStop()
     }
@@ -1239,38 +1243,58 @@ class MainActivity : ComponentActivity() {
         if (PortableMaintenance.running || validatingLibraryFile || !importRoot.isActive) return@registerForActivityResult
         val platform = importPlatform
         if (uri != null && PlatformRegistry.find(platform) != null) {
-            val catalog = bundled
-            // Activity results can arrive before onResume. Mark the validation before
-            // dispatching provider I/O so the resume scan can include the new source.
-            importScope.launch(start = CoroutineStart.UNDISPATCHED) {
-                validatingLibraryFile = true
-                var acquired = false
-                var retained = false
-                try {
-                    val root = LibraryImport.Root(platform, uri.toString(), LibrarySource.SINGLE_FILE)
-                    // OpenDocument supplies a temporary read grant for validation.
-                    val selected = withContext(Dispatchers.IO) {
-                        LibraryImport.scan(this@MainActivity, root, catalog, showHints = false)
-                    }
-                    require(selected.isNotEmpty()) { getString(R.string.import_file_unavailable) }
-                    if (contentResolver.persistedUriPermissions.none { it.uri == uri && it.isReadPermission }) {
-                        contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                        acquired = true
-                    }
-                    LibraryImport.addRoot(this@MainActivity, root)
-                    retained = true
-                    notice = ""
-                    beginGameImport(root)
-                    refreshLibrary()
-                } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-                catch (e: Exception) { notice = e.localizedMessage ?: getString(R.string.import_file_unavailable) }
-                finally {
-                    if (acquired && !retained) runCatching {
-                        contentResolver.releasePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    }
-                    validatingLibraryFile = false
-                    drainPendingLibraryRefresh()
+            validateLibraryFile(LibraryImport.Root(platform, uri.toString(), LibrarySource.SINGLE_FILE))
+        }
+    }
+
+    private fun resumeFileValidation() {
+        val root = interruptedFile ?: return
+        if (!libraryVisible || validatingLibraryFile || !importRoot.isActive || isDestroyed || PortableMaintenance.running) return
+        interruptedFile = null
+        validateLibraryFile(root)
+    }
+
+    private fun validateLibraryFile(root: LibraryImport.Root) {
+        val uri = Uri.parse(root.uri)
+        val catalog = bundled
+        // Activity results can arrive before onResume. Mark the validation before
+        // dispatching provider I/O so the resume scan can include the new source.
+        fileValidationJob = importScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            validatingLibraryFile = true
+            var acquired = false
+            var retained = false
+            try {
+                // OpenDocument supplies a temporary read grant for validation.
+                val selected = withContext(Dispatchers.IO) {
+                    LibraryImport.scan(this@MainActivity, root, catalog, showHints = false)
                 }
+                require(selected.isNotEmpty()) { getString(R.string.import_file_unavailable) }
+                if (contentResolver.persistedUriPermissions.none { it.uri == uri && it.isReadPermission }) {
+                    contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    acquired = true
+                }
+                LibraryImport.addRoot(this@MainActivity, root)
+                retained = true
+                notice = ""
+                beginGameImport(root)
+                refreshLibrary()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                // An interrupted picker result still has its temporary grant in this activity.
+                // Retry only on return. Never acquire a permanent grant while stopped.
+                if (fileValidationJob?.isCancelled == true && importRoot.isActive &&
+                    !isDestroyed && !PortableMaintenance.running) interruptedFile = root
+                throw e
+            }
+            catch (_: SecurityException) { notice = getString(R.string.import_file_unavailable) }
+            catch (e: Exception) { notice = e.localizedMessage ?: getString(R.string.import_file_unavailable) }
+            finally {
+                if (acquired && !retained) runCatching {
+                    contentResolver.releasePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                fileValidationJob = null
+                validatingLibraryFile = false
+                resumeFileValidation()
+                drainPendingLibraryRefresh()
             }
         }
     }
@@ -1664,7 +1688,10 @@ class MainActivity : ComponentActivity() {
                 else if (recoveryRequired) notice = getString(R.string.legacy_recovery_done)
                 completeGameImport(importRequest, result.imported)
                 if (reportManualResult) manualLibraryScanStatus = if (result.warnings.isEmpty()) R.string.library_rescan_done else R.string.library_rescan_failed
-            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                if (reportManualResult && importRoot.isActive && !PortableMaintenance.running) manualRefreshPending = true
+                throw e
+            }
             catch (e: LegacyRecoveryNotice) {
                 notice = getString(e.messageId)
                 completeGameImport(importRequest, importRequest?.let { GameImportSummary(it.root.platform, 0, 0, true, listOf(notice)) })

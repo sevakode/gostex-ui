@@ -18,6 +18,7 @@
     <string name="import_game_folder">Choose a folder</string>
     <string name="import_sources_title">Library sources</string>
     <string name="import_remove_file">Remove this game source?</string>
+    <string name="import_file_incomplete">The drive returned incomplete file information. Check the connection and scan again.</string>
     <string name="import_file_unavailable">The game file is unavailable. Select it again.</string>
     <string name="import_folder_permission">Folder access is unavailable. Open Folders in the library and restore access.</string>
     <string name="import_rescan_folder">Scan this folder again</string>

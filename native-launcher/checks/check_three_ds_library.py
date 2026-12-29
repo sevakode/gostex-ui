@@ -50,6 +50,16 @@ object DocumentsContract {
 }
 ''',
 'Parcel.kt': r'''package android.os
+class OperationCanceledException:RuntimeException()
+class CancellationSignal {
+ private val cancelled=java.util.concurrent.CountDownLatch(1)
+ val isCanceled:Boolean get()=cancelled.count==0L
+ fun cancel() { cancelled.countDown() }
+ fun awaitCancel() {
+  check(cancelled.await(5,java.util.concurrent.TimeUnit.SECONDS)) { "Provider did not receive cancellation" }
+  throw OperationCanceledException()
+ }
+}
 class ParcelFileDescriptor(val file:java.io.File):java.io.Closeable {
  val fd:Int get()=0
  override fun close() {}
@@ -58,11 +68,24 @@ class ParcelFileDescriptor(val file:java.io.File):java.io.Closeable {
 ''',
 'Context.kt': r'''package android.content
 import android.net.Uri
+import android.os.CancellationSignal
 import android.provider.DocumentsContract as Docs
 data class Permission(val uri:Uri,val isReadPermission:Boolean=true)
 data class Row(val id:String,val name:String,val mime:String="file")
-class Extras(val loading:Boolean=false,val error:String?=null) {fun getBoolean(key:String)=loading;fun getString(key:String)=error}
-class Cursor(val rows:List<Row>,val extras:Extras=Extras()):java.io.Closeable {var at=-1;fun moveToNext()=++at<rows.size;fun moveToFirst():Boolean { at=0;return rows.isNotEmpty() };fun isNull(i:Int)=true;fun getLong(i:Int)=0L;fun getString(i:Int)=when(i){0->rows[at].id;1->rows[at].name;else->rows[at].mime};override fun close() {}}
+class Extras(val loading:Boolean=false,val error:String?=null,val late:Boolean=false) {
+ fun getBoolean(key:String)=key==Docs.EXTRA_LOADING && loading
+ fun getString(key:String)=error.takeIf{key==Docs.EXTRA_ERROR}
+}
+class Cursor(val rows:List<Row>,private val flags:Extras=Extras()):java.io.Closeable {
+ var at=-1
+ val extras get()=if(flags.late && at<0) Extras() else flags
+ fun moveToNext()=++at<rows.size
+ fun moveToFirst():Boolean { at=0;return rows.isNotEmpty() }
+ fun isNull(i:Int)=true
+ fun getLong(i:Int)=0L
+ fun getString(i:Int)=when(i){0->rows[at].id;1->rows[at].name;else->rows[at].mime}
+ override fun close() {}
+}
 class Resolver {
  val persistedUriPermissions=mutableListOf<Permission>()
  val children=mutableMapOf<String,List<Row>>();val files=mutableMapOf<String,java.io.File>()
@@ -70,7 +93,10 @@ class Resolver {
  val extras=mutableMapOf<String,Extras>()
  val queried=mutableListOf<String>();val opened=mutableListOf<String>()
  var fail:Exception?=null;var queryFail:Exception?=null;var beforeQuery:(()->Unit)?=null
- fun query(uri:Uri,cols:Array<String>,where:String?,args:Array<String>?,order:String?):Cursor? {
+ var blockQuery:((CancellationSignal?)->Unit)?=null
+ var blockOpen:((CancellationSignal?)->Unit)?=null
+ fun query(uri:Uri,cols:Array<String>,where:String?,args:Array<String>?,order:String?,signal:CancellationSignal?=null):Cursor? {
+  blockQuery?.invoke(signal)
   beforeQuery?.invoke();queryFail?.let{throw it}
   if("/children/" !in uri.raw) {
    val id=Docs.getDocumentId(uri);queried+=id
@@ -81,10 +107,24 @@ class Resolver {
   val id=Docs.decode(uri.raw.substringAfter("/children/"));queried+=id
   return children[id]?.let{Cursor(it,extras[id]?:Extras())}
  }
- fun openInputStream(uri:Uri)=files[Docs.getDocumentId(uri)]?.inputStream()
- fun openFileDescriptor(uri:Uri,mode:String):android.os.ParcelFileDescriptor? {
-  val id=Docs.getDocumentId(uri);opened+=id;fail?.let{throw it}
-  return files[id]?.let{android.os.ParcelFileDescriptor(it)}
+ // Deliberately omit resolver descriptor shortcuts: typed asset routing can lose cancellation.
+ val clients=mutableListOf<ContentProviderClient>()
+ fun acquireContentProviderClient(uri:Uri):ContentProviderClient? =
+     ContentProviderClient(this,uri).also{clients+=it}
+ fun releasedAll()=clients.isNotEmpty() && clients.all{it.closed}
+}
+class ContentProviderClient(private val resolver:Resolver,private val target:Uri):java.io.Closeable {
+ var closed=false
+  private set
+ fun openFile(uri:Uri,mode:String,signal:CancellationSignal):android.os.ParcelFileDescriptor? {
+  check(!closed && uri==target && mode=="r" && !signal.isCanceled)
+  resolver.blockOpen?.invoke(signal)
+  val id=Docs.getDocumentId(uri);resolver.opened+=id;resolver.fail?.let{throw it}
+  return resolver.files[id]?.let{android.os.ParcelFileDescriptor(it)}
+ }
+ override fun close() {
+  check(!closed)
+  closed=true
  }
 }
 class Prefs {
@@ -308,6 +348,7 @@ fun main(args:Array<String>)=runBlocking {
  unreadable.contentResolver.fail=CancellationException("cancel metadata")
  var cancelled=false;try{LibraryImport.scan(unreadable,root,emptyList())}catch(_:CancellationException){cancelled=true}
  pass("Metadata cancellation propagates unchanged",cancelled)
+ pass("Metadata failure and cancellation release every acquired client",unreadable.contentResolver.releasedAll())
  val cancelledContext=ctx("cancel-query");add(cancelledContext,"sdmc")
  var cancellationObserved=false
  val scanJob=launch {try {cancelledContext.contentResolver.beforeQuery={cancel("user left library")};LibraryImport.scan(cancelledContext,root,emptyList())}catch(_:CancellationException){cancellationObserved=true}}
@@ -321,6 +362,7 @@ fun main(args:Array<String>)=runBlocking {
  val singleGames=LibraryImport.scan(single,singleRoot,emptyList())
  pass("File picker imports only the selected game, not its sibling",singleGames.size==1 && single.contentResolver.queried==listOf("primary:chosen/Game.cxi"))
  pass("Single-file metadata reads title and publisher",singleGames.single().title=="Русская игра" && singleGames.single().developer=="Studio")
+ pass("Successful readability and metadata checks release all clients",single.contentResolver.releasedAll())
  pass("Single file uses exact document URI without fabricated tree or copy",singleGames.single().files==listOf(singleRoot.uri) && singleGames.single().tree==singleRoot.uri && single.filesDir.listFiles().orEmpty().isEmpty())
  LibraryImport.addRoot(single,singleRoot);LibraryImport.addRoot(single,singleRoot)
  pass("Repeated file selection persists one source with its kind",LibraryImport.roots(single)==listOf(singleRoot))
@@ -339,8 +381,73 @@ fun main(args:Array<String>)=runBlocking {
   pass("Single $name rejected with actionable localized guidance",reason.startsWith("res:$message:"))
  }
  pass("Unsupported single files do not write any library metadata",checks.filesDir.listFiles().orEmpty().isEmpty() && LibraryImport.roots(checks).isEmpty())
+ val selectedId="primary:chosen/Game.cxi"
+ val selectedRow=Row(selectedId,"Game.cxi")
+ // Persist a recognizable owner and custom metadata so failure cannot look like a fresh import.
+ val saved=listOf(catalogSingle)
+ LibraryImport.write(single,saved)
+ suspend fun refreshSingle():List<Game>? {
+  val previous=LibraryImport.read(single)
+  val scanned=try { LibraryImport.scan(single,singleRoot,emptyList(),previousSnapshot=previous) }
+   catch(e:CancellationException){ throw e }
+   catch(e:IllegalStateException){
+    check(e.message==single.getString(R.string.import_file_incomplete))
+    null
+   }
+  currentCoroutineContext().ensureActive()
+  LibraryImport.write(single,libraryRootSnapshot(singleRoot.uri,scanned,previous,singleRoot.platform))
+  return scanned
+ }
+ fun retained()=LibraryImport.read(single)==saved && LibraryImport.roots(single)==listOf(singleRoot)
+ for ((name,extras,rows) in listOf(
+   Triple("empty loading",Extras(loading=true),emptyList()),
+   Triple("nonempty loading",Extras(loading=true),listOf(selectedRow)),
+   Triple("empty error",Extras(error="provider offline"),emptyList()),
+   Triple("nonempty error",Extras(error="provider offline"),listOf(selectedRow)),
+   Triple("late empty loading",Extras(loading=true,late=true),emptyList()),
+   Triple("late nonempty error",Extras(error="provider offline",late=true),listOf(selectedRow)),
+   Triple("wrong document ID",Extras(),listOf(selectedRow.copy(id="primary:chosen/Other.cxi"))),
+   Triple("duplicate row",Extras(),listOf(selectedRow,selectedRow)))) {
+  single.contentResolver.documents[selectedId]=rows
+  single.contentResolver.extras["document:$selectedId"]=extras
+  val openedBefore=single.contentResolver.opened.size
+  pass("Single file $name keeps owner, favorite ID and cover without opening a file",
+      refreshSingle()==null && retained() && single.contentResolver.opened.size==openedBefore)
+ }
+ single.contentResolver.documents.remove(selectedId)
+ single.contentResolver.extras.remove("document:$selectedId")
+
+ for (operation in listOf("query","ContentProviderClient.openFile")) {
+  val entered=CompletableDeferred<android.os.CancellationSignal>()
+  val block:(android.os.CancellationSignal?)->Unit={ signal ->
+   val active=checkNotNull(signal) { "$operation missing CancellationSignal" }
+   check(!active.isCanceled)
+   entered.complete(active)
+   active.awaitCancel()
+  }
+  val resolver=single.contentResolver
+  val clientsBefore=resolver.clients.size
+  if(operation=="query") resolver.blockQuery=block else resolver.blockOpen=block
+  var observed=false
+  val stalled=launch(Dispatchers.IO) {
+   try { LibraryImport.scan(single,singleRoot,emptyList()) } catch(e:CancellationException) { observed=true;throw e }
+  }
+  val signal=withTimeout(3000){entered.await()}
+  val during=resolver.clients.drop(clientsBefore)
+  if(operation=="query") check(during.isEmpty()) else check(!during.single().closed)
+  withTimeout(3000){stalled.cancelAndJoin()}
+  pass("Blocked single-file $operation receives cancellation and preserves the previous card",
+      signal.isCanceled && observed && retained())
+  if(operation!="query") pass("Cancelling openFile releases the blocked client",during.single().closed)
+  resolver.blockQuery=null;resolver.blockOpen=null
+  val beforeRetry=resolver.clients.size
+  pass("A new scan succeeds and releases a fresh client after cancelling $operation",
+      LibraryImport.scan(single,singleRoot,listOf(catalog))==saved &&
+      resolver.clients.size>beforeRetry && resolver.releasedAll())
+ }
  single.contentResolver.children.clear()
- pass("A deleted document returns an empty successful snapshot",LibraryImport.scan(single,singleRoot,emptyList()).isEmpty())
+ pass("A deleted document returns an empty successful snapshot",
+     refreshSingle()?.isEmpty()==true && LibraryImport.read(single).isEmpty() && LibraryImport.roots(single)==listOf(singleRoot))
  single.contentResolver.queryFail=SecurityException("grant revoked")
  var revoked=false;try{LibraryImport.scan(single,singleRoot,emptyList())}catch(_:SecurityException){revoked=true}
  pass("Revoked single-file permission keeps cached card on scan failure",revoked && libraryRootSnapshot(singleRoot.uri,null,singleGames,"Nintendo 3DS")==singleGames)

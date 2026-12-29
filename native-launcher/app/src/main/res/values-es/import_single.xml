@@ -18,6 +18,7 @@
     <string name="import_game_folder">Elegir una carpeta</string>
     <string name="import_sources_title">Fuentes de la biblioteca</string>
     <string name="import_remove_file">¿Quitar esta fuente de juego?</string>
+    <string name="import_file_incomplete">La unidad devolvió información incompleta del archivo. Comprueba la conexión y repite la búsqueda.</string>
     <string name="import_file_unavailable">El archivo del juego no está disponible. Selecciónalo de nuevo.</string>
     <string name="import_folder_permission">No se puede acceder a la carpeta. Abre Carpetas en la biblioteca y restaura el acceso.</string>
     <string name="import_rescan_folder">Volver a escanear esta carpeta</string>

@@ -25,6 +25,14 @@ if not any(c.get(android + "name") == "android.intent.category.LEANBACK_LAUNCHER
            for c in root.findall("./application/activity/intent-filter/category")):
     raise SystemExit("TV launcher entry is missing from the merged manifest")
 print("Release has a TV entry and supports installations without Wi-Fi or a touchscreen")
+if not any(a.get(android + "name") == "android.content.action.DOCUMENTS_PROVIDER"
+           for a in root.findall("./queries/intent/action")):
+    raise SystemExit("Missing document provider visibility for persisted files after updates")
+if any(p.get(android + "name") in {"android.permission.QUERY_ALL_PACKAGES",
+                                   "android.permission.MANAGE_EXTERNAL_STORAGE"}
+       for p in root.findall("uses-permission")):
+    raise SystemExit("Document imports must use scoped visibility and user-selected URI grants")
+print("Release declares document providers without global package or storage access")
 providers = root.findall("./application/provider")
 if any("AgentStateProvider" in provider.get(android + "name", "") for provider in providers):
     raise SystemExit("Experimental agent provider is present in the release manifest")

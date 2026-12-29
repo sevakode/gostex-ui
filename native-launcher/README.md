@@ -15,6 +15,8 @@ Choose **Library → ＋ Games**, select a system and pick a game file or folder
 
 If the Library tab is hidden, open **Settings → Media & library → Game library**. You can add games here or turn **Library tab** back on. To find new files on one drive, choose **Folders**, select the source and choose **Scan this folder again**. For lost access, reconnect the drive and choose **Restore folder access** for the same folder on the same drive.
 
+In the local rc.11 candidate, a saved game stays in the library if the storage app reports that it is still loading or could not read the file. Reconnect the drive and choose **Settings → Media & library → Game library → Refresh game library**. If you leave GOSTEX while it checks a newly selected file, return to the same session to resume the check. GOSTEX keeps read access only after the check succeeds.
+
 Cover selection and provider order are configurable. Some online providers require their own API key. A manual cover choice takes priority over automatic updates. For a custom image use PNG, JPEG or WebP up to 10 MiB, 32–8192 pixels per side and at most 33,554,432 pixels in total. GOSTEX limits managed cover storage to 128 MiB.
 
 ## Downloads and video

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="gostex_agent_title">Asistente de GOSTEX</string>
-    <string name="gostex_agent_summary">Conecta OpenAI, conversa y controla el dispositivo</string>
+    <string name="gostex_agent_summary">Suscripciones con Pi, claves de API y control del dispositivo</string>
     <string name="gostex_agent_url">https://platform.openai.com/api-keys</string>
     <string name="gostex_agent_intro">Escanea el código para crear una clave. Pégala en la TV con el teclado del teléfono vinculado.</string>
     <string name="gostex_agent_billing">El uso de la API se cobra aparte de ChatGPT.</string>
@@ -10,7 +10,7 @@
     <string name="gostex_agent_next_media">¿Pasar al siguiente elemento?</string>
     <string name="gostex_agent_previous_media">¿Volver al elemento anterior?</string>
     <string name="gostex_agent_privacy">OpenAI recibe la conversación y los datos necesarios, como nombres de apps y películas. Cualquiera con el control remoto puede usar la conexión.</string>
-    <string name="gostex_agent_connect">Conectar OpenAI</string>
+    <string name="gostex_agent_connect">API directa de OpenAI</string>
     <string name="gostex_agent_replace">Cambiar clave de API</string>
     <string name="gostex_agent_key">Clave de API de OpenAI</string>
     <string name="gostex_agent_paste">Escribe la clave o pégala con el teclado de un teléfono vinculado. Se guardará solo después de verificarla.</string>
@@ -37,11 +37,28 @@
     <string name="gostex_agent_pause_download">¿Pausar la descarga?</string>
     <string name="gostex_agent_resume_download">¿Reanudar la descarga?</string>
     <string name="gostex_agent_invalid">Revisa el texto. Usa la clave de API solo en su campo.</string>
-    <string name="gostex_agent_auth">Acceso denegado. Revisa la clave y sus permisos.</string>
+    <string name="gostex_agent_auth">Acceso denegado. Revisa la sesión o la clave de API y el acceso al modelo.</string>
     <string name="gostex_agent_bad_model">Modelo no disponible. Revisa el identificador y el acceso.</string>
-    <string name="gostex_agent_rate">Revisa la cuota de la API o inténtalo más tarde.</string>
-    <string name="gostex_agent_network">No se pudo contactar con OpenAI. Revisa la red.</string>
+    <string name="gostex_agent_rate">Comprueba los límites de tu plan o de la API o inténtalo más tarde.</string>
+    <string name="gostex_agent_network">No se pudo contactar con el proveedor. Revisa la red.</string>
     <string name="gostex_agent_storage">No se pudo acceder a la conexión guardada. Vuelve a conectarte.</string>
     <string name="gostex_agent_limit">Se alcanzó el límite de la solicitud. Prueba una tarea más corta.</string>
     <string name="gostex_agent_error">No se pudo completar la solicitud. Vuelve a intentarlo.</string>
+    <string name="gostex_agent_pi_choose">Pi · elegir proveedor y modelo</string>
+    <string name="gostex_agent_pi_setup">Configurar Pi e iniciar sesión</string>
+    <string name="gostex_agent_pi_guide">Conecta una suscripción o añade una clave de API en Pi desde Termux. Las credenciales se quedan en Pi.</string>
+    <string name="gostex_agent_pi_missing">Instala y abre Termux primero. Configura Pi allí y vuelve aquí.</string>
+    <string name="gostex_agent_pi_access">Permitir acceso a Termux</string>
+    <string name="gostex_agent_pi_permission">Para iniciar Pi, GOSTEX necesita permiso para ejecutar comandos en Termux.</string>
+    <string name="gostex_agent_pi_denied">Acceso a Termux denegado. Actívalo en los permisos de la app en Android y vuelve a intentarlo.</string>
+    <string name="gostex_agent_pi_failed">Pi no está disponible. Revisa la configuración en Termux e inicia sesión con el proveedor.</string>
+    <string name="gostex_agent_pi_loading">Cargando modelos de Pi…</string>
+    <string name="gostex_agent_pi_empty">Pi no tiene modelos disponibles. Inicia sesión o añade una clave de API en Pi e inténtalo de nuevo.</string>
+    <string name="gostex_agent_pi_provider">Elige un proveedor</string>
+    <string name="gostex_agent_pi_next">Página siguiente</string>
+    <string name="gostex_agent_pi_prev">Página anterior</string>
+    <string name="gostex_agent_pi_leave">Desconectar Pi</string>
+    <string name="gostex_agent_pi_direct">Cambiar a la API directa de OpenAI</string>
+    <string name="gostex_agent_pi_forget">¿Borrar el chat y la selección de Pi en esta TV? Se conserva la clave directa de OpenAI. Cierra la sesión de Pi por separado en Termux.</string>
+    <string name="gostex_agent_pi_privacy">Pi envía el chat y los datos solicitados del dispositivo al proveedor elegido. Cualquiera con el control remoto puede usar la cuenta. Puede haber cargos.</string>
 </resources>

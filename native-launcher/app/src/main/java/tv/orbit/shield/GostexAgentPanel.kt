@@ -1,5 +1,7 @@
 package tv.orbit.shield
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -34,12 +36,15 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.tv.material3.Text
 import kotlinx.coroutines.*
+import org.json.JSONObject
 
 private val agentAccent = Color(0xFFCCFF00)
+private enum class PiRoute { CATALOG, SETUP, DISCONNECT }
 private enum class Editor { KEY, MODEL, CHAT, DISCONNECT }
 private class Approval(val title: Int, val target: String, val decision: CompletableDeferred<Boolean>)
 
 private fun errorText(error: GostexAgentError) = when (error) {
+    GostexAgentError.PI_SETUP -> R.string.gostex_agent_pi_failed
     GostexAgentError.INPUT -> R.string.gostex_agent_invalid
     GostexAgentError.AUTH -> R.string.gostex_agent_auth
     GostexAgentError.MODEL -> R.string.gostex_agent_bad_model
@@ -83,6 +88,9 @@ private class AgentSession(
 ) {
     var credentials by mutableStateOf<GostexAgentCredentials?>(null)
     var model by mutableStateOf(GostexAgentConnection.DEFAULT_MODEL)
+    var pi by mutableStateOf<GostexPiModel?>(null)
+    var catalog by mutableStateOf(emptyList<GostexPiModel>())
+    var route by mutableStateOf<PiRoute?>(null)
     var history by mutableStateOf(emptyList<GostexAgentMessage>())
     var status by mutableIntStateOf(0)
     var editor by mutableStateOf<Editor?>(null)
@@ -92,6 +100,7 @@ private class AgentSession(
     private var request: Job? = null
 
     suspend fun load() {
+        pi = withContext(Dispatchers.IO) { GostexAgentPi.selected(activity) }
         credentials = withContext(Dispatchers.IO) { GostexAgentConnection.read(activity) }
         model = credentials?.model ?: withContext(Dispatchers.IO) { GostexAgentConnection.selectedModel(activity) }
         busy = false
@@ -157,10 +166,35 @@ private class AgentSession(
         commit { GostexAgentConnection.disconnect(activity) }
     }
 
-    fun ask(text: String, owner: GostexAgentCredentials) = runTask(R.string.gostex_agent_waiting) {
+    fun fetchCatalog() = runTask(R.string.gostex_agent_pi_loading) {
+        val items = GostexAgentPi.catalog(activity)
+        currentCoroutineContext().ensureActive()
+        catalog = items.sortedWith(compareBy({ it.provider != pi?.provider }, { it.provider },
+            { it != pi }, { it.model != model }, { it.model }))
+        status = if (items.isEmpty()) R.string.gostex_agent_pi_empty else 0
+    }
+
+    fun verifyPi(item: GostexPiModel, save: Boolean) = runTask(R.string.gostex_agent_checking) {
+        GostexAgentPi.verify(activity, item)
+        currentCoroutineContext().ensureActive()
+        if (save) commit { GostexAgentPi.select(activity, item) }
+        status = R.string.pi_configured
+    }
+
+    fun leavePi() = runTask(0) {
+        commit { GostexAgentPi.select(activity, null) }
+    }
+
+    fun safeMessage(text: String) = text.isNotBlank() && (pi != null || credentials != null) &&
+        credentials?.let { text.contains(it.apiKey) } != true && !text.contains("sk-", true)
+
+    fun ask(text: String) = runTask(R.string.gostex_agent_waiting) {
+        if (!safeMessage(text)) throw GostexAgentException(GostexAgentError.INPUT)
+        val item = pi
+        val owner = credentials
         val actions = GostexAgentActions(activity, playback)
         val messages = history.takeLast(6) + GostexAgentMessage("user", text)
-        val answer = GostexAgentRuntime.respond(owner, messages, actions.tools) { name, args ->
+        val execute: suspend (String, JSONObject) -> JSONObject = { name, args ->
             withContext(Dispatchers.Main.immediate) {
                 if (actions.needsConfirmation(name)) {
                     val target = actions.confirmationTarget(name, args)
@@ -176,8 +210,14 @@ private class AgentSession(
                 actions.execute(name, args)
             }
         }
+        val answer = when {
+            item != null -> GostexAgentPi.respond(activity, item, messages, actions.tools, execute)
+            owner != null -> GostexAgentRuntime.respond(owner, messages, actions.tools, execute)
+            else -> throw GostexAgentException(GostexAgentError.AUTH)
+        }
         currentCoroutineContext().ensureActive()
-        history = messages + GostexAgentMessage("assistant", boundedReply(answer.replace(owner.apiKey, "•••")))
+        val safeAnswer = if (owner == null) answer else answer.replace(owner.apiKey, "•••")
+        history = messages + GostexAgentMessage("assistant", boundedReply(safeAnswer))
         status = 0
     }
 }
@@ -203,6 +243,7 @@ internal fun GostexAgentPanel(
         }
     }
     val owner = session.credentials
+    val pi = session.pi
     val first = Modifier.focusRequester(initialFocus)
     if (session.status != 0) {
         Text(tr(session.status), Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = agentAccent)
@@ -211,8 +252,9 @@ internal fun GostexAgentPanel(
         if (session.cancellable) SettingRow(tr(R.string.cancel), modifier = first, onClick = session::stop)
         else Text(tr(R.string.gostex_agent_title) + "…", first.focusable(), color = agentAccent)
     } else {
-        if (owner == null) {
-            SettingRow(tr(R.string.gostex_agent_connect), modifier = first) { session.editor = Editor.KEY }
+        if (owner == null && pi == null) {
+            PiRows(session, first)
+            SettingRow(tr(R.string.gostex_agent_connect)) { session.editor = Editor.KEY }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Image(painterResource(R.drawable.gostex_agent_keys), tr(R.string.gostex_agent_key), Modifier.size(111.dp))
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -222,7 +264,8 @@ internal fun GostexAgentPanel(
             }
             AgentNote(tr(R.string.gostex_agent_billing))
         } else {
-            SettingRow(tr(R.string.gostex_agent_chat), session.model, first) { session.editor = Editor.CHAT }
+            val connection = pi?.let { "Pi · ${it.provider} · ${it.model}" } ?: "OpenAI · ${session.model}"
+            SettingRow(tr(R.string.gostex_agent_chat), connection, first) { session.editor = Editor.CHAT }
             if (session.history.isEmpty()) AgentNote(tr(R.string.gostex_agent_hint))
             else {
                 for ((question, reply) in session.history.chunked(2).asReversed()) {
@@ -232,20 +275,30 @@ internal fun GostexAgentPanel(
                 SettingRow(tr(R.string.gostex_agent_clear)) { session.history = emptyList() }
             }
         }
-        SettingRow(tr(R.string.gostex_agent_model), session.model) { session.editor = Editor.MODEL }
-        if (owner != null) {
-            SettingRow(tr(R.string.gostex_agent_check)) { session.verify(owner, save = false) }
-            SettingRow(tr(R.string.gostex_agent_replace)) { session.editor = Editor.KEY }
-            SettingRow(tr(R.string.gostex_agent_disconnect)) { session.editor = Editor.DISCONNECT }
+        if (pi != null) {
+            PiRows(session)
+            SettingRow(tr(R.string.pi_check)) { session.verifyPi(pi, save = false) }
+            SettingRow(tr(if (owner == null) R.string.gostex_agent_pi_leave else R.string.gostex_agent_pi_direct)) {
+                session.route = PiRoute.DISCONNECT
+            }
+            AgentMessage(tr(R.string.gostex_agent_pi_privacy), Color(0xFFCCCCCC))
+        } else {
+            SettingRow(tr(R.string.gostex_agent_model), session.model) { session.editor = Editor.MODEL }
+            if (owner != null) {
+                SettingRow(tr(R.string.gostex_agent_check)) { session.verify(owner, save = false) }
+                SettingRow(tr(R.string.gostex_agent_replace)) { session.editor = Editor.KEY }
+                SettingRow(tr(R.string.gostex_agent_disconnect)) { session.editor = Editor.DISCONNECT }
+                PiRows(session)
+            }
+            AgentMessage(tr(R.string.gostex_agent_privacy), Color(0xFFCCCCCC))
         }
-        // Keep the last disclosure reachable on short screens and with larger fonts.
-        AgentMessage(tr(R.string.gostex_agent_privacy), Color(0xFFCCCCCC))
     }
     // Fast local operations can finish within one frame, skipping the busy composition.
-    LaunchedEffect(session.busy, session.cancellable, session.history, owner, session.model) {
+    LaunchedEffect(session.busy, session.cancellable, session.history, owner, session.model, pi) {
         withFrameNanos { }
         initialFocus.requestFocus()
     }
+    PiDialogs(session)
     session.approval?.let { pending ->
         key(pending) {
             AgentConfirm(pending.title, pending.target, R.string.gostex_agent_approve) {
@@ -260,6 +313,130 @@ internal fun GostexAgentPanel(
             if (it) session.disconnect()
         }
         else -> AgentEditor(editor, session)
+    }
+}
+
+@Composable
+private fun PiRows(session: AgentSession, modifier: Modifier = Modifier) {
+    fun open(route: PiRoute) {
+        session.status = 0
+        val context = session.activity
+        when {
+            !GostexPiTransport.installed(context) -> {
+                session.status = R.string.gostex_agent_pi_missing
+                session.route = PiRoute.SETUP
+            }
+            route == PiRoute.CATALOG && GostexPiTransport.permitted(context) -> session.fetchCatalog()
+            else -> session.route = route
+        }
+    }
+    SettingRow(tr(R.string.gostex_agent_pi_choose), modifier = modifier) { open(PiRoute.CATALOG) }
+    SettingRow(tr(R.string.gostex_agent_pi_setup), tr(R.string.gostex_agent_pi_guide)) { open(PiRoute.SETUP) }
+}
+
+@Composable
+private fun PiDialogs(session: AgentSession) {
+    val context = session.activity
+    val route = session.route
+    val dismiss = { session.route = null }
+    if (session.catalog.isNotEmpty()) PiCatalog(session)
+    if (route == null) return
+    if (route == PiRoute.DISCONNECT) {
+        AgentConfirm(R.string.gostex_agent_pi_leave, tr(R.string.gostex_agent_pi_forget), R.string.gostex_agent_pi_leave) {
+            dismiss()
+            if (it) session.leavePi()
+        }
+        return
+    }
+    var needsGrant by remember(route) {
+        mutableStateOf(GostexPiTransport.installed(context) && !GostexPiTransport.permitted(context))
+    }
+    DisposableEffect(context, route) {
+        val observer = LifecycleEventObserver { _, event ->
+            // Termux may have just been installed while the setup dialog stayed open.
+            if (event == Lifecycle.Event.ON_RESUME && GostexPiTransport.installed(context)) {
+                if (session.status == R.string.gostex_agent_pi_missing) session.status = 0
+                if (!GostexPiTransport.permitted(context)) needsGrant = true
+            }
+        }
+        context.lifecycle.addObserver(observer)
+        onDispose { context.lifecycle.removeObserver(observer) }
+    }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (session.route == route) {
+            if (!granted || !GostexPiTransport.permitted(context)) {
+                dismiss()
+                session.status = R.string.gostex_agent_pi_denied
+            } else if (route == PiRoute.CATALOG) {
+                dismiss()
+                session.fetchCatalog()
+            } else {
+                // Recompose after Android returns the grant without starting a setup command.
+                needsGrant = false
+            }
+        }
+    }
+    if (needsGrant) {
+        AgentConfirm(R.string.gostex_agent_pi_access, tr(R.string.gostex_agent_pi_permission),
+            R.string.gostex_agent_pi_access) {
+            if (!it) dismiss() else try {
+                permission.launch("com.termux.permission.RUN_COMMAND")
+            } catch (_: RuntimeException) {
+                dismiss()
+                session.status = R.string.gostex_agent_pi_denied
+            }
+        }
+    } else if (route == PiRoute.CATALOG) {
+        // Installation or the grant changed while opening the prompt. Allow a manual retry.
+        LaunchedEffect(Unit) { dismiss() }
+    } else if (route == PiRoute.SETUP) {
+        GostexPiSetup(context, onAccountChange = { provider ->
+            if (session.pi?.provider == provider) session.history = emptyList()
+        }, onDone = dismiss)
+    }
+}
+
+@Composable
+private fun PiCatalog(session: AgentSession) {
+    val grouped = remember(session.catalog) { session.catalog.groupBy { it.provider } }
+    var provider by remember { mutableStateOf<String?>(null) }
+    var providersPage by remember { mutableIntStateOf(0) }
+    var modelsPage by remember { mutableIntStateOf(0) }
+    val back: () -> Unit = {
+        if (provider == null) session.catalog = emptyList() else provider = null
+    }
+    val items = provider?.let { grouped[it] }
+    val labels = items?.map { it.model } ?: grouped.keys.toList()
+    val pageSize = 8
+    val lastPage = labels.lastIndex / pageSize
+    val page = if (items == null) providersPage else modelsPage
+    fun go(to: Int) {
+        if (items == null) providersPage = to else modelsPage = to
+    }
+    AgentDialog(back) {
+        val first = remember { FocusRequester() }
+        val title = provider ?: tr(R.string.gostex_agent_pi_provider)
+        Text(if (lastPage > 0) "$title · ${page + 1}/${lastPage + 1}" else title,
+            color = Color.White, fontSize = 18.sp)
+        if (page > 0) SettingRow(tr(R.string.gostex_agent_pi_prev)) { go(page - 1) }
+        val offset = page * pageSize
+        labels.drop(offset).take(pageSize).forEachIndexed { index, label ->
+            val item = items?.get(offset + index)
+            val selected = if (item == null) label == session.pi?.provider else item == session.pi
+            SettingRow(label, modifier = if (index == 0) Modifier.focusRequester(first) else Modifier,
+                isSelected = selected, trailing = if (selected) "✓" else "›") {
+                if (item == null) {
+                    modelsPage = 0
+                    provider = label
+                } else {
+                    session.catalog = emptyList()
+                    session.verifyPi(item, save = true)
+                }
+            }
+        }
+        if (page < lastPage) SettingRow(tr(R.string.gostex_agent_pi_next)) { go(page + 1) }
+        SettingRow(tr(if (items == null) R.string.cancel else R.string.back), onClick = back)
+        LaunchedEffect(provider, page) { first.requestFocus() }
     }
 }
 
@@ -299,7 +476,7 @@ private fun AgentMessage(text: String, color: Color) {
 }
 
 @Composable
-private fun AgentDialog(dismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+internal fun AgentDialog(dismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     Dialog(onDismissRequest = dismiss, properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn)) {
         Column(Modifier.widthIn(max = 420.dp).imePadding().background(Color(0xFF101011))
             .verticalScroll(rememberScrollState()).padding(18.dp),
@@ -376,7 +553,7 @@ private fun AgentEditor(editor: Editor, session: AgentSession) {
             val valid = when {
                 secret -> text.isNotEmpty() && text.all { it in '!'..'~' } && text != session.model
                 model -> validAgentModel(text) && text != owner?.apiKey
-                else -> text.isNotEmpty() && owner != null && !text.contains(owner.apiKey) && !text.contains("sk-", true)
+                else -> session.safeMessage(text)
             }
             if (!valid) {
                 invalid = true
@@ -385,9 +562,9 @@ private fun AgentEditor(editor: Editor, session: AgentSession) {
                 dismiss()
                 when {
                     secret -> session.verify(GostexAgentCredentials(text, session.model), save = true)
+                    editor == Editor.CHAT -> session.ask(text)
                     owner == null -> session.selectModel(text)
-                    model -> session.verify(GostexAgentCredentials(owner.apiKey, text), save = true)
-                    else -> session.ask(text, owner)
+                    else -> session.verify(GostexAgentCredentials(owner.apiKey, text), save = true)
                 }
             }
         }

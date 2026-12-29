@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="pi_account">Sign in with a subscription</string>
+    <string name="pi_api">Add an API key</string>
+    <string name="pi_logout">Sign out of a provider</string>
+    <string name="pi_install">Set up Pi in Termux</string>
+    <string name="pi_requested">Request sent to Termux. Open it to finish, then return here.</string>
+    <string name="pi_get">Open Termux installation guide</string>
+    <string name="pi_setup_intro">Choose a sign-in method in Pi. After signing in, close this window and choose a provider and model.</string>
+    <string name="pi_setup_steps">In ~/.termux/termux.properties enable allow-external-apps=true and restart Termux. Only grant command access to trusted apps. Run each step once and wait for it to finish. Skip Node if you already have Node 22.19+ and npm.</string>
+    <string name="pi_terminal">Open Termux</string>
+    <string name="pi_node">Install Node.js, npm, Git and libraries</string>
+    <string name="pi_package">Install Pi %1$s for GOSTEX</string>
+    <string name="pi_login_help">Sign in inside Termux. One login per provider ID. Signing in again replaces that login. Access and charges depend on your plan.</string>
+    <string name="pi_remove_confirm">Remove %1$s from the GOSTEX Pi profile? Your plan stays active.</string>
+    <string name="pi_configured">Model configured in Pi. Plan access is checked on the first request.</string>
+    <string name="pi_check">Check Pi setup</string>
+</resources>

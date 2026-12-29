@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="gostex_agent_title">GOSTEX assistant</string>
-    <string name="gostex_agent_summary">Connect OpenAI, chat and control this device</string>
+    <string name="gostex_agent_summary">Subscriptions via Pi, API keys and device controls</string>
     <string name="gostex_agent_url">https://platform.openai.com/api-keys</string>
     <string name="gostex_agent_intro">Scan to create a key. Paste it on the TV with your paired phone keyboard.</string>
     <string name="gostex_agent_billing">API usage is billed separately from ChatGPT.</string>
@@ -10,7 +10,7 @@
     <string name="gostex_agent_next_media">Skip to the next item?</string>
     <string name="gostex_agent_previous_media">Go to the previous item?</string>
     <string name="gostex_agent_privacy">OpenAI receives this chat and device data needed for requests, such as app and media titles. Anyone with the remote can use this connection.</string>
-    <string name="gostex_agent_connect">Connect OpenAI</string>
+    <string name="gostex_agent_connect">Direct OpenAI API</string>
     <string name="gostex_agent_replace">Replace API key</string>
     <string name="gostex_agent_key">OpenAI API key</string>
     <string name="gostex_agent_paste">Enter the key or paste it using a paired phone keyboard. It will be saved only after verification.</string>
@@ -37,11 +37,28 @@
     <string name="gostex_agent_pause_download">Pause download?</string>
     <string name="gostex_agent_resume_download">Resume download?</string>
     <string name="gostex_agent_invalid">Check your entry. Use the API key only in the key field.</string>
-    <string name="gostex_agent_auth">Access denied. Check the key and its permissions.</string>
+    <string name="gostex_agent_auth">Access denied. Check your sign-in or API key and access to this model.</string>
     <string name="gostex_agent_bad_model">Model unavailable. Check the model ID and access.</string>
-    <string name="gostex_agent_rate">Check your API quota or try later.</string>
-    <string name="gostex_agent_network">Could not reach OpenAI. Check your network.</string>
+    <string name="gostex_agent_rate">Check your plan or API limits, or try again later.</string>
+    <string name="gostex_agent_network">Could not reach the provider. Check your network.</string>
     <string name="gostex_agent_storage">Could not access the saved connection. Try reconnecting.</string>
     <string name="gostex_agent_limit">Request limit reached. Try a shorter task.</string>
     <string name="gostex_agent_error">Could not complete the request. Try again.</string>
+    <string name="gostex_agent_pi_choose">Pi · choose provider and model</string>
+    <string name="gostex_agent_pi_setup">Set up Pi and sign in</string>
+    <string name="gostex_agent_pi_guide">Sign in to a subscription or add an API key in Pi via Termux. Credentials stay in Pi.</string>
+    <string name="gostex_agent_pi_missing">Install and open Termux first. Set up Pi there, then return here.</string>
+    <string name="gostex_agent_pi_access">Allow access to Termux</string>
+    <string name="gostex_agent_pi_permission">GOSTEX needs permission to run commands in Termux to start Pi.</string>
+    <string name="gostex_agent_pi_denied">Termux access denied. Enable it in Android app permissions and retry.</string>
+    <string name="gostex_agent_pi_failed">Pi is unavailable. Check the setup in Termux and sign in to your provider.</string>
+    <string name="gostex_agent_pi_loading">Loading models from Pi…</string>
+    <string name="gostex_agent_pi_empty">Pi lists no models. Sign in or add an API key in Pi, then try again.</string>
+    <string name="gostex_agent_pi_provider">Choose a provider</string>
+    <string name="gostex_agent_pi_next">Next page</string>
+    <string name="gostex_agent_pi_prev">Previous page</string>
+    <string name="gostex_agent_pi_leave">Disconnect Pi</string>
+    <string name="gostex_agent_pi_direct">Switch to direct OpenAI API</string>
+    <string name="gostex_agent_pi_forget">Clear the chat and Pi selection on this TV? Any saved OpenAI key stays on this TV. Sign out of Pi separately in Termux.</string>
+    <string name="gostex_agent_pi_privacy">Pi sends the chat and requested device data to the selected provider. Anyone with the remote can use this account. Charges may apply.</string>
 </resources>

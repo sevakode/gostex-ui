@@ -11,7 +11,7 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-internal enum class GostexAgentError { INPUT, AUTH, MODEL, RATE_LIMIT, NETWORK, RESPONSE, STORAGE, LIMIT }
+internal enum class GostexAgentError { INPUT, AUTH, MODEL, RATE_LIMIT, NETWORK, RESPONSE, STORAGE, LIMIT, PI_SETUP }
 
 // Never attach the provider's raw response, URL, credentials or underlying exception.
 internal class GostexAgentException(val reason: GostexAgentError) : Exception(reason.name)

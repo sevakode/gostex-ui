@@ -2,7 +2,11 @@
 
 The separate [VLC · GOSTEX 3.7.2-gostex.3 release](https://github.com/sevakode/gostex-ui/releases/tag/vlc-gostex-3.7.2-3) includes the signed APK and its corresponding source. The Android TV API 31 emulator was used to verify the update from 3.7.2-gostex.2. The player and launcher have separate signed releases.
 
-The patch here builds **3.7.2-gostex.4** (local candidate, universal version code 13070230). On Android TV, the playlist manager used to start a second player task even when a foreground VIEW already had the video surface. Closing the first task could stop the second. The player now keeps the active window for a matching VIEW URI. PiP, background playback and other media keep the existing routing. The launcher installer still targets the published .3 package.
+The patch here builds **3.7.2-gostex.5** (local candidate, universal version code 13070240). The launcher installer still targets the published .3 package.
+
+On Android TV, the playlist manager used to start a second player task even when a foreground VIEW already had the video surface. Closing the first task could stop the second. Since .4 the player keeps the active window for a matching VIEW URI. PiP, background playback and other media keep the existing routing.
+
+Version .5 keeps the first-play font preparation message visible during a long scan. For unfinished downloads, launcher rc.34 can request a single software decoder retry with `tv.gostex.extra.RECOVER_VIDEO`. The player remembers the original `tv.orbit.shield.growing-video` URI when the internal playback service replaces the launch intent. It only considers a retry after a gap in playback, when previously moving video has stopped decoding for several seconds while both audio and media time advance. A retry uses the same item, window and content grant near the last moving frame. Pausing, seeking and leaving the foreground reset the samples. Forcing software decoding at launch disables the retry.
 
 To check this on TV, open a completed MKV through GOSTEX, watch its timecode advance, press Back, then reopen it and select Continue. Each launch should have one VIEW and no additional PLAY_FROM_VIDEOGRID task. Repeat during an active download. See the [device checks](../../docs/compatibility.md#local-candidates).
 

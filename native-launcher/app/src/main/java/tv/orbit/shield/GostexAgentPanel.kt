@@ -116,6 +116,7 @@ private class AgentSession(
     fun refreshTermux() {
         termuxInstalled = GostexPiTransport.installed(activity)
         termuxPermitted = GostexPiTransport.permitted(activity)
+        if ((!termuxInstalled || !termuxPermitted) && status == R.string.gostex_agent_pi_empty) status = 0
         if ((!termuxInstalled || termuxPermitted) && status == R.string.gostex_agent_pi_denied) status = 0
     }
 
@@ -384,8 +385,9 @@ private fun PiRows(
     firstGrant: Boolean = false,
 ) {
     fun open(route: PiRoute) {
-        session.status = 0
         session.refreshTermux()
+        // An empty catalog means Pi already responded. Keep that hint across Back.
+        if (route != PiRoute.SETUP || session.status != R.string.gostex_agent_pi_empty) session.status = 0
         when {
             !session.termuxInstalled -> session.route = PiRoute.SETUP
             route == PiRoute.CATALOG && session.termuxPermitted -> session.fetchCatalog()
@@ -455,12 +457,18 @@ private fun PiDialogs(session: AgentSession, installed: Boolean) {
         // Installation or the grant changed while opening the prompt. Allow a manual retry.
         LaunchedEffect(Unit) { dismiss() }
     } else if (route == PiRoute.SETUP) {
-        GostexPiSetup(context, installed, onAccountChange = { provider ->
-            if (session.pi?.provider == provider) session.history = emptyList()
-        }, onChooseModel = {
-            dismiss()
-            session.fetchCatalog()
-        }, onDone = dismiss)
+        GostexPiSetup(
+            context, installed,
+            preferLogin = session.status == R.string.gostex_agent_pi_empty,
+            onAccountChange = { provider ->
+                if (session.pi?.provider == provider) session.history = emptyList()
+            },
+            onChooseModel = {
+                dismiss()
+                session.fetchCatalog()
+            },
+            onDone = dismiss,
+        )
     }
 }
 

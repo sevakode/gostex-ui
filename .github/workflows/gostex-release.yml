@@ -39,7 +39,23 @@ concurrency:
   cancel-in-progress: false
   queue: max
 jobs:
+  pi-sdk:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Exercise the Pi worker against the pinned SDK and synthetic providers
+        run: bash native-launcher/tools/pi/check.sh
   build:
+    needs: pi-sdk
     runs-on: ubuntu-24.04
     env:
       BUNDLE_TORRSERVER: ${{ github.event_name == 'workflow_dispatch' && (inputs.publish || inputs.bundle_torrserver) }}
@@ -205,6 +221,11 @@ jobs:
           actual_certificate=$("$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs native-launcher/app/build/outputs/apk/release/app-release.apk | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
           test "$actual_certificate" = '8dfd10419f9cd24209f4771e083cd33c4fd78375e6b19aea0453257be1016898'
           python3 native-launcher/tools/release/publish_feed.py --platform android-arm64 --artifact native-launcher/app/build/outputs/apk/release/app-release.apk --output release-assets --private-key "$RUNNER_TEMP/gostex-release.pem" --base-url "https://github.com/$GITHUB_REPOSITORY/releases/download/build-$GITHUB_RUN_NUMBER"
+      - name: Verify the Pi worker in the final Android package
+        run: |
+          python3 -B native-launcher/checks/check_pi_apk.py \
+            --aapt2 "$ANDROID_HOME/build-tools/36.0.0/aapt2" \
+            --apk release-assets/gostex-android-arm64-*.apk
       # A workflow artifact is also a distribution channel. Never upload an
       # unchecked APK, even when no GitHub Release is being published.
       - name: Check candidate before any artifact upload

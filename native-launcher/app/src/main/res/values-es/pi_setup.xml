@@ -7,7 +7,7 @@
     <string name="pi_requested">Termina el paso en Termux. Si salió bien, continúa aquí. Para repetirlo, vuelve atrás.</string>
     <string name="pi_get">Abrir la guía de instalación de Termux</string>
     <string name="pi_setup_intro">Instala Pi, inicia sesión y elige un modelo. Puedes omitir los pasos que ya completaste.</string>
-    <string name="pi_setup_steps">Comprueba el acceso y espera a que termine cada instalación en Termux. Si ya tienes Node 22.19+ y npm, pasa a Pi.</string>
+    <string name="pi_setup_steps">Primero permite los comandos en Termux. La comprobación te indicará el siguiente paso sin instalar nada.</string>
     <string name="pi_terminal">Abrir Termux</string>
     <string name="pi_node">Instalar Node.js, npm, Git y bibliotecas</string>
     <string name="pi_package">Instalar Pi %1$s para GOSTEX</string>
@@ -20,10 +20,16 @@
     <string name="pi_continue">Continuar</string>
     <string name="pi_access">Acceso a comandos en Termux</string>
     <string name="pi_test_access">Comprobar acceso</string>
-    <string name="pi_access_help">Las apps con permiso de Android podrán ejecutar comandos en Termux. Autoriza solo apps de confianza. Copia la línea. Con la entrada vacía, mantén pulsado el ratón sobre el texto de la terminal, elige Paste y pulsa Intro. Vuelve y comprueba el acceso.</string>
+    <string name="pi_access_help">Las apps con permiso de Android podrán ejecutar comandos en Termux. Autoriza solo apps de confianza. Copia la línea. Con la entrada vacía, mantén pulsado el ratón sobre el texto y elige Paste. Pulsa Enter o cierra el teclado con Atrás y pulsa OK una vez. Vuelve y comprueba el acceso.</string>
     <string name="pi_access_failed">No se pudo confirmar el acceso. Revisa el ajuste de Termux y el permiso de Android e inténtalo de nuevo.</string>
     <string name="pi_access_ready">Termux ejecutó el comando de prueba.</string>
     <string name="pi_copy_open">Copiar el comando y abrir Termux</string>
     <string name="pi_copy_failed">No se pudo copiar y abrir Termux. Ábrelo y escribe la línea a mano.</string>
     <string name="pi_paste">Cuando ejecutes la línea en Termux, comprueba el acceso aquí.</string>
+    <string name="pi_test_install">Comprobar instalación</string>
+    <string name="pi_install_wait">Espera a que Termux termine y comprueba la instalación aquí.</string>
+    <string name="pi_install_checking">Comprobando Termux, Node.js y Pi en el dispositivo…</string>
+    <string name="pi_node_missing">No se pudo verificar Node.js 22.19+ y npm. Revisa la instalación en Termux.</string>
+    <string name="pi_package_missing">Node.js está listo. No se pudo verificar Pi. Revisa Termux o instala Pi aquí.</string>
+    <string name="pi_install_ready">Pi está listo. Inicia sesión, añade una clave API o elige un modelo si ya te conectaste.</string>
 </resources>

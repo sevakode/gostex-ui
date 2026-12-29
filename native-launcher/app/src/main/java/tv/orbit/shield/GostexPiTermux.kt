@@ -9,6 +9,9 @@ internal object GostexPiTermux {
     const val BIN = "$FILES/usr/bin"
     const val HOME = "$FILES/home"
     const val ROOT = "$HOME/.gostex-pi"
+    const val SDK = "@earendil-works/pi-coding-agent"
+    const val VERSION = "1.12.0"
+    const val CLI = "$ROOT/node_modules/$SDK/dist/bundle/cli.js"
 }
 
 // The user reviews and pastes exactly this text. No Enter, RUN_COMMAND or variable input.

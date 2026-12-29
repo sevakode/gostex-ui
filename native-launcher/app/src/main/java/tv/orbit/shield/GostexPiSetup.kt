@@ -17,12 +17,13 @@ import androidx.tv.material3.Text
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import tv.orbit.shield.GostexPiTermux.BIN
+import tv.orbit.shield.GostexPiTermux.CLI
 import tv.orbit.shield.GostexPiTermux.HOME
 import tv.orbit.shield.GostexPiTermux.ROOT
+import tv.orbit.shield.GostexPiTermux.SDK
+import tv.orbit.shield.GostexPiTermux.VERSION
 
 private const val TERMUX_GUIDE = "https://github.com/termux/termux-app#installation"
-private const val SDK = "@earendil-works/pi-coding-agent"
-private const val VERSION = "1.12.0"
 
 private enum class SetupPage(val title: Int) {
     MAIN(R.string.gostex_agent_pi_setup), LOGIN(R.string.pi_account), KEY(R.string.pi_api),
@@ -64,7 +65,7 @@ private fun MainActivity.startPiSetup(page: SetupPage, provider: String): Boolea
                 else -> listOf("logout", provider)
             }
             listOf("env", "PI_CODING_AGENT_DIR=$ROOT/agent", "$BIN/node",
-                "$ROOT/node_modules/$SDK/dist/bundle/cli.js", "auth") + auth
+                CLI, "auth") + auth
         }
         SetupPage.MAIN, SetupPage.ACCESS -> return false
     }
@@ -132,17 +133,19 @@ private fun AccessStep(activity: MainActivity, focus: FocusRequester, onReady: (
 internal fun GostexPiSetup(
     activity: MainActivity,
     installed: Boolean,
+    preferLogin: Boolean,
     onAccountChange: (String) -> Unit,
     onChooseModel: () -> Unit,
     onDone: () -> Unit,
 ) {
     var page by remember { mutableStateOf(SetupPage.MAIN) }
-    var mainRow by remember { mutableStateOf(SetupPage.INSTALL) }
+    var mainRow by remember { mutableStateOf(if (preferLogin) SetupPage.LOGIN else SetupPage.INSTALL) }
     var installRow by remember { mutableIntStateOf(R.string.pi_access) }
     var providerRow by remember { mutableStateOf<String?>(null) }
     var pending by remember { mutableStateOf<String?>(null) }
     var sent by remember { mutableStateOf<String?>(null) }
     var status by remember { mutableIntStateOf(0) }
+    var inspecting by remember { mutableStateOf(false) }
     fun open(target: SetupPage) {
         if (page == SetupPage.MAIN) {
             mainRow = target
@@ -168,6 +171,7 @@ internal fun GostexPiSetup(
     }
     val back: () -> Unit = {
         when {
+            inspecting -> inspecting = false
             pending != null -> pending = null
             sent != null -> sent = null
             page == SetupPage.ACCESS -> open(SetupPage.INSTALL)
@@ -175,7 +179,36 @@ internal fun GostexPiSetup(
             else -> onDone()
         }
     }
-    key(page, pending, sent, installed) {
+    if (inspecting && installed) {
+        DisposableEffect(activity) {
+            val observer = LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_STOP) inspecting = false
+            }
+            activity.lifecycle.addObserver(observer)
+            onDispose { activity.lifecycle.removeObserver(observer) }
+        }
+        LaunchedEffect(activity) {
+            val result = GostexPiAccess.inspect(activity)
+            if (!inspecting || !activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return@LaunchedEffect
+            inspecting = false
+            fun nextStep(row: Int, message: Int) {
+                open(SetupPage.INSTALL)
+                installRow = row
+                status = message
+            }
+            when (result) {
+                PiInstallStatus.CHECK_ACCESS -> nextStep(R.string.pi_access, R.string.pi_access_failed)
+                PiInstallStatus.CHECK_NODE -> nextStep(R.string.pi_node, R.string.pi_node_missing)
+                PiInstallStatus.CHECK_PI -> nextStep(R.string.pi_package, R.string.pi_package_missing)
+                PiInstallStatus.READY -> {
+                    mainRow = SetupPage.LOGIN
+                    open(SetupPage.MAIN)
+                    status = R.string.pi_install_ready
+                }
+            }
+        }
+    }
+    key(page, pending, sent, installed, inspecting) {
         AgentDialog(back) {
             val initialFocus = remember { FocusRequester() }
             val first = Modifier.focusRequester(initialFocus)
@@ -192,19 +225,23 @@ internal fun GostexPiSetup(
                             .onFailure { status = R.string.pi_guide_failed }
                     }
                 }
+                inspecting -> {
+                    Text(tr(R.string.pi_install_checking), color = Color.White, fontSize = 14.sp)
+                    SettingRow(tr(R.string.cancel), modifier = first, onClick = back)
+                }
                 sent != null -> {
-                    Text(tr(R.string.pi_requested), color = Color.White, fontSize = 14.sp, lineHeight = 19.sp)
-                    if (page == SetupPage.LOGIN || page == SetupPage.KEY) {
-                        SettingRow(tr(R.string.gostex_agent_pi_choose), modifier = first, onClick = onChooseModel)
-                    } else {
-                        SettingRow(tr(R.string.pi_continue), modifier = first) {
-                            if (page == SetupPage.INSTALL && sent == "node") {
-                                installRow = R.string.pi_package
-                                open(SetupPage.INSTALL)
-                            } else {
-                                mainRow = SetupPage.LOGIN
-                                open(SetupPage.MAIN)
-                            }
+                    val message = if (page == SetupPage.INSTALL) R.string.pi_install_wait else R.string.pi_requested
+                    Text(tr(message), color = Color.White, fontSize = 14.sp, lineHeight = 19.sp)
+                    when (page) {
+                        SetupPage.INSTALL -> SettingRow(tr(R.string.pi_test_install), modifier = first) {
+                            status = 0
+                            inspecting = true
+                        }
+                        SetupPage.LOGIN, SetupPage.KEY ->
+                            SettingRow(tr(R.string.gostex_agent_pi_choose), modifier = first, onClick = onChooseModel)
+                        else -> SettingRow(tr(R.string.pi_continue), modifier = first) {
+                            mainRow = SetupPage.LOGIN
+                            open(SetupPage.MAIN)
                         }
                     }
                     SettingRow(tr(R.string.pi_terminal)) {
@@ -212,7 +249,9 @@ internal fun GostexPiSetup(
                     }
                 }
                 page == SetupPage.MAIN -> {
-                    Text(tr(R.string.pi_setup_intro), color = Color.White, fontSize = 14.sp)
+                    if (status == 0 && !preferLogin) {
+                        Text(tr(R.string.pi_setup_intro), color = Color.White, fontSize = 14.sp)
+                    }
                     for (target in listOf(SetupPage.INSTALL, SetupPage.LOGIN, SetupPage.KEY)) {
                         SettingRow(tr(target.title), modifier = if (target == mainRow) first else Modifier) { open(target) }
                     }
@@ -222,16 +261,23 @@ internal fun GostexPiSetup(
                     }
                 }
                 page == SetupPage.ACCESS -> AccessStep(activity, initialFocus) {
-                    installRow = R.string.pi_node
+                    installRow = R.string.pi_test_install
                     open(SetupPage.INSTALL)
                     status = R.string.pi_access_ready
                 }
                 page == SetupPage.INSTALL -> {
-                    Text(tr(R.string.pi_setup_steps), color = Color.White, fontSize = 14.sp)
+                    if (status == 0 || status == R.string.pi_access_ready) {
+                        Text(tr(R.string.pi_setup_steps), color = Color.White, fontSize = 14.sp)
+                    }
                     fun row(id: Int) = if (installRow == id) first else Modifier
                     SettingRow(tr(R.string.pi_access), modifier = row(R.string.pi_access)) {
                         installRow = R.string.pi_access
                         open(SetupPage.ACCESS)
+                    }
+                    SettingRow(tr(R.string.pi_test_install), modifier = row(R.string.pi_test_install)) {
+                        status = 0
+                        installRow = R.string.pi_test_install
+                        inspecting = true
                     }
                     SettingRow(tr(R.string.pi_node), modifier = row(R.string.pi_node)) {
                         installRow = R.string.pi_node
@@ -240,6 +286,9 @@ internal fun GostexPiSetup(
                     SettingRow(tr(R.string.pi_package, VERSION), modifier = row(R.string.pi_package)) {
                         installRow = R.string.pi_package
                         run("pi")
+                    }
+                    SettingRow(tr(R.string.pi_terminal)) {
+                        if (!activity.openTermux()) status = R.string.gostex_agent_pi_failed
                     }
                 }
                 pending != null -> {
@@ -265,7 +314,7 @@ internal fun GostexPiSetup(
                     }
                 }
             }
-            if (installed && page != SetupPage.MAIN && pending == null) SettingRow(tr(R.string.back), onClick = back)
+            if (installed && !inspecting && page != SetupPage.MAIN && pending == null) SettingRow(tr(R.string.back), onClick = back)
             SettingRow(tr(R.string.close), onClick = onDone)
             LaunchedEffect(Unit) {
                 withFrameNanos { }

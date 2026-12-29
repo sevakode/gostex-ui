@@ -7,13 +7,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.NonRestartableComposable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -29,39 +27,24 @@ import kotlinx.coroutines.withContext
 
 // Parts of [TorrDownloadUi] without their own restart scope; the parent owns every state object.
 
-/** Focus return after the link form closes, and the link form itself. */
+/** Only the parent knows which button or job opened the link form. */
 @Composable @NonRestartableComposable
 internal fun TorrDownloadHttpEntryUi(
     activity: MainActivity,
     showHttpDownloadState: MutableState<Boolean>,
-    httpReturnFocusState: MutableState<FocusRequester?>,
     httpInitialAddressState: MutableState<String>,
     httpSessionState: MutableState<HttpDownloadSession?>,
-    httpRebindIdState: MutableState<String?>,
-    httpRebindReturnIdState: MutableState<String?>,
-    httpEntryFocusState: MutableState<FocusRequester?>,
+    httpRebindId: String?,
     folderGrantsState: State<Set<TorrDownloadFolderAccess.Identity>?>,
     showFinishedState: MutableState<Boolean>,
     jobPageState: MutableState<Int>,
 ) {
     var showHttpDownload by showHttpDownloadState
-    var httpReturnFocus by httpReturnFocusState
     var httpInitialAddress by httpInitialAddressState
     var httpSession by httpSessionState
-    var httpRebindId by httpRebindIdState
-    var httpRebindReturnId by httpRebindReturnIdState
-    var httpEntryFocus by httpEntryFocusState
     val folderGrants by folderGrantsState
     var showFinished by showFinishedState
     var jobPage by jobPageState
-    LaunchedEffect(showHttpDownload, httpReturnFocus, activity.resumeVersion) {
-        val focus = httpReturnFocus
-        if (!showHttpDownload && focus != null &&
-            activity.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
-            withFrameNanos { }
-            if (runCatching { focus.requestFocus() }.getOrDefault(false)) httpReturnFocus = null
-        }
-    }
     if (showHttpDownload) {
         val savedFolder = TorrDownloadFolderAccess.identity(activity.torrDownloadFolder)
         val folderLabel = if (activity.torrDownloadFolder == LOCAL_DOWNLOAD_TREE) tr(R.string.local_downloads_title)
@@ -76,10 +59,6 @@ internal fun TorrDownloadHttpEntryUi(
             showHttpDownload = false
             httpInitialAddress = ""
             httpSession = null
-            val rebindId = httpRebindId
-            httpRebindId = null
-            if (rebindId == null) httpReturnFocus = httpEntryFocus else httpRebindReturnId = rebindId
-            httpEntryFocus = null
         }, session = httpSession, onRebind = httpRebindId?.let { id ->
             { admission ->
                 runCatching {

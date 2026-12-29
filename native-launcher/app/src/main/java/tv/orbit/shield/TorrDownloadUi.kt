@@ -61,6 +61,8 @@ import kotlinx.coroutines.withContext
     key(backend) { TorrentDownloads(activity, backend, initialFocus, wide) }
 }
 
+private enum class DownloadEntry { LINK, BROWSER }
+
 @Composable
 private fun TorrentDownloads(activity: MainActivity, backend: TorrBackend, initialFocus: FocusRequester, wide: Boolean) {
     val scope = rememberCoroutineScope()
@@ -101,14 +103,10 @@ private fun TorrentDownloads(activity: MainActivity, backend: TorrBackend, initi
     var httpInitialAddress by httpInitialAddressState
     val httpSessionState = remember { mutableStateOf<HttpDownloadSession?>(null) }
     var httpSession by httpSessionState
-    val httpRebindIdState = remember { mutableStateOf<String?>(null) }
-    var httpRebindId by httpRebindIdState
+    // Only the destination survives recreation. The link form and session stay in memory.
     var browserRebindId by rememberSaveable { mutableStateOf<String?>(null) }
-    val httpRebindReturnIdState = rememberSaveable { mutableStateOf<String?>(null) }
-    var httpRebindReturnId by httpRebindReturnIdState
-    val httpEntryFocusState = remember { mutableStateOf<FocusRequester?>(null) }
-    var httpEntryFocus by httpEntryFocusState
-    val httpReturnFocusState = remember { mutableStateOf<FocusRequester?>(null) }
+    var httpRebindReturnId by rememberSaveable { mutableStateOf<String?>(null) }
+    var httpEntry by rememberSaveable { mutableStateOf<DownloadEntry?>(null) }
     val openingHttpState = remember { mutableStateOf(false) }
     val httpLinkFocus = remember { FocusRequester() }
     val browserFocus = remember { FocusRequester() }
@@ -231,6 +229,8 @@ private fun TorrentDownloads(activity: MainActivity, backend: TorrBackend, initi
     val browser = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val rebindId = browserRebindId
         browserRebindId = null
+        httpRebindReturnId = rebindId
+        httpEntry = if (rebindId == null) DownloadEntry.BROWSER else null
         val sessionId = result.data?.getStringExtra(TvBrowserActivity.RESULT_SESSION)
         val session = sessionId?.let(BrowserDownloadDrafts::take)
         if (result.resultCode == Activity.RESULT_OK && !PortableMaintenance.running) {
@@ -240,26 +240,23 @@ private fun TorrentDownloads(activity: MainActivity, backend: TorrBackend, initi
             when {
                 session != null -> {
                     httpSession = session
-                    httpRebindId = rebindId
-                    httpEntryFocus = if (rebindId == null) browserFocus else null
                     showHttpDownload = true
                 }
                 sessionId != null || rebindId != null -> {
                     activity.torrDownloadMessage = activity.getString(R.string.http_download_session_unavailable)
-                    httpRebindReturnId = rebindId
                 }
                 magnetLink != null -> {
+                    httpEntry = null
                     magnet = magnetLink
                     showMagnet = true
                     focusBrowserMagnet = true
                 }
                 webLink != null -> {
                     httpInitialAddress = webLink.substringBefore('#')
-                    httpEntryFocus = browserFocus
                     showHttpDownload = true
                 }
             }
-        } else httpRebindReturnId = rebindId
+        }
     }
     fun openBrowser(rebindId: String? = null) {
         if (PortableMaintenance.running) return
@@ -401,7 +398,12 @@ private fun TorrentDownloads(activity: MainActivity, backend: TorrBackend, initi
     }
     BackHandler(enabled = selected != null) { leaveSelected() }
     LaunchedEffect(selected) {
-        if (selected == null) { withFrameNanos { }; runCatching { initialFocus.requestFocus() } }
+        if (selected == null) {
+            withFrameNanos { }
+            if (httpEntry == null && httpRebindReturnId == null && !focusBrowserMagnet && !showHttpDownload) {
+                runCatching { initialFocus.requestFocus() }
+            }
+        }
     }
 
 
@@ -413,11 +415,12 @@ private fun TorrentDownloads(activity: MainActivity, backend: TorrBackend, initi
         return
     }
 
-    TorrDownloadHttpEntryUi(activity, showHttpDownloadState, httpReturnFocusState, httpInitialAddressState, httpSessionState,
-        httpRebindIdState, httpRebindReturnIdState, httpEntryFocusState, folderGrantsState, showFinishedState, jobPageState)
+    TorrDownloadHttpEntryUi(activity, showHttpDownloadState, httpInitialAddressState, httpSessionState,
+        httpRebindReturnId, folderGrantsState, showFinishedState, jobPageState)
     fun addHttpLink() {
         if (PortableMaintenance.running) return
-        httpEntryFocus = httpLinkFocus
+        httpRebindReturnId = null
+        httpEntry = DownloadEntry.LINK
         showHttpDownload = true
     }
     TorrDownloadAddButtonsUi(activity, wide, initialFocus, httpLinkFocus, browserFocus, showMagnetState, showOptionsState,
@@ -443,25 +446,41 @@ private fun TorrentDownloads(activity: MainActivity, backend: TorrBackend, initi
     // Other downloads may have finished while the browser was open, moving this job to another page.
     val rebindFocus = remember { FocusRequester() }
     val returnId = httpRebindReturnId
-    if (returnId != null && !journalLoading) {
-        val index = visibleJobs.indexOfFirst { it.id == returnId }
+    val entry = httpEntry
+    if (!showHttpDownload && (entry != null || (returnId != null && !journalLoading))) {
+        val index = if (returnId == null) -1 else visibleJobs.indexOfFirst { it.id == returnId }
+        val otherTab = if (index < 0 && returnId != null && !journalFailed) {
+            jobsState.value.firstOrNull { it.id == returnId && (it.state != "done" || it.id !in hiddenFinished) }
+                ?.let { it.state == "done" }?.takeIf { it != showFinished }
+        } else null
         val currentPage = jobPage
-        LaunchedEffect(returnId, index, currentPage, activity.resumeVersion) {
+        LaunchedEffect(returnId, entry, index, otherTab, currentPage, activity.resumeVersion) {
+            if (otherTab != null) {
+                showFinished = otherTab
+                return@LaunchedEffect
+            }
             if (index >= 0 && currentPage != index / 20) {
                 jobPage = index / 20
                 return@LaunchedEffect
             }
-            val target = if (index >= 0) rebindFocus else browserFocus
+            val target = when {
+                index >= 0 -> rebindFocus
+                entry == DownloadEntry.LINK -> httpLinkFocus
+                else -> browserFocus
+            }
             repeat(3) {
                 withFrameNanos { }
-                if (httpRebindReturnId != returnId || journalLoading ||
+                if (httpRebindReturnId != returnId || httpEntry != entry || showHttpDownload ||
+                    (returnId != null && journalLoading) ||
                     !activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return@LaunchedEffect
                 if (runCatching { target.requestFocus() }.getOrDefault(false)) {
                     httpRebindReturnId = null
+                    httpEntry = null
                     return@LaunchedEffect
                 }
             }
             httpRebindReturnId = null
+            httpEntry = null
         }
     }
     val recoveryHold by TorrDownloadStore.recoveryHold.collectAsStateWithLifecycle()
@@ -474,7 +493,7 @@ private fun TorrentDownloads(activity: MainActivity, backend: TorrBackend, initi
             restoreFolderAccess = ::restoreFolderAccess, openBrowser = { openBrowser(it) },
             removeJobRecord = { removeJobRecord(it) }, hideFinished = ::hideFinished)
     }
-    TorrDownloadJobPagerUi(jobPageState, visibleJobs.size, firstJobFocus)
+    if (!journalLoading && !journalFailed) TorrDownloadJobPagerUi(jobPageState, visibleJobs.size, firstJobFocus)
     if (visibleJobs.any { it.state == "done" && it.tree != LOCAL_DOWNLOAD_TREE })
         Text(tr(R.string.torr_download_keep_file), color = Color.LightGray, fontSize = 13.sp)
     TorrDownloadCatalogUi(activity, backend, scope, entriesState, linkedHashesState, linkCheckFailedState, showMediaTorrents, failedState,
@@ -645,9 +664,11 @@ private fun TorrDownloadJobPagerUi(jobPageState: MutableState<Int>, jobCount: In
             runCatching { inView.bringIntoView() }
         }
     }
-    if (jobPage > 0) SettingRow("‹", modifier = Modifier.bringIntoViewRequester(previousInView).focusRequester(previousFocus),
+    if (jobPage > 0) SettingRow(tr(R.string.clock_previous_page), trailing = "‹",
+        modifier = Modifier.bringIntoViewRequester(previousInView).focusRequester(previousFocus),
         onClick = { jobPage--; pagerFocus = -1 })
-    if ((jobPage + 1) * 20 < jobCount) SettingRow("›", modifier = Modifier.bringIntoViewRequester(nextInView).focusRequester(nextFocus),
+    if ((jobPage + 1) * 20 < jobCount) SettingRow(tr(R.string.clock_next_page),
+        modifier = Modifier.bringIntoViewRequester(nextInView).focusRequester(nextFocus),
         onClick = { jobPage++; pagerFocus = 1 })
 }
 
@@ -682,10 +703,12 @@ private fun torrDownloadQueueHeader(
     var jobPage by jobPageState
     var finishedFocusId by finishedFocusIdState
     Text(tr(R.string.torr_download_queue), color = Color.White, fontSize = 16.sp)
-    val availableJobs = if (journalLoading || journalFailed) emptyList() else jobs
+    // Startup can finish between composition and the effect. Use the same snapshot for both.
+    val journalReady = !journalLoading && !journalFailed
+    val availableJobs = if (journalReady) jobs else emptyList()
     val activeJobs = availableJobs.filter { it.state != "done" }
     val finishedJobs = TorrDownloadHistory.completed(availableJobs, hiddenFinished)
-    val folderFocusMissing = folderAccessReturnFocus != null &&
+    val folderFocusMissing = journalReady && folderAccessReturnFocus != null &&
         (if (showFinished) finishedJobs else activeJobs).none { it.id == folderAccessReturnFocus }
     LaunchedEffect(folderFocusMissing, folderAccessBusy, journalLoading) {
         if (folderFocusMissing && !folderAccessBusy && !journalLoading) {
@@ -703,7 +726,7 @@ private fun torrDownloadQueueHeader(
             }, isSelected = showFinished, onClick = { showFinished = true; jobPage = 0 })
     }
     val visibleJobs = if (showFinished) finishedJobs else activeJobs
-    LaunchedEffect(visibleJobs.size, showFinished, finishedFocusId) {
+    if (journalReady) LaunchedEffect(visibleJobs.size, showFinished, finishedFocusId) {
         jobPage = torrDownloadHistoryPage(jobPage, visibleJobs.size)
         val removed = finishedFocusId
         if (!showFinished) finishedFocusId = null

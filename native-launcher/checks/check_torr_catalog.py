@@ -105,6 +105,10 @@ controls = (sources / 'TorrDownloadControlsUi.kt').read_text()
 queue = (sources / 'TorrDownloadUi.kt').read_text()
 submit = controls.split('SettingRow(tr(R.string.torr_download_add_magnet)', 1)[1].split('onClick = {', 1)[1].split('\n    })', 1)[0]
 restore = queue[queue.index('    val returnId = httpRebindReturnId'):queue.index('    val recoveryHold by')]
+ready = queue[queue.index('    val journalReady ='):queue.index('    val activeJobs = availableJobs')]
+clamp = queue[queue.index('    if (journalReady) LaunchedEffect(visibleJobs.size'):queue.index('    fun canResumeInBatch')]
+page = (sources / 'TorrDownloadHistory.kt').read_text().split('internal fun torrDownloadHistoryPage', 1)[1]
+entry = next(line for line in queue.splitlines() if line.startswith('private enum class DownloadEntry'))
 assert 'rebindFocus.takeIf { job.id == returnId }' in queue and 'Modifier.focusRequester(rebindFocus)' in queue
 
 checks = '''package tv.orbit.shield
@@ -144,10 +148,20 @@ private class Focus {
     var attempts = 0
     fun requestFocus() = ++attempts >= ready
 }
-private class Job(val id: String)
+''' + entry + '''
+private fun torrDownloadHistoryPage''' + page + '''
+private class Job(val id: String, val state: String = "paused")
 private class Queue {
     var jobPage = 1
     var journalLoading = false
+    var journalFailed = false
+    var showFinished = false
+    var showHttpDownload = false
+    var httpEntry: DownloadEntry? = null
+    var finishedFocusId: String? = null
+    var hiddenFinished = emptySet<String>()
+    val finishedTabFocus = Focus()
+    val httpLinkFocus = Focus()
     var httpRebindReturnId: String? = "21"
     val rebindFocus = Focus()
     val browserFocus = Focus()
@@ -155,9 +169,20 @@ private class Queue {
     val resumeVersion = 1
     var frame: () -> Unit = {}
     private val activity get() = this
-    private fun LaunchedEffect(vararg keys: Any, block: () -> Unit) = block()
+    var beforeEffect: () -> Unit = {}
+    private fun LaunchedEffect(vararg keys: Any?, block: () -> Unit) {
+        beforeEffect()
+        block()
+    }
     private fun withFrameNanos(block: () -> Unit) { frame(); block() }
-    fun render(visibleJobs: List<Job>) {
+    fun render(all: List<Job>) {
+        val jobsState = object { val value = all }
+        val jobs = all
+''' + ready + '''
+        val visibleJobs = availableJobs.filter {
+            if (showFinished) it.state == "done" && it.id !in hiddenFinished else it.state != "done"
+        }
+''' + clamp + '''
 ''' + restore + '''
     }
 }
@@ -188,7 +213,7 @@ private fun checkBrowserReturn(port: Int) {
     Queue().apply {
         journalLoading = true
         render(emptyList())
-        check(httpRebindReturnId == "21" && browserFocus.attempts == 0)
+        check(jobPage == 1 && httpRebindReturnId == "21" && browserFocus.attempts == 0)
         journalLoading = false
         render(jobs.drop(1)) // Job 21 moved to the last row of page zero.
         check(jobPage == 0 && rebindFocus.attempts == 0 && httpRebindReturnId == "21")
@@ -216,7 +241,61 @@ private fun checkBrowserReturn(port: Int) {
         render(jobs)
         check(httpRebindReturnId == null && rebindFocus.attempts == 3)
     }
-    println("PASS: magnet submission during edits, queue page changes, missing and stale browser targets")
+    val completed = jobs.map { Job(it.id, "done") }
+    Queue().apply {
+        httpRebindReturnId = null
+        showFinished = true
+        journalLoading = true
+        // The initial placeholder has already been composed when startup finishes.
+        beforeEffect = { journalLoading = false }
+        render(completed)
+        check(jobPage == 1) { "Placeholder reset the saved page after journal startup" }
+        journalLoading = false
+        render(completed)
+        check(jobPage == 1)
+    }
+    Queue().apply {
+        jobPage = 0
+        showHttpDownload = true
+        render(completed)
+        check(!showFinished && httpRebindReturnId == "21" && browserFocus.attempts == 0)
+        showHttpDownload = false
+        render(completed)
+        check(showFinished && rebindFocus.attempts == 0)
+        render(completed)
+        check(jobPage == 1 && rebindFocus.attempts == 0)
+        render(completed)
+        check(rebindFocus.attempts == 1 && httpRebindReturnId == null)
+        journalLoading = true
+        render(emptyList())
+        check(jobPage == 1)
+        journalLoading = false
+        journalFailed = true
+        render(emptyList())
+        check(jobPage == 1)
+        journalFailed = false
+        render(completed.take(20))
+        check(jobPage == 0)
+    }
+    Queue().apply {
+        hiddenFinished = setOf("21")
+        render(completed)
+        check(!showFinished && browserFocus.attempts == 1 && httpRebindReturnId == null)
+    }
+    for (button in DownloadEntry.values()) Queue().apply {
+        httpRebindReturnId = null
+        httpEntry = button
+        journalLoading = true
+        showHttpDownload = true
+        render(emptyList())
+        check(browserFocus.attempts + httpLinkFocus.attempts == 0)
+        showHttpDownload = false
+        render(emptyList())
+        render(emptyList())
+        check(httpEntry == null && browserFocus.attempts + httpLinkFocus.attempts == 1)
+        check((httpLinkFocus.attempts == 1) == (button == DownloadEntry.LINK))
+    }
+    println("PASS: magnet submission during edits, queue page changes, missing and stale browser targets, completed jobs and link form focus, late journal startup")
 }
 fun main(args: Array<String>) {
     val port = args[0].toInt()

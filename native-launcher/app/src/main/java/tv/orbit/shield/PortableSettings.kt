@@ -24,7 +24,7 @@ internal object PortableSettingsCodec {
             "media.tabVisible", "downloads.tabVisible", "status.batteryVisible", "library.androidGamesVisible",
             "media.autoCover", "downloads.autoCover",
             "movies.torrent.autoPlay", "movies.torrent.autoNext", "movies.video.restartNearEnd",
-            "movies.video.softwareWhileDownloading",
+            "movies.video.softwareWhileDownloading", "movies.video.recoverWhileDownloading",
             "browser.quickDownload", "browser.historyEnabled", "browser.desktopSites", "browser.reopenLast").forEach { put(it, Kind.BOOLEAN) }
         listOf("art.holdSeconds", "grafana.refreshSeconds", "grafana.rotationSeconds", "browser.textZoom").forEach { put(it, Kind.INT) }
         listOf("home.shelves.visible", "video.visible", "apps.catalogHidden").forEach { put(it, Kind.STRING_SET) }

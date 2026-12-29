@@ -29,6 +29,7 @@ boolean_keys = {
     'TorrPlaybackPreferences.kt': [
         'movies.torrent.autoPlay', 'movies.torrent.autoNext',
         'movies.video.restartNearEnd', 'movies.video.softwareWhileDownloading',
+        'movies.video.recoverWhileDownloading',
     ],
 }
 for filename, keys in {**boolean_keys, 'TvBrowserOptions.kt': ['browser.searchProvider']}.items():
@@ -60,6 +61,15 @@ fun main() {
     val toggles = listOf(@BOOLEAN_KEYS@)
     val old = PortableSettingsCodec.decode("""{"version":1,"values":{"clock.visible":false,"art.speed":"future-choice"}}""")
     ok(old == mapOf("clock.visible" to false, "art.speed" to "future-choice"), "old backups supply no new defaults")
+    val recovery = "movies.video.recoverWhileDownloading"
+    val software = "movies.video.softwareWhileDownloading"
+    val previous = PortableSettingsCodec.decode("""{"version":1,"values":{"movies.video.softwareWhileDownloading":true}}""")
+    for (enabled in listOf(false, true)) {
+        val choice = mapOf(recovery to enabled, software to !enabled)
+        val restored = PortableSettingsCodec.decode(PortableSettingsCodec.encode(PortableSettingsCodec.capture(choice)))
+        ok(restored == choice, "recovery and software decoding are independent ($enabled)")
+        ok((restored + previous) == mapOf(recovery to enabled, software to true), "legacy decoder backup preserves recovery ($enabled)")
+    }
     val coverKeys = setOf("downloads.autoCover", "media.autoCover")
     ok(PortableSettingsCodec.capture(emptyMap<String, Any>()).keys.none { it in coverKeys }, "do not invent explicit cover defaults")
     for (key in coverKeys) {

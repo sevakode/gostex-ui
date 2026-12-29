@@ -88,21 +88,29 @@ internal object TorrPrefetch {
         backend: TorrBackend = TorrBackend.EXTERNAL,
         ensureSelected: Boolean = false,
         reuseOnly: Boolean = false,
+        resumedJobId: String? = null,
         canStart: () -> Boolean,
     ): TorrDownloadJob? {
         if (PortableMaintenance.running || !canStart()) return null
         val file = videos.singleOrNull { it.id == currentId && it.size > 0 && it in entry.files } ?: return null
         if (ensureSelected || reuseOnly) return startSelected(context, movieId, entry, file, backend, reuseOnly, canStart)
+        fun selected(tree: Uri) = singleMovieJob(
+            matchingJobs(entry, file).filter { it.backend == backend && it.tree == tree.toString() }, movieId,
+        )
+        fun resumed(tree: Uri) = resumedJobId == null || selected(tree)?.let {
+            it.id == resumedJobId && it.state in setOf("queued", "running", "finalizing", "done")
+        } == true
         val (tree, freshJobs) = withContext(Dispatchers.IO) {
             if (PortableMaintenance.running) return@withContext null
             val tree = destination(context) ?: return@withContext null
             TorrDownloadStore.recover(context)
+            if (!resumed(tree)) return@withContext null
             val jobs = if (count(context) > 0)
-                prepare(context, movieId, tree, entry, videos, currentId, backend, includeCurrent = true)
+                prepare(context, movieId, tree, entry, videos, currentId, backend, includeCurrent = resumedJobId == null)
             else emptyList()
             tree to jobs
         } ?: return null
-        if (PortableMaintenance.running || !canStart() ||
+        if (PortableMaintenance.running || !canStart() || !resumed(tree) ||
             context.getSharedPreferences("orbit", 0).getString("downloads.folder", "") != tree.toString()) return null
         val pending = freshJobs.filter { it.state != "done" }
         if (pending.isNotEmpty() && count(context) > 0) {
@@ -114,7 +122,7 @@ internal object TorrPrefetch {
                 // The queue retains the file even if Android denies the foreground start.
             }
         }
-        return singleMovieJob(matchingJobs(entry, file).filter { it.backend == backend && it.tree == tree.toString() }, movieId)
+        return selected(tree)
     }
 
     private fun matchingJobs(entry: TorrCatalogEntry, file: TorrCatalogFile): List<TorrDownloadJob> =
@@ -139,7 +147,7 @@ internal object TorrPrefetch {
         return singleMovieJob(active, movieId)
     }
 
-    /** A former default folder can still contain the exact file owned by the active worker. */
+    /** A former folder can still hold the active transfer or the user's finished manual copy. */
     fun existingExternalPlaybackJob(
         context: Context, movieId: String, entry: TorrCatalogEntry, file: TorrCatalogFile,
     ): TorrDownloadJob? {
@@ -148,10 +156,13 @@ internal object TorrPrefetch {
         val matches = matchingJobs(entry, file).filter { it.backend == TorrBackend.EXTERNAL }
         val currentFolder = destination(context)?.toString()
         if (currentFolder != null && singleMovieJob(matches.filter { it.tree == currentFolder }, movieId) != null) return null
-        return matches.singleOrNull()?.takeIf {
+        val only = matches.singleOrNull()?.takeUnless { it.error == "video_invalid" } ?: return null
+        // The caller validates size and playable bytes before opening. A finished file needs no write grant.
+        if (only.state == "done" && only.prefetchMovieId.isBlank()) return only
+        return only.takeIf {
             (it.prefetchMovieId == movieId || it.prefetchMovieId.isBlank()) &&
                 it.state in setOf("queued", "running", "finalizing") &&
-                it.error != "video_invalid" && writable(context, Uri.parse(it.tree))
+                writable(context, Uri.parse(it.tree))
         }
     }
 
@@ -284,6 +295,12 @@ internal object TorrPrefetch {
     ): List<TorrDownloadJob> {
         TorrDownloadStore.recover(context)
         val existing = TorrDownloadStore.jobs.value
+        // One worker serves the whole queue. Never give it the next episode while the
+        // selected one is still waiting for the user to confirm Resume in the dialog.
+        if (includeCurrent && existing.any {
+                it.http == null && it.hash.equals(entry.hash, true) && it.index == currentId &&
+                    (it.state == "paused" || it.state == "error")
+            }) return emptyList()
         // Files the user saved explicitly do not consume the automatic prefetch allowance.
         val used = existing.filter { it.prefetchMovieId.isNotBlank() && !it.pinned }.fold(0L) { sum, job ->
             if (Long.MAX_VALUE - sum < job.total) Long.MAX_VALUE else sum + job.total

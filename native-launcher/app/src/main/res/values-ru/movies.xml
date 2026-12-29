@@ -139,6 +139,10 @@
     <string name="movies_download_decoder">Программное декодирование в VLC · GOSTEX</string>
     <string name="movies_download_decoder_off">Выкл. · Включите, если кадр замирает при загрузке.</string>
     <string name="movies_download_decoder_on">Вкл. · Только при загрузке. 4К может тормозить.</string>
+    <string name="movies_recover_video">Восстанавливать изображение</string>
+    <string name="movies_recover_video_on">Вкл. · Если при загрузке есть только звук, VLC · GOSTEX .5 один раз повторит запуск с программным декодированием.</string>
+    <string name="movies_recover_video_off">Выкл. · Без автоповтора при загрузке.</string>
+    <string name="movies_recover_video_forced">Вкл. · Без повтора, пока программное декодирование включено вручную.</string>
     <string name="movies_next_not_ordered">Автопереход недоступен для состава или порядка файлов этой раздачи.</string>
     <string name="movies_bundled_folder">Выберите папку, чтобы смотреть видео во время загрузки.</string>
 </resources>

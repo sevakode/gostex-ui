@@ -238,11 +238,15 @@ internal class VideoPlayerChooser(private val activity: ComponentActivity, priva
         }
         val intent = Intent(req.intent).setComponent(if (canOpenDirectly) directVlc else player.component)
         val source = intent.data
-        // VLC checks for the presence of this key. Even false would override the user's VLC settings.
+        // VLC checks for disable_hardware by presence. Omit unused extras even when false.
         if (canOpenDirectly && isGostexVlc(player.component.packageName) && source != null &&
-            TorrPlaybackPreferences.softwareWhileDownloading(activity) && TorrGrowingVideo.metadata(source) != null &&
+            TorrGrowingVideo.metadata(source) != null &&
             !TorrGrowingVideo.playbackSourceComplete(activity, source)) {
-            intent.putExtra("disable_hardware", true)
+            if (TorrPlaybackPreferences.softwareWhileDownloading(activity)) {
+                intent.putExtra("disable_hardware", true)
+            } else if (TorrPlaybackPreferences.recoverWhileDownloading(activity)) {
+                intent.putExtra("tv.gostex.extra.RECOVER_VIDEO", true)
+            }
         }
         if (isVlc(player.component.packageName) && key != null) {
             if (position > 0 || wasFinished || req.fromStart) intent.putExtra("position", position)

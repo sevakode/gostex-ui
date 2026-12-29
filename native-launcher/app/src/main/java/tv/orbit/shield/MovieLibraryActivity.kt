@@ -1184,7 +1184,18 @@ class MovieLibraryActivity : ComponentActivity() {
                             integrity == SavedVideoIntegrity.Result.VALID &&
                                 (exactJobId == null || savedEpisode in TorrDownloadStore.jobs.value) ->
                                 launchPlayer(Uri.parse(savedEpisode.document))
-                            job != null && job.state != "done" -> showTorrentGrowing(job, ::launchPlayer)
+                            job != null && job.state != "done" -> showTorrentGrowing(job, ::launchPlayer) {
+                                if (seriesId != null && exactJobId == null && job.backend == TorrBackend.EXTERNAL &&
+                                    backend == TorrBackend.EXTERNAL && orderedSeries) {
+                                    lifecycleScope.launch {
+                                        try {
+                                            TorrPrefetch.start(this@MovieLibraryActivity, seriesId, entry, videos,
+                                                file.id, resumedJobId = job.id, canStart = ::stillSelected)
+                                        } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                                        catch (_: Exception) { /* Optional prefetch must not cancel the resumed file. */ }
+                                    }
+                                }
+                            }
                             exactJobId != null -> error = getString(if (integrity == SavedVideoIntegrity.Result.INVALID)
                                 R.string.prefetch_damaged else R.string.torr_download_failed)
                             backend == TorrBackend.BUNDLED -> {
@@ -1278,10 +1289,10 @@ class MovieLibraryActivity : ComponentActivity() {
         }
     }
 
-    private fun showTorrentGrowing(job: TorrDownloadJob, openPlayer: (Uri) -> Unit) {
+    private fun showTorrentGrowing(job: TorrDownloadJob, openPlayer: (Uri) -> Unit, onResumed: () -> Unit = {}) {
         bufferDialog?.dismiss()
         var dialog: AlertDialog? = null
-        dialog = TorrPreparationDialog.showGrowing(this, job, openPlayer) {
+        dialog = TorrPreparationDialog.showGrowing(this, job, openPlayer, onResumed = onResumed) {
             if (bufferDialog === dialog) bufferDialog = null
         }
         bufferDialog = dialog

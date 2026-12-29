@@ -38,6 +38,7 @@ internal object TorrPreparationDialog {
         job: TorrDownloadJob,
         onOpen: (Uri) -> Unit,
         allowAutoOpen: Boolean = true,
+        onResumed: () -> Unit = {},
         onDismiss: () -> Unit,
     ): AlertDialog {
         val dialog = AlertDialog.Builder(activity)
@@ -78,7 +79,7 @@ internal object TorrPreparationDialog {
             val now = current() ?: return@setOnClickListener
             if (canRead(now)) open(now)
             else if (now.state in setOf("paused", "error") && now.error != "video_invalid") {
-                runCatching { TorrDownloadActions.start(activity, now.id) }.onFailure {
+                runCatching { TorrDownloadActions.start(activity, now.id) }.onSuccess { onResumed() }.onFailure {
                     android.widget.Toast.makeText(activity, R.string.torr_download_failed, android.widget.Toast.LENGTH_SHORT).show()
                 }
             }

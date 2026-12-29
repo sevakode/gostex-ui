@@ -17,6 +17,9 @@ assert handoff.index("TorrPrefetch.activeBeforeStream(") < handoff.index("showTo
 exact = prepare[prepare.index("if (exactJobId != null) {"):prepare.index("val existingExternal")]
 assert "TorrPrefetch.exactPlaybackJob" in exact and "TorrPrefetch.start(" not in exact
 assert prepare.index("exactJobId != null -> error") < prepare.index("backend == TorrBackend.BUNDLED -> {")
+selection = prepare[prepare.index("val existingExternal"):prepare.index("else -> showTorrentBuffer(")]
+assert selection.index("TorrPrefetch.existingExternalPlaybackJob(") < selection.index("val savedEpisode = job?.takeIf")
+assert selection.index("TorrPrefetch.savedStatus(") < selection.index("integrity == SavedVideoIntegrity.Result.VALID") < selection.index("launchPlayer(Uri.parse(savedEpisode.document))")
 offline = prepare[prepare.index("// Preserve offline playback"):]
 assert "TorrPrefetch.exactPlaybackJob" in offline and "exactJobId == null && exactFileId != null" in offline
 assert "showTorrentGrowing(saved, ::openSaved)" in offline and "showTorrentBuffer(" not in offline
@@ -223,9 +226,6 @@ object TorrDownloadActions {
   TorrDownloadStore.jobs.value=TorrDownloadStore.jobs.value.map { if(it.id in ids) it.copy(state="queued") else it }
  }
 }
-data class PrefetchEpisode(val id:Int,val path:String,val bytes:Long)
-fun planEpisodePrefetch(files:List<PrefetchEpisode>,current:Int,count:Int,existing:Set<Int>,free:Long?,reserve:Long,quota:Long,used:Long,includeCurrent:Boolean=false)=emptyList<PrefetchEpisode>()
-fun orderedEpisodeFiles(files:List<String>)=true
 class TorrSafTarget(private val bytes:Long,private val free:Long):Closeable {
  fun size()=bytes
  fun availableBytes()=free
@@ -590,6 +590,79 @@ fun main()=runBlocking {
  check(TorrDownloadActions.starts==0 && ctx.contentResolver.creates==0 && TorrServerCatalog.peerRequests==0)
  println("PASS: exact saved or partial row uses only the tapped job across backends, folders and catalog failure")
 
+ // Manual downloads have no card id. The saved file remains available when the default changes.
+ val formerLocal=validJob.copy(prefetchMovieId="",tree=LOCAL_DOWNLOAD_TREE,
+  document=Docs.buildDocumentUriUsingTree(Uri.parse(LOCAL_DOWNLOAD_TREE),"file8").toString())
+ for (newFolder in listOf("",replacementTree.toString())) {
+  ctx=fixture(Uri.parse(LOCAL_DOWNLOAD_TREE))
+  if(newFolder.isEmpty()) ctx.prefs.values.remove("downloads.folder") else {
+   ctx.prefs.values["downloads.folder"]=newFolder
+   ctx.contentResolver.persistedUriPermissions+=Permission(replacementTree)
+  }
+  store(formerLocal)
+  val candidate=checkNotNull(external()) { "Missing completed manual copy after folder change" }
+  check(candidate==formerLocal && TorrPrefetch.savedStatus(ctx,candidate)==SavedVideoIntegrity.Result.VALID)
+  ctx.contentResolver.bodies["file8"]=ByteArray(100)
+  check(TorrPrefetch.savedStatus(ctx,candidate)==SavedVideoIntegrity.Result.INVALID)
+  ctx.contentResolver.bodies.clear()
+  for (other in listOf(formerLocal.copy(prefetchMovieId="other-movie"),formerLocal.copy(total=99),
+      formerLocal.copy(backend=TorrBackend.BUNDLED),formerLocal.copy(index=9))) {
+   store(other)
+   check(external()==null)
+  }
+  store(formerLocal,validJob.copy(id="second",prefetchMovieId=""))
+  check(external()==null)
+  check(TorrDownloadActions.starts==0 && ctx.contentResolver.creates==0 && TorrServerCatalog.peerRequests==0)
+ }
+ println("PASS: only an unambiguous completed manual external copy survives folder reset or replacement, subject to video validation")
+
+ // Use the production episode planner with E02 absent from disk, so a premature transfer is observable.
+ val pair=currentEntry.copy(files=currentEntry.files.take(2))
+ for (owner in listOf("","movie")) for (phase in listOf("paused","error","done")) {
+  ctx=downloadFixture()
+  TorrPrefetch.setCount(ctx,1)
+  val docs=ctx.contentResolver.documents
+  docs.remove("file2")
+  val complete=phase=="done"
+  if (!complete) {
+   docs.remove("file1")
+   docs["existing-partial"]=FakeDocument("existing-partial","disc",".gostex-${validJob.id}.partial",20,"video")
+  }
+  val first=validJob.copy(index=1,prefetchMovieId=owner,state=phase,offset=if(complete) 100 else 20,
+   finalName="Show.S01E01.mkv",document=Docs.buildDocumentUriUsingTree(tree,if(complete) "file1" else "existing-partial").toString())
+  suspend fun play(resumed:String?=null)=TorrPrefetch.start(ctx,"movie",pair,pair.files,1,resumedJobId=resumed) { true }
+  fun untouched(expected:TorrDownloadJob) {
+   check(TorrDownloadStore.jobs.value==listOf(expected) && ctx.contentResolver.creates==0 && TorrDownloadActions.starts==0) {
+    "Unexpected E02 for E01 state=${expected.state} owner=$owner"
+   }
+  }
+  store(first)
+  check(play()==first)
+  val ready=if (complete) first else {
+   untouched(first)
+   check(play(first.id)==null)
+   untouched(first)
+   // The user resumes E01. Only the current queue entry in the original folder can authorize E02.
+   val queued=first.copy(state="queued")
+   store(queued)
+   check(play("another-job")==null)
+   untouched(queued)
+   ctx.contentResolver.persistedUriPermissions+=Permission(replacementTree)
+   ctx.prefs.values["downloads.folder"]=replacementTree.toString()
+   check(play(first.id)==null)
+   untouched(queued)
+   ctx.prefs.values["downloads.folder"]=tree.toString()
+   check(play(first.id)==queued)
+   queued
+  }
+  val jobs=TorrDownloadStore.jobs.value
+  val second=jobs.single { it.index==2 }
+  check(jobs.size==2 && ready in jobs && second.state=="queued" && second.prefetchMovieId=="movie")
+  check(play(if(complete) null else first.id)==ready && TorrDownloadStore.jobs.value==jobs)
+  check(ctx.contentResolver.creates==1 && TorrDownloadActions.starts==1 && TorrDownloadActions.lastStarted==listOf(second.id))
+ }
+ println("PASS: paused/error E01 blocks E02 until exact resume, completed or resumed E01 permits one E02 for manual and card jobs")
+
  val bundled=TorrBackend.BUNDLED
  suspend fun explicit(entry:TorrCatalogEntry,currentId:Int) =
   TorrPrefetch.start(ctx,"movie",entry,entry.files,currentId,bundled,ensureSelected=true) { true }
@@ -766,7 +839,7 @@ with tempfile.TemporaryDirectory(prefix="gostex-completed-discovery-") as td:
     cp = ":".join(map(str, [COMPILER[1], COMPILER[4], jsonjar]))
     command = [str(JAVA), "-cp", ":".join(map(str, COMPILER)), "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler",
                "-no-stdlib", "-no-reflect", "-classpath", cp, "-d", str(folder / "classes")]
-    command += [str(base / name) for name in ("LocalDownloadTree.kt", "TorrPrefetch.kt", "TorrDownloadGroups.kt", "TorrDownloadDocuments.kt", "PortableSafContainment.kt", "TorrDownloadPaths.kt", "HttpDownloadAdmission.kt", "SavedVideoIntegrity.kt", "TorrPlayback.kt")]
+    command += [str(base / name) for name in ("LocalDownloadTree.kt", "TorrPrefetch.kt", "TorrPrefetchPlan.kt", "EpisodeFileSuggestion.kt", "TorrDownloadGroups.kt", "TorrDownloadDocuments.kt", "PortableSafContainment.kt", "TorrDownloadPaths.kt", "HttpDownloadAdmission.kt", "SavedVideoIntegrity.kt", "TorrPlayback.kt")]
     command += [str(folder / name) for name in sources]
     result = subprocess.run(command, capture_output=True, text=True)
     if result.returncode:

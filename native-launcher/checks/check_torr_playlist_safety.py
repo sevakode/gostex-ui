@@ -33,6 +33,9 @@ policy = chooser[start:end]
 start = chooser.index('        val source = intent.data', chooser.index('private fun launch('))
 decoder = chooser[start:chooser.index('        if (isVlc(', start)]
 
+preferences = (sources / 'TorrPlaybackPreferences.kt').read_text(encoding='utf-8')
+decoder_preferences = preferences[preferences.index('internal object TorrPlaybackPreferences'):preferences.index('    private fun fileKey(')]
+
 # Run the actual Downloads navigation code with a synthetic player and dialogs.
 # The next episode can enter the queue while VLC still owns its direct HTTP stream.
 main = (sources / 'MainActivity.kt').read_text(encoding='utf-8')
@@ -54,19 +57,38 @@ private class Intent(action: String) {
     val extras = mutableMapOf<String, Boolean>()
     fun putExtra(key: String, value: Boolean) { extras[key] = value }
 }
-private object TorrPlaybackPreferences { fun softwareWhileDownloading(enabled: Boolean) = enabled }
+class Context(val values: Map<String, Any>) {
+    companion object { const val MODE_PRIVATE = 0 }
+    fun getSharedPreferences(name: String, mode: Int): Context {
+        check(name == "orbit" && mode == MODE_PRIVATE)
+        return this
+    }
+    fun readBooleanOrDefault(key: String, fallback: Boolean) = values[key] as? Boolean ?: fallback
+}
+''' + decoder_preferences + r'''
+}
 private object TorrGrowingVideo {
     fun metadata(source: String) = source.takeIf { it == "active" || it == "complete" }
-    fun playbackSourceComplete(activity: Boolean, source: String) = source == "complete"
+    fun playbackSourceComplete(activity: Context, source: String) = source == "complete"
 }
-private fun checkDecoder(packageName: String, uri: String?, activity: Boolean, canOpenDirectly: Boolean) {
+private fun checkDecoder(packageName: String, uri: String?, software: Any?, recover: Any?, canOpenDirectly: Boolean) {
+    val activity = Context(buildMap {
+        if (software != null) put("movies.video.softwareWhileDownloading", software)
+        if (recover != null) put("movies.video.recoverWhileDownloading", recover)
+    })
     val player = object { val component = object { val packageName = packageName } }
     val intent = Intent(Intent.ACTION_VIEW).apply { data = uri }
 ''' + decoder + r'''
-    val override = activity && canOpenDirectly && uri == "active" &&
+    val eligible = canOpenDirectly && uri == "active" &&
         packageName in setOf("tv.gostex.vlc", "tv.gostex.vlc.debug")
     // A false extra is different from an absent extra in VLC.
-    check(intent.extras == if (override) mapOf("disable_hardware" to true) else emptyMap<String, Boolean>())
+    val expected = when {
+        !eligible -> emptyMap()
+        software == true -> mapOf("disable_hardware" to true)
+        recover != false -> mapOf("tv.gostex.extra.RECOVER_VIDEO" to true)
+        else -> emptyMap()
+    }
+    check(intent.extras == expected) { "Decoder extras mismatch: $packageName $uri $software $recover $canOpenDirectly" }
 }
 private class Dialog(val preload: Boolean, val open: () -> Unit, val dismiss: () -> Unit)
 private object TorrPreparationDialog {
@@ -143,8 +165,10 @@ fun main() {
     val local = "content://tv.orbit.shield.growing-video/synthetic-grant"
     for (pkg in listOf(patched, debug, stock, other))
         for (uri in listOf("active", "complete", "content://documents/movie", stream, local, null))
-            for (enabled in listOf(false, true))
-                for (direct in listOf(false, true)) checkDecoder(pkg, uri, enabled, direct)
+            for (software in listOf(null, false, true, "invalid"))
+                for (recover in listOf(null, false, true, "invalid"))
+                    for (direct in listOf(false, true)) checkDecoder(pkg, uri, software, recover, direct)
+    println("PASS: recovery and forced software decoding are exclusive and limited to active GOSTEX VLC downloads")
     check(localTorrentStreamIdentity(stream) == (hash to 7))
     check(localTorrentStreamIdentity(local) == null)
 

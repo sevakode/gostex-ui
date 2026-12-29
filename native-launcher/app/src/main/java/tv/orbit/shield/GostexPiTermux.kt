@@ -14,7 +14,13 @@ internal object GostexPiTermux {
     const val CLI = "$ROOT/node_modules/$SDK/dist/bundle/cli.js"
 }
 
-// The user reviews and pastes exactly this text. No Enter, RUN_COMMAND or variable input.
+// Both setup methods show and transfer exactly this text. Only the owner runs it in Termux.
 // Repeating the step leaves the same last property on a stock installation.
 internal const val TERMUX_ACCESS_LINE = "(cd ~/.termux && (tail -n1 termux.properties | grep -qx allow-external-apps=true" +
     " || printf '\\nallow-external-apps=true\\n' >> termux.properties)) && termux-reload-settings"
+
+/** Each handoff gets a new short filename in Termux's downloads directory. */
+internal class PiAccessFile {
+    val name = "gx" + kotlin.random.Random.nextInt(100000, 1000000)
+    val command = "sh $name"
+}

@@ -25,7 +25,11 @@ The chosen provider receives your question and up to six previous messages. **TV
 
 A read can share the player name and state, or up to 12 entries per request (app names with Android games marked, game titles and platforms, video titles, or download names, sizes and progress). TV controls require confirmation. Changing modes, closing the panel or choosing **Clear chat on TV** clears only local history.
 
-**System → Remote auto-start** can launch a separate Termux script at boot or launcher startup. It defaults to off on fresh installs. Disable it to prevent future starts. Android’s permission to run Termux commands applies to all of GOSTEX, including Pi.
+Starting with local rc.23, **Command access in Termux → Set up with remote** lets you [send a setup script to Termux](../README.md#optional-assistant). Review the text and the name (`gx` plus six digits). Cancel if the name differs or already exists. Only run the file you just saved. It contains no secrets and stays in `~/downloads` until you delete it. The alternative copies the command to the Android clipboard.
+
+Both methods require you to run the command yourself. It enables external commands for every app with Android’s Termux command permission and reloads the settings. Deleting the file leaves the setting in effect.
+
+**System → Remote auto-start** can launch a separate Termux script at boot or launcher startup. It defaults to off on fresh installs. Disable it to prevent future starts. Revoking the Termux permission for GOSTEX in Android also affects Pi.
 
 ## Library, playback and downloads
 

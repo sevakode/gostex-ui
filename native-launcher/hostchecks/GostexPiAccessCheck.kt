@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import androidx.lifecycle.Lifecycle
 import java.io.File
 import kotlinx.coroutines.*
 
@@ -15,7 +16,50 @@ object GostexPiTransport {
     fun permitted(context: Context) = allowed
 }
 
+class MainActivity(val cacheDir: File) : Context({ error("A file handoff cannot run a service") }) {
+    val packageName = "tv.orbit.shield"
+    val lifecycle = Lifecycle()
+    var isFinishing = false
+    val isDestroyed = false
+    val sent = mutableListOf<Intent>()
+    var canOpen = true
+    fun startActivity(intent: Intent) {
+        if (!canOpen) throw SecurityException()
+        sent.add(intent)
+    }
+}
+
+private suspend fun checkFileHandoff() {
+    val cache = kotlin.io.path.createTempDirectory("pi-share").toFile()
+    try {
+        val activity = MainActivity(cache)
+        val file = PiAccessFile()
+        GostexPiTransport.allowed = false
+        check(!activity.sharePiAccess(file))
+        GostexPiTransport.allowed = true
+        activity.lifecycle.currentState = Lifecycle.State.STARTED
+        check(!activity.sharePiAccess(file))
+        activity.lifecycle.currentState = Lifecycle.State.RESUMED
+        activity.canOpen = false
+        check(!activity.sharePiAccess(file) && activity.sent.isEmpty())
+        activity.canOpen = true
+        check(activity.sharePiAccess(file))
+        val intent = activity.sent.single()
+        check(intent.action == Intent.ACTION_SEND && intent.type == "text/plain")
+        check(intent.component == ComponentName("com.termux", "com.termux.filepicker.TermuxFileReceiverActivity"))
+        check(intent.flags == Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        val clip = checkNotNull(intent.clipData)
+        check(clip.label == file.name && clip.uri.endsWith("displayName=" + file.name))
+        check(intent.extras == mapOf(Intent.EXTRA_STREAM to clip.uri))
+        check(cache.walkTopDown().filter { it.isFile }.single().readText() == TERMUX_ACCESS_LINE)
+        println("PASS: private Termux file handoff, exact preview, read-only grant, denial and background")
+    } finally {
+        cache.deleteRecursively()
+    }
+}
+
 fun main() = runBlocking {
+    checkFileHandoff()
     val requests = mutableListOf<PendingIntent>()
     val app = Context { request ->
         check(request.component == ComponentName("com.termux", "com.termux.app.RunCommandService"))

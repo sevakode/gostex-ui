@@ -3,4 +3,5 @@
     <cache-path name="installer" path="torrserve-install/" />
     <cache-path name="revanced" path="revanced-install/" />
     <cache-path name="emulator" path="emulator-install/" />
+    <cache-path name="pi-access" path="pi-access/" />
 </paths>

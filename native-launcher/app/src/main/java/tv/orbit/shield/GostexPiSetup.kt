@@ -34,7 +34,8 @@ private const val TERMUX_GUIDE = "https://github.com/termux/termux-app#installat
 
 private enum class SetupPage(val title: Int) {
     MAIN(R.string.gostex_agent_pi_setup), LOGIN(R.string.pi_account), KEY(R.string.pi_api),
-    REMOVE(R.string.pi_logout), INSTALL(R.string.pi_install), ACCESS(R.string.pi_access)
+    REMOVE(R.string.pi_logout), INSTALL(R.string.pi_install), ACCESS(R.string.pi_access),
+    REMOTE(R.string.pi_remote_setup)
 }
 
 // Shortcuts to Pi's interactive login. The model catalog is discovered from the SDK.
@@ -121,7 +122,7 @@ private fun MainActivity.startPiSetup(page: SetupPage, provider: String): Boolea
             listOf("env", "PI_CODING_AGENT_DIR=$ROOT/agent", "$BIN/node",
                 CLI, "auth") + auth
         }
-        SetupPage.MAIN, SetupPage.ACCESS -> return false
+        SetupPage.MAIN, SetupPage.ACCESS, SetupPage.REMOTE -> return false
     }
     val service = GostexPiTermux.service
     val intent = Intent("com.termux.RUN_COMMAND").apply {
@@ -143,10 +144,28 @@ private fun MainActivity.copyAccessLine(): Boolean = runCatching {
     openTermux()
 }.getOrDefault(false)
 
+private enum class AccessStage { OPTIONS, PREVIEW, SENDING, OFFERED }
+
 @Composable
-private fun AccessStep(activity: MainActivity, focus: FocusRequester, onReady: () -> Unit) {
+private fun AccessStep(
+    activity: MainActivity, focus: FocusRequester, remote: Boolean, restoreRemote: Boolean,
+    onRemote: () -> Unit, onReady: () -> Unit,
+) {
     var checking by remember { mutableStateOf(false) }
     var status by remember { mutableIntStateOf(0) }
+    var stage by remember { mutableStateOf(if (remote) AccessStage.PREVIEW else AccessStage.OPTIONS) }
+    var file by remember { mutableStateOf(PiAccessFile()) }
+    var target by remember { mutableIntStateOf(when {
+        remote -> R.string.pi_send_file
+        restoreRemote -> R.string.pi_remote_setup
+        else -> R.string.pi_test_access
+    }) }
+    var returnCount by remember { mutableIntStateOf(0) }
+    fun row(id: Int) = if (id == target) Modifier.focusRequester(focus) else Modifier
+    fun refocus(id: Int) {
+        target = id
+        returnCount++
+    }
     DisposableEffect(activity) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP) checking = false
@@ -155,30 +174,72 @@ private fun AccessStep(activity: MainActivity, focus: FocusRequester, onReady: (
         onDispose { activity.lifecycle.removeObserver(observer) }
     }
     if (checking) LaunchedEffect(Unit) {
-        if (GostexPiAccess.check(activity)) onReady()
-        else status = R.string.pi_access_failed
+        val ok = GostexPiAccess.check(activity)
+        if (!checking || !activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return@LaunchedEffect
         checking = false
+        if (ok) onReady() else status = R.string.pi_access_failed
     }
-    Text(tr(R.string.pi_access_help), color = Color.White, fontSize = 14.sp, lineHeight = 19.sp)
-    Text(TERMUX_ACCESS_LINE, color = Color(0xFFC1C1C6), fontSize = 13.sp, lineHeight = 17.sp)
+    if (stage == AccessStage.SENDING) LaunchedEffect(Unit) {
+        // Opening the save dialog proves neither a save nor a permission grant.
+        if (activity.sharePiAccess(file)) {
+            stage = AccessStage.OFFERED
+            refocus(R.string.pi_terminal)
+        } else {
+            status = R.string.pi_share_failed
+            stage = AccessStage.PREVIEW
+        }
+    }
+    if (returnCount > 0) LaunchedEffect(returnCount) {
+        withFrameNanos { }
+        activity.lifecycle.withResumed { focus.requestFocus() }
+    }
+    if (stage != AccessStage.OFFERED) {
+        Text(tr(R.string.pi_access_help), color = Color.White, fontSize = 14.sp, lineHeight = 19.sp)
+        Text(TERMUX_ACCESS_LINE, color = Color(0xFFC1C1C6), fontSize = 13.sp, lineHeight = 17.sp)
+        if (remote) Text(tr(R.string.pi_remote_save, file.name), color = Color.White, fontSize = 14.sp, lineHeight = 19.sp)
+    }
+    if (remote) {
+        Text(file.command, color = Color(0xFFCCFF00), fontSize = 20.sp)
+        Text(tr(R.string.pi_remote_run), color = Color.White, fontSize = 14.sp, lineHeight = 19.sp)
+    }
     if (status != 0) Text(tr(status), color = Color(0xFFCCFF00), fontSize = 14.sp, lineHeight = 18.sp)
+    if (stage == AccessStage.PREVIEW || stage == AccessStage.SENDING) {
+        val sending = stage == AccessStage.SENDING
+        SettingRow(tr(if (sending) R.string.cancel else R.string.pi_send_file), modifier = row(R.string.pi_send_file)) {
+            status = 0
+            stage = if (sending) AccessStage.PREVIEW else AccessStage.SENDING
+        }
+        return
+    }
+    if (remote && !checking) {
+        SettingRow(tr(R.string.pi_terminal), modifier = row(R.string.pi_terminal)) {
+            status = if (activity.openTermux()) 0 else R.string.gostex_agent_pi_failed
+            refocus(R.string.pi_test_access)
+        }
+    }
     SettingRow(tr(if (checking) R.string.cancel else R.string.pi_test_access),
-        if (checking) tr(R.string.gostex_agent_checking) else "", Modifier.focusRequester(focus)) {
+        if (checking) tr(R.string.gostex_agent_checking) else "", row(R.string.pi_test_access)) {
         status = 0
         checking = !checking
+        refocus(R.string.pi_test_access)
     }
-    if (!checking) {
+    if (checking) return
+    if (remote) {
+        SettingRow(tr(R.string.pi_share_retry)) {
+            file = PiAccessFile()
+            stage = AccessStage.PREVIEW
+            status = 0
+            refocus(R.string.pi_send_file)
+        }
+    } else {
+        SettingRow(tr(R.string.pi_remote_setup), modifier = row(R.string.pi_remote_setup), onClick = onRemote)
         SettingRow(tr(R.string.pi_copy_open)) {
             status = if (activity.copyAccessLine()) R.string.pi_paste else R.string.pi_copy_failed
+            refocus(R.string.pi_test_access)
         }
         SettingRow(tr(R.string.pi_terminal)) {
             if (!activity.openTermux()) status = R.string.gostex_agent_pi_failed
-        }
-    }
-    LaunchedEffect(status) {
-        if (status != 0) {
-            withFrameNanos { }
-            focus.requestFocus()
+            refocus(R.string.pi_test_access)
         }
     }
 }
@@ -292,6 +353,7 @@ internal fun GostexPiSetup(
     var pending by remember { mutableStateOf<String?>(null) }
     var sent by remember { mutableStateOf<String?>(null) }
     var status by remember { mutableIntStateOf(0) }
+    var restoreRemote by remember { mutableStateOf(false) }
     var inspecting by remember { mutableStateOf(false) }
     fun open(target: SetupPage) {
         if (page == SetupPage.MAIN) {
@@ -301,6 +363,7 @@ internal fun GostexPiSetup(
         pending = null
         sent = null
         status = 0
+        restoreRemote = page == SetupPage.REMOTE && target == SetupPage.ACCESS
         page = target
     }
     fun run(id: String) {
@@ -321,6 +384,7 @@ internal fun GostexPiSetup(
             inspecting -> inspecting = false
             pending != null -> pending = null
             sent != null -> sent = null
+            page == SetupPage.REMOTE -> open(SetupPage.ACCESS)
             page == SetupPage.ACCESS -> open(SetupPage.INSTALL)
             page != SetupPage.MAIN -> open(SetupPage.MAIN)
             else -> onDone()
@@ -397,7 +461,10 @@ internal fun GostexPiSetup(
                         open(SetupPage.REMOVE)
                     }
                 }
-                page == SetupPage.ACCESS -> AccessStep(activity, initialFocus) {
+                page == SetupPage.ACCESS || page == SetupPage.REMOTE -> AccessStep(
+                    activity, initialFocus, page == SetupPage.REMOTE, restoreRemote,
+                    onRemote = { open(SetupPage.REMOTE) },
+                ) {
                     installRow = R.string.pi_test_install
                     open(SetupPage.INSTALL)
                     status = R.string.pi_access_ready

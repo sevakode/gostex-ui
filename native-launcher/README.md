@@ -51,7 +51,20 @@ The assistant is absent from [public build 282](https://github.com/sevakode/gost
 
 Pi and Node.js run in a separate Termux app. GOSTEX supplies the TV menu and device controls. If Termux is missing, open **Subscriptions and API keys via Pi → Install Termux**. This downloads [Termux 0.118.3 from F-Droid](https://f-droid.org/en/packages/com.termux/) (114 MB). Android asks for confirmation. The installer checks the file size, SHA-256, package, version and signer. It skips existing installations. Keep Termux and its plugins [from the same source](https://github.com/termux/termux-app#installation). The QR code and guide are available for manual installation.
 
-Choose **Open Termux**. Wait for a shell prompt, return to GOSTEX and choose **Continue to setup**. For an existing installation, open Termux once before setup. In **Set up Pi and sign in → Set up Pi in Termux → Command access in Termux**, review the command before copying it. At an empty prompt in Termux 0.118.3, hold the mouse button over terminal text, choose **Paste** and press Enter if you agree. A TV remote alone may be insufficient for this step. This enables external commands for apps with the [Android permission](https://github.com/termux/termux-app/wiki/RUN_COMMAND-Intent). The permission covers GOSTEX as a whole, including the separate Remote startup option if enabled. Return to **Check access**. This runs only the local `true` command.
+Choose **Open Termux**. Wait for a shell prompt, return to GOSTEX and choose **Continue to setup**. Open an existing Termux installation once before setup. If you agree, grant GOSTEX the [Android permission to run Termux commands](https://github.com/termux/termux-app/wiki/RUN_COMMAND-Intent). Open **Set up Pi and sign in → Set up Pi in Termux → Command access in Termux**. If external commands already work, skip to **Check access**.
+
+The setup command enables external commands for **all apps with that permission** and reloads Termux settings. The permission covers all of GOSTEX, including Remote auto-start if enabled.
+
+**With a TV remote** (starting with local rc.23, Termux 0.118.3). Focus and keyboard behavior may vary on physical TVs.
+
+1. Choose **Set up with remote**. Review the script and note its exact name, `gx` followed by six digits.
+2. Choose **Send file to Termux**. Keep the proposed name. If it differs or already exists, cancel. Never overwrite or run another file.
+3. In Termux, press **Back** to hide Gboard if visible, then **↓ → →**. Check that **Open directory** has focus and press **OK** to save. Sending the file does not run it.
+4. Back in GOSTEX, choose **Open Termux**. At a new, empty prompt in `~/downloads`, use the on-screen keyboard to type `sh gxNNNNNN`, replacing the six Ns with the digits you noted. Check the name, hide Gboard with **Back** and press **OK** once to run it. The script contains no secrets and remains in `~/downloads`.
+
+**With a pointer** (also available on earlier builds). Review the command and choose **Copy command and open Termux**. At an empty prompt, hold the mouse button over terminal text and choose **Paste**. Check the line and press **Enter**, or hide Gboard with **Back** and press **OK** once.
+
+After either method, wait for the prompt to return. In GOSTEX choose **Check access**. It runs only the local `true` command.
 
 Choose **Check installation**. The launcher checks command access, the Node.js version, the npm executable, the Pi CLI file and the pinned SDKs. Follow the highlighted step. After each installation, wait for Termux to finish before checking again. If a check fails, look for an unfinished step in Termux before reinstalling. A successful check takes you to sign-in. You can also add an API key or choose a model for an existing account.
 

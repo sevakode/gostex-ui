@@ -5,7 +5,8 @@ plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
 }
-val releaseVersion = Properties().apply { rootProject.file("version.properties").inputStream().use { load(it) } }
+val androidVersionFile = providers.gradleProperty("gostex.androidVersionFile").orElse("version.properties")
+val releaseVersion = Properties().apply { rootProject.file(androidVersionFile.get()).inputStream().use { load(it) } }
 val torrServerBundle = providers.gradleProperty("gostex.torrServerBundle").orNull?.let { rootProject.file(it) }
 android {
     namespace = "tv.orbit.shield"

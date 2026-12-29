@@ -22,10 +22,22 @@ def main():
     parser.add_argument('--private-key', required=True, type=Path)
     parser.add_argument('--version-code', type=int)
     parser.add_argument('--version-name')
+    parser.add_argument('--android-run', type=int, help='Android CI run number, independent of the Linux version')
+    parser.add_argument('--aapt2', default='aapt2', help='Android build-tools executable used to verify APK metadata')
     args = parser.parse_args()
-    version = dict(line.split('=', 1) for line in (Path(__file__).resolve().parents[2] / 'version.properties').read_text().splitlines() if '=' in line)
-    code = args.version_code if args.version_code is not None else int(version['code'])
-    name = args.version_name or version['name']
+    if args.android_run is not None:
+        if args.platform != 'android-arm64' or args.version_code is not None or args.version_name is not None:
+            parser.error('--android-run requires Android without manual version overrides')
+        from android_version import version_for
+        try:
+            code, name = version_for(args.android_run)
+        except ValueError as error:
+            parser.error(str(error))
+    else:
+        version_path = Path(__file__).resolve().parents[2] / 'version.properties'
+        version = dict(line.split('=', 1) for line in version_path.read_text().splitlines() if '=' in line)
+        code = args.version_code if args.version_code is not None else int(version['code'])
+        name = args.version_name or version['name']
     if not 1 <= code <= 2_100_000_000 or not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', name):
         parser.error('Use a positive Android-compatible code and three-part numeric version')
     base = urlparse(args.base_url)
@@ -33,6 +45,16 @@ def main():
         parser.error('Release asset base must use HTTPS without credentials/query/fragment')
     if not args.artifact.is_file() or not args.private_key.is_file():
         parser.error('Artifact/private key file is missing')
+    if args.platform == 'android-arm64':
+        from android_version import check_badging
+        try:
+            badging = subprocess.check_output([args.aapt2, 'dump', 'badging', str(args.artifact)],
+                                              encoding='utf-8', timeout=60)
+            check_badging(badging, code, name)
+        except (OSError, subprocess.SubprocessError):
+            parser.error('Could not inspect the Android APK with aapt2')
+        except ValueError as error:
+            parser.error(str(error))
     extension = '.apk' if args.platform == 'android-arm64' else '.zip'
     filename = f'gostex-{args.platform}-{name}{extension}'
     args.output.mkdir(parents=True, exist_ok=True)

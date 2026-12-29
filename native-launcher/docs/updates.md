@@ -1,6 +1,6 @@
 # Signed updates and diagnostics
 
-GOSTEX Android and Linux use the same JVM17 `release-runtime`. `version.properties` owns the build version/code. Android retains `tv.orbit.shield`, its existing signing identity and `SharedPreferences("orbit")`; desktop preferences remain in the existing desktop store.
+GOSTEX Android and Linux share the JVM 17 `release-runtime`. The shared `version.properties` supplies defaults. Android retains `tv.orbit.shield`, its existing signing identity and `SharedPreferences("orbit")`. Desktop preferences remain in the existing desktop store.
 
 ## User behavior
 
@@ -34,7 +34,19 @@ Prepare an artifact and signed feed with `tools/release/publish_feed.py --help`.
 
 The repository's `GOSTEX continuous releases` workflow runs the Pi SDK checks and builds and verifies Android on Ubuntu. Matching pushes to `main` run checks only. Publication requires a manual workflow run with `publish` enabled. The workflow restores the existing Android identity from an encrypted repository secret to a temporary keystore path supplied to Gradle through `GOSTEX_ANDROID_KEYSTORE`. Before publishing, `apksigner` must verify the APK and match the certificate fingerprint of the existing SHIELD installation. The separate feed signer is also an encrypted secret. No private key values appear in source or output.
 
-Each Android workflow build uses `versionCode = 100010 + GITHUB_RUN_NUMBER` and `versionName = 0.33.<run number>`. Published tags are `build-<run number>`. On either platform the updater offers a release only when its signed `versionCode` strictly exceeds the installed code. A local preview with an equal or higher code therefore receives no update from that release.
+Starting at Android `0.33.282` (code `100292`), each workflow run adds 100. For `build-<run>`, the version name is `0.33.<run>` and the code is `100292 + 100 × (run − 282)`. This reserves offsets 1–99 for local candidates. Both updaters require a strictly higher signed code.
+
+CI uses `version_for` for both the Android build and the post-signing check. Before signing the feed, CI checks the APK package, version code and version name with `aapt2 dump badging`.
+
+For a local test APK, use the latest workflow run and the next unused RC suffix. Run the following example from the repository root with those values.
+
+```sh
+python3 native-launcher/tools/release/android_version.py --run 282 --rc 24 --output /path/to/local-android.properties
+```
+
+Pass `-Pgostex.androidVersionFile=/path/to/local-android.properties` to Gradle. Keep the APK local and leave the shared `version.properties` and Linux version unchanged.
+
+In this example, `0.33.282-rc.24` gets `100316` and `build-283` would get `100392`. Earlier RC codes were assigned manually and stay unchanged, including `100302` for `0.33.282-rc.23`.
 
 Linux has its own version sequence. By default publication verifies and carries forward the previous release's Linux ZIP, signed feed and installer files unchanged. To publish a new Linux build, run the workflow manually on `main` with publication enabled and supply the reviewed ZIP's repository asset ID, SHA-256, embedded version code and version name. The workflow validates the supplied ZIP and checks the new signed feed against the previous Linux version.
 

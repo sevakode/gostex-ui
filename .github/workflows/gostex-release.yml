@@ -121,13 +121,8 @@ jobs:
             --release-dir release-assets
       - name: Monotonic development version
         run: |
-          python3 - <<'PY'
-          import os
-          from pathlib import Path
-          run = int(os.environ['GITHUB_RUN_NUMBER'])
-          # Reserve the earlier version codes, including installed local previews.
-          Path('native-launcher/version.properties').write_text(f'code={100010 + run}\nname=0.33.{run}\n')
-          PY
+          python3 -B native-launcher/tools/release/android_version.py \
+            --run "$GITHUB_RUN_NUMBER" --output "$RUNNER_TEMP/android-version.properties"
       - name: Restore release signing key
         env:
           RELEASE_SIGNING_KEY: ${{ secrets.GOSTEX_RELEASE_SIGNING_KEY }}
@@ -151,7 +146,8 @@ jobs:
           if [[ "$BUNDLE_TORRSERVER" == true ]]; then
             bundle_args+=("-Pgostex.torrServerBundle=$RUNNER_TEMP/torrserver-bundle")
           fi
-          gradle -p native-launcher --no-daemon "${bundle_args[@]}" :release-runtime:test :app:assembleRelease :app:lintRelease
+          gradle -p native-launcher --no-daemon "-Pgostex.androidVersionFile=$RUNNER_TEMP/android-version.properties" \
+            "${bundle_args[@]}" :release-runtime:test :app:assembleRelease :app:lintRelease
           actual_min_sdk=$("$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging native-launcher/app/build/outputs/apk/release/app-release.apk | sed -n "s/^sdkVersion:'\([0-9]*\)'$/\1/p")
           test "$actual_min_sdk" = 28
           # Host checks are independent and use separate temporary directories.
@@ -217,6 +213,7 @@ jobs:
             native-launcher/checks/check_media_cover_retry.py \
             native-launcher/checks/check_movie_addon_lookup.py \
             native-launcher/checks/test_public_release.py \
+            native-launcher/checks/test_android_version.py \
             native-launcher/checks/test_carry_forward_linux.py \
             native-launcher/checks/check_update_state.py \
             native-launcher/checks/check_install_session.py | xargs -n 1 -P 2 python3
@@ -225,7 +222,11 @@ jobs:
           fi
           actual_certificate=$("$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs native-launcher/app/build/outputs/apk/release/app-release.apk | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
           test "$actual_certificate" = '8dfd10419f9cd24209f4771e083cd33c4fd78375e6b19aea0453257be1016898'
-          python3 native-launcher/tools/release/publish_feed.py --platform android-arm64 --artifact native-launcher/app/build/outputs/apk/release/app-release.apk --output release-assets --private-key "$RUNNER_TEMP/gostex-release.pem" --base-url "https://github.com/$GITHUB_REPOSITORY/releases/download/build-$GITHUB_RUN_NUMBER"
+          python3 -B native-launcher/tools/release/publish_feed.py --platform android-arm64 \
+            --android-run "$GITHUB_RUN_NUMBER" --aapt2 "$ANDROID_HOME/build-tools/36.0.0/aapt2" \
+            --artifact native-launcher/app/build/outputs/apk/release/app-release.apk \
+            --output release-assets --private-key "$RUNNER_TEMP/gostex-release.pem" \
+            --base-url "https://github.com/$GITHUB_REPOSITORY/releases/download/build-$GITHUB_RUN_NUMBER"
       - name: Verify the Pi worker in the final Android package
         run: |
           python3 -B native-launcher/checks/check_pi_apk.py \
@@ -291,15 +292,18 @@ jobs:
           from hashlib import sha256
           import os
           from pathlib import Path
+          import sys
+          sys.path.insert(0, 'native-launcher/tools/release')
+          from android_version import version_for
           release = Path('release-assets')
           number = int(os.environ['GITHUB_RUN_NUMBER'])
           repo = os.environ['GITHUB_REPOSITORY']
-          version = f'0.33.{number}'
+          code, version = version_for(number)
           apk = release / f'gostex-android-arm64-{version}.apk'
           lines = (release / 'android-arm64.properties').read_text(encoding='utf-8').splitlines()
           expected = {
               'schema.version': '1', 'platform': 'android-arm64',
-              'versionCode': str(100010 + number), 'versionName': version,
+              'versionCode': str(code), 'versionName': version,
               'url': f'https\\://github.com/{repo}/releases/download/build-{number}/{apk.name}',
               'sha256': sha256(apk.read_bytes()).hexdigest(), 'size': str(apk.stat().st_size),
           }

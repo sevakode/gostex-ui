@@ -294,7 +294,7 @@ with tempfile.TemporaryDirectory(prefix="gostex-library-cancel-") as directory:
     if result.returncode == 0:
         result = subprocess.run([str(JAVA), "-cp", str(folder / "classes") + os.pathsep + runtime, "CancelBeforeStartKt"], capture_output=True, text=True)
         report.update({"runCode": result.returncode, "stdout": result.stdout, "stderr": result.stderr})
-out = ROOT / ".reports/library24"; out.mkdir(exist_ok=True)
+out = ROOT / ".reports/library24"; out.mkdir(parents=True, exist_ok=True)
 (out / "cancel-before-start.json").write_text(json.dumps(report, indent=2) + "\n")
 print(json.dumps(report))
 raise SystemExit(result.returncode)

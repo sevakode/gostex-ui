@@ -1,4 +1,4 @@
-"""Exercise the production browser-history list logic (order, dedup, caps, search, malformed data).
+"""Exercise browser history and the one-use navigation handoff between layouts.
 
 SharedPreferences persistence, WebView callbacks, dialogs and TV focus are device checks.
 """
@@ -16,11 +16,15 @@ codec = source[source.index('internal data class BrowserVisit'):source.index('/*
 # Both sources of automatic navigation must suppress quick downloads before WebView starts.
 activity = SOURCE.with_name('TvBrowserActivity.kt').read_text()
 restore = activity[activity.index('currentUrl = restored ?: reopened'):activity.index('if (draft != null)')]
-assert 'currentUrl?.let { openPage(it, automatic = true) }' in restore
+assert 'navigation.take(restored)' in restore and 'openPage(it, automatic = true, stack = stack)' in restore
 opening = activity[activity.index('private fun openPage('):activity.index('private fun createPage(')]
-assert opening.index('reopenedWithoutGesture = automatic') < opening.index('web.loadUrl(url)')
+assert opening.index('reopenedWithoutGesture = automatic') < opening.index('web.restoreState(stack)') < opening.index('web.loadUrl(url)')
+destroy = activity[activity.index('override fun onDestroy()'):activity.index('private fun releasePage(')]
+assert destroy.index('isChangingConfigurations && !isFinishing') < destroy.index('navigation.capture(') < destroy.index('releasePage()')
+assert 'visited != null && visited != restoredPage' in activity
 assert 'allowQuick = !reopenedWithoutGesture' in activity
 assert 'if (request.isForMainFrame && request.hasGesture()) reopenedWithoutGesture = false' in activity
+navigation = activity[activity.index('private class BrowserNavigation'):activity.index('internal class TvBrowserActivity')]
 
 CHECKS = '''package tv.orbit.shield
 class Context {
@@ -47,6 +51,50 @@ class Preferences {
 
 object TvBrowserOptions {
     fun webUrl(url: String) = url.takeIf { it.startsWith("https://") }
+}
+
+open class ViewModel
+class Bundle(var bytes: Int = 0)
+class Parcel {
+    companion object {
+        var active = 0
+        fun obtain() = Parcel().also { active++ }
+    }
+    private var bytes = 0
+    fun writeBundle(state: Bundle) { bytes = state.bytes; require(bytes >= 0) }
+    fun dataSize() = bytes
+    fun recycle() { active-- }
+}
+class Item(val url: String?)
+class History(private val urls: List<String?>, private val index: Int) {
+    val size get() = urls.size
+    val currentItem get() = getItemAtIndex(index)
+    fun getItemAtIndex(i: Int) = urls.getOrNull(i)?.let(::Item)
+}
+class WebView(private val history: History?, private val bytes: Int = 512) {
+    fun saveState(state: Bundle): History? { state.bytes = bytes; return history }
+}
+
+private fun checkNavigation() {
+    val a = "https://test.example/a"
+    val b = "https://test.example/b"
+    val c = "https://test.example/c"
+    val stack = History(listOf(a, b, c), 1)
+    val navigation = BrowserNavigation()
+    navigation.capture(WebView(stack), b)
+    check(navigation.take(b)?.bytes == 512 && navigation.take(b) == null)
+    navigation.capture(WebView(stack), b)
+    check(navigation.take(a) == null && navigation.take(b) == null)
+    navigation.capture(WebView(stack), c) // Submitted before the page committed.
+    check(navigation.take(c) == null)
+    for (bad in listOf(WebView(null), WebView(History(listOf(a), 2)),
+            WebView(History(listOf(b, "file:///private"), 0)),
+            WebView(History(List(BrowserHistoryCodec.MAX_ENTRIES + 1) { b }, 1)),
+            WebView(stack, 1024 * 1024 + 1), WebView(stack, -1))) {
+        navigation.capture(WebView(stack), b)
+        navigation.capture(bad, b)
+        check(navigation.take(b) == null && Parcel.active == 0)
+    }
 }
 
 private fun checkRestore() = with(TvBrowserHistory) {
@@ -87,6 +135,7 @@ private fun checkRestore() = with(TvBrowserHistory) {
 }
 
 fun main() {
+    checkNavigation()
     checkRestore()
     val valid: (String) -> String? = { if (it.startsWith("https://") || it.startsWith("http://")) it else null }
     var visits = emptyList<BrowserVisit>()
@@ -126,7 +175,7 @@ fun main() {
     check(BrowserHistoryCodec.search(search, "кино RUTRACKER").map { it.title } == listOf("Форум Кино"))
     check(BrowserHistoryCodec.search(search, "news missing").isEmpty())
     check(BrowserHistoryCodec.search(search, "   ") == search)
-    println("PASS: browser history order, caps, malformed data, search and desktop agent")
+    println("PASS: one-use window navigation, browser history order, caps, malformed data, search and desktop agent")
 }
 '''
 
@@ -143,7 +192,7 @@ classpath = ':'.join(map(str, [compiler[1], compiler[-1], json_jar]))
 with tempfile.TemporaryDirectory(prefix='gostex-browser-history-') as folder:
     temporary = Path(folder)
     (temporary / 'Codec.kt').write_text('package tv.orbit.shield\nimport org.json.JSONArray\nimport org.json.JSONObject\n' + codec)
-    (temporary / 'Checks.kt').write_text(CHECKS)
+    (temporary / 'Checks.kt').write_text(CHECKS + navigation)
     classes = temporary / 'classes'
     subprocess.run([str(JAVA), '-cp', ':'.join(map(str, compiler)), 'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler',
                     '-no-stdlib', '-no-reflect', '-classpath', classpath, '-d', str(classes),

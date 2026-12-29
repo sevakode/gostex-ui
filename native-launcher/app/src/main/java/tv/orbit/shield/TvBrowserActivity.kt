@@ -10,6 +10,7 @@ import android.graphics.drawable.StateListDrawable
 import android.net.Uri
 import android.net.http.SslError
 import android.os.Bundle
+import android.os.Parcel
 import android.text.InputType
 import android.view.Gravity
 import android.view.InputDevice
@@ -37,11 +38,48 @@ import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
+import androidx.activity.viewModels
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+
+/** One handoff between two layouts of the same window. Never parcel the stack into Activity state. */
+private class BrowserNavigation : ViewModel() {
+    private data class Snapshot(val url: String, val state: Bundle)
+    private var stack: Snapshot? = null
+
+    fun take(url: String?): Bundle? {
+        val saved = stack
+        stack = null
+        return saved?.takeIf { it.url == url }?.state
+    }
+
+    fun capture(web: WebView, url: String) {
+        stack = runCatching {
+            val state = Bundle()
+            val history = web.saveState(state) ?: return@runCatching null
+            // A new address may have been submitted while the old page is still current.
+            if (history.currentItem?.url?.let(TvBrowserOptions::webUrl) != url ||
+                history.size !in 1..BrowserHistoryCodec.MAX_ENTRIES ||
+                (0 until history.size).any { history.getItemAtIndex(it)?.url?.let(TvBrowserOptions::webUrl) == null }
+            ) return@runCatching null
+            val parcel = Parcel.obtain()
+            try {
+                parcel.writeBundle(state)
+                if (parcel.dataSize() <= 1024 * 1024) Snapshot(url, state) else null
+            } finally {
+                parcel.recycle()
+            }
+        }.getOrNull()
+    }
+}
 
 internal class TvBrowserActivity : ComponentActivity() {
+    private val navigation by viewModels<BrowserNavigation> { viewModelFactory { initializer { BrowserNavigation() } } }
     private lateinit var address: EditText
+    private lateinit var go: Button
     private lateinit var backButton: Button
     private lateinit var forwardButton: Button
     private lateinit var reloadButton: Button
@@ -58,6 +96,7 @@ internal class TvBrowserActivity : ComponentActivity() {
     private var currentUrl: String? = null
     private var startPanel: View? = null
     private var reopenedWithoutGesture = false
+    private var restoredPage: String? = null
 
     override fun attachBaseContext(base: Context) = super.attachBaseContext(Language.context(base))
 
@@ -76,6 +115,7 @@ internal class TvBrowserActivity : ComponentActivity() {
         }
         address = EditText(this).apply {
             id = View.generateViewId()
+            isSaveEnabled = false // The bounded draft and selection are saved explicitly.
             setSingleLine()
             setInputType(InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI)
             hint = getString(R.string.browser_address)
@@ -95,7 +135,7 @@ internal class TvBrowserActivity : ComponentActivity() {
                 }
             }
         }
-        val go = control(null, R.string.browser_go, ::submitAddress)
+        go = control(null, R.string.browser_go, ::submitAddress)
         val location = horizontalBar().apply {
             addView(address, LinearLayout.LayoutParams(0, dp(44), 1f))
             addControl(go, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(44)))
@@ -167,8 +207,10 @@ internal class TvBrowserActivity : ComponentActivity() {
             TvBrowserHistory.lastPage(this) else null
         currentUrl = restored ?: reopened
         val draft = savedInstanceState?.getString(STATE_ADDRESS)
+        val stack = navigation.take(restored)
+        restoredPage = restored
         // Neither a restored activity nor a remembered page represents a new user gesture.
-        currentUrl?.let { openPage(it, automatic = true) }
+        currentUrl?.let { openPage(it, automatic = true, stack = stack) }
         if (draft != null) address.setText(draft)
         if (intent.getBooleanExtra(RESELECT_DOWNLOAD, false)) showStatus(R.string.http_download_session_pick_same)
         if (page == null) {
@@ -176,6 +218,21 @@ internal class TvBrowserActivity : ComponentActivity() {
             address.requestFocus()
         }
         updateControls()
+        if (savedInstanceState != null) restoreFocus(savedInstanceState)
+    }
+
+    // The two layouts share the same controls, but each instance generates new view IDs.
+    private fun toolbar() = listOf(address, go) + List(tools.childCount) { tools.getChildAt(it) }
+
+    private fun restoreFocus(state: Bundle) {
+        val target = toolbar().getOrNull(state.getInt(STATE_FOCUS, -1)) ?: return
+        if (!target.isEnabled || !target.requestFocus()) return
+        if (target !== address) return
+        val length = address.length()
+        address.setSelection(
+            state.getInt(STATE_START, 0).coerceIn(0, length),
+            state.getInt(STATE_END, length).coerceIn(0, length),
+        )
     }
 
     /** Shown instead of an empty area while no page is open: bookmarks and recent visits. */
@@ -321,15 +378,16 @@ internal class TvBrowserActivity : ComponentActivity() {
         }
     }
 
-    private fun openPage(url: String, automatic: Boolean = false) {
+    private fun openPage(url: String, automatic: Boolean = false, stack: Bundle? = null) {
         reopenedWithoutGesture = automatic
+        if (!automatic) restoredPage = null
         currentUrl = url
         val web = page ?: createPage() ?: return
         showStatus(null)
         address.setText(url)
         getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(address.windowToken, 0)
         web.requestFocus()
-        web.loadUrl(url)
+        if (stack == null || runCatching { web.restoreState(stack) }.getOrNull() == null) web.loadUrl(url)
     }
 
     private fun createPage(): WebView? {
@@ -342,6 +400,7 @@ internal class TvBrowserActivity : ComponentActivity() {
         }
         web.apply {
             id = View.generateViewId()
+            isSaveEnabled = false
             isFocusable = true
             isFocusableInTouchMode = true
             nextFocusUpId = address.id
@@ -357,7 +416,7 @@ internal class TvBrowserActivity : ComponentActivity() {
                 }
 
                 override fun onReceivedTitle(view: WebView, title: String?) {
-                    if (page === view) view.url?.let { TvBrowserHistory.retitle(this@TvBrowserActivity, it, title) }
+                    if (page === view && restoredPage == null) view.url?.let { TvBrowserHistory.retitle(this@TvBrowserActivity, it, title) }
                 }
             }
             webViewClient = pageClient()
@@ -433,9 +492,12 @@ internal class TvBrowserActivity : ComponentActivity() {
         override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
             if (page !== view) return
             val visited = url?.let(TvBrowserOptions::webUrl)
-            if (visited != null) {
+            // Recreating a layout must not undo Clear history, re-arm reopening or replace a draft.
+            if (visited != null && visited != restoredPage) {
+                restoredPage = null
+                val editing = address.hasFocus() && address.text.toString() != currentUrl
                 currentUrl = visited
-                if (!address.hasFocus()) address.setText(visited)
+                if (!editing) address.setText(visited)
                 if (!isReload) TvBrowserHistory.record(this@TvBrowserActivity, visited, view.title)
                 TvBrowserHistory.rememberPage(this@TvBrowserActivity, visited)
             }
@@ -676,8 +738,12 @@ internal class TvBrowserActivity : ComponentActivity() {
     }
 
     private fun updateControls() {
-        backButton.isEnabled = page?.canGoBack() == true
-        forwardButton.isEnabled = page?.canGoForward() == true
+        val back = page?.canGoBack() == true
+        val forward = page?.canGoForward() == true
+        // At either end Android would move focus from the disabled arrow to the address field.
+        if ((!back && backButton.hasFocus()) || (!forward && forwardButton.hasFocus())) page?.requestFocus()
+        backButton.isEnabled = back
+        forwardButton.isEnabled = forward
         reloadButton.isEnabled = currentUrl != null
         pointerButton.isEnabled = page != null
     }
@@ -734,6 +800,9 @@ internal class TvBrowserActivity : ComponentActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putString(STATE_PAGE, currentUrl)
         outState.putString(STATE_ADDRESS, address.text.toString().take(MAX_DRAFT_LENGTH))
+        outState.putInt(STATE_FOCUS, toolbar().indexOfFirst { it.hasFocus() })
+        outState.putInt(STATE_START, address.selectionStart)
+        outState.putInt(STATE_END, address.selectionEnd)
         super.onSaveInstanceState(outState)
     }
 
@@ -747,6 +816,10 @@ internal class TvBrowserActivity : ComponentActivity() {
 
     override fun onDestroy() {
         prompt?.dismiss()
+        val web = page
+        if (isChangingConfigurations && !isFinishing && web != null) {
+            currentUrl?.let { navigation.capture(web, it) }
+        }
         releasePage()
         super.onDestroy()
     }
@@ -762,7 +835,7 @@ internal class TvBrowserActivity : ComponentActivity() {
         content.removeView(web)
         web.destroy()
         updateControls()
-        showStartPanel()
+        if (rendererGone) showStartPanel()
     }
 
     private fun horizontalBar() = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
@@ -813,6 +886,9 @@ internal class TvBrowserActivity : ComponentActivity() {
         const val RESELECT_DOWNLOAD = "tv.orbit.shield.browser.RESELECT_DOWNLOAD"
         private const val STATE_PAGE = "browser.page"
         private const val STATE_ADDRESS = "browser.address"
+        private const val STATE_FOCUS = "browser.focus"
+        private const val STATE_START = "browser.start"
+        private const val STATE_END = "browser.end"
         private const val MAX_DRAFT_LENGTH = 8192
         private const val START_ITEMS = 8
         private const val BACKGROUND = 0xFF0A0A0A.toInt()

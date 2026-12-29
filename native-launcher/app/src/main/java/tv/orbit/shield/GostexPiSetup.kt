@@ -5,6 +5,11 @@ import android.content.ClipboardManager
 import android.content.Intent
 import androidx.core.net.toUri
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.res.painterResource
 import androidx.compose.runtime.*
@@ -12,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Text
 import androidx.lifecycle.Lifecycle
@@ -43,6 +49,53 @@ private val apiProviders = linkedMapOf(
     "groq" to "Groq", "kimi-coding" to "Kimi Code", "xai" to "xAI", "zai" to "Z.AI",
 )
 
+// Subscription and API credentials can share a Pi storage ID. Keep both names in the removal list.
+private val connections = plans + apiProviders.mapValues { (id, name) ->
+    plans[id]?.let { "$it / $name" } ?: name
+}
+
+private val SetupPage.providers get() = when (this) {
+    SetupPage.LOGIN -> plans
+    SetupPage.KEY -> apiProviders
+    SetupPage.REMOVE -> connections
+    else -> emptyMap()
+}
+
+@Composable
+private fun SignInGuide(page: SetupPage, id: String, focus: FocusRequester, start: () -> Unit, back: () -> Unit) {
+    val key = page == SetupPage.KEY
+    val instructions = when {
+        key -> R.string.pi_key_in_termux
+        id == "openai-codex" -> R.string.pi_codex_phone
+        id == "github-copilot" -> R.string.pi_copilot_phone
+        id == "openai" || id == "google-ai-ultra" -> R.string.pi_browser_return
+        else -> R.string.pi_follow_prompt
+    }
+    Text(page.providers.getValue(id), color = Color.White, fontSize = 16.sp)
+    Text(tr(instructions), color = Color.White, fontSize = 14.sp, lineHeight = 19.sp)
+    // Only public addresses. The one-time code stays in Pi and is never sent to the launcher.
+    val devicePage = when {
+        key -> null
+        id == "openai-codex" -> R.drawable.gostex_agent_codex to "auth.openai.com/codex/device"
+        id == "github-copilot" -> R.drawable.gostex_agent_copilot to "github.com/login/device"
+        else -> null
+    }
+    if (devicePage != null) {
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+            Image(painterResource(devicePage.first), null)
+            Text(devicePage.second, color = Color.White, fontSize = 14.sp)
+        }
+    }
+    val note = when {
+        id == "openai-codex" -> tr(R.string.pi_codex_separate)
+        id == "openai" && !key -> tr(R.string.pi_openai_replace)
+        else -> tr(R.string.pi_replace_connection, id)
+    }
+    Text(note, color = Color(0xFFCCFF00), fontSize = 14.sp, lineHeight = 19.sp)
+    SettingRow(tr(R.string.pi_continue_termux), modifier = Modifier.focusRequester(focus), onClick = start)
+    SettingRow(tr(R.string.back), onClick = back)
+}
+
 internal fun MainActivity.openTermux(): Boolean {
     val launch = packageManager.getLaunchIntentForPackage("com.termux") ?: return false
     return runCatching { startActivity(launch) }.isSuccess
@@ -59,7 +112,7 @@ private fun MainActivity.startPiSetup(page: SetupPage, provider: String): Boolea
             else -> return false
         }
         SetupPage.LOGIN, SetupPage.KEY, SetupPage.REMOVE -> {
-            if (provider !in plans && provider !in apiProviders) return false
+            if (provider !in page.providers) return false
             val auth = when (page) {
                 SetupPage.LOGIN -> listOf("login", provider, "--no-browser")
                 SetupPage.KEY -> listOf("login", provider, "--api-key")
@@ -166,9 +219,21 @@ private fun TermuxInstallDialog(activity: MainActivity, onDone: () -> Unit) {
         val first = Modifier.focusRequester(focus)
         Text(tr(R.string.gostex_agent_pi_setup), color = Color.White, fontSize = 18.sp)
         when {
-            downloading || permission -> SettingRow(tr(R.string.cancel),
-                tr(if (permission) R.string.emulator_install_permission else R.string.pi_termux_downloading),
-                first, onClick = ::cancel)
+            downloading || permission -> {
+                val percent = installer.downloadPercent
+                val detail = when {
+                    permission -> tr(R.string.emulator_install_permission)
+                    percent == 100 -> tr(R.string.pi_termux_verifying)
+                    percent >= 0 -> tr(R.string.pi_termux_progress, percent)
+                    else -> tr(R.string.pi_termux_downloading)
+                }
+                SettingRow(tr(R.string.cancel), detail, first, onClick = ::cancel)
+                if (downloading) {
+                    Box(Modifier.fillMaxWidth().height(4.dp).background(Color(0xFF39393B))) {
+                        if (percent > 0) Box(Modifier.fillMaxWidth(percent / 100f).height(4.dp).background(Color(0xFFCCFF00)))
+                    }
+                }
+            }
             installing -> Text(tr(R.string.app_install_confirm), color = Color.White, fontSize = 14.sp)
             else -> {
                 val message = when {
@@ -363,6 +428,10 @@ internal fun GostexPiSetup(
                         if (!activity.openTermux()) status = R.string.gostex_agent_pi_failed
                     }
                 }
+                pending != null && page != SetupPage.REMOVE -> {
+                    val id = requireNotNull(pending)
+                    SignInGuide(page, id, initialFocus, { run(id) }, back)
+                }
                 pending != null -> {
                     val id = requireNotNull(pending)
                     Text(tr(R.string.pi_remove_confirm, id), color = Color.White, fontSize = 14.sp)
@@ -372,16 +441,13 @@ internal fun GostexPiSetup(
                 else -> {
                     val help = if (page == SetupPage.REMOVE) R.string.pi_logout_help else R.string.pi_login_help
                     Text(tr(help), color = Color.White, fontSize = 14.sp, lineHeight = 19.sp)
-                    val providers = when (page) {
-                        SetupPage.LOGIN -> plans
-                        SetupPage.KEY -> apiProviders
-                        else -> plans + apiProviders
-                    }
+                    val providers = page.providers
                     val focus = providerRow ?: providers.keys.first()
                     for ((id, title) in providers) {
                         SettingRow(title, id, if (id == focus) first else Modifier, titleMaxLines = Int.MAX_VALUE) {
                             providerRow = id
-                            if (page == SetupPage.REMOVE) pending = id else run(id)
+                            status = 0
+                            pending = id
                         }
                     }
                 }

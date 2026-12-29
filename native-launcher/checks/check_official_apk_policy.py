@@ -39,7 +39,8 @@ class PackageManager {
   if(inaccessible)error("Cannot inspect package")
   return installed?.takeIf { it.packageName==pkg } ?: throw NameNotFoundException()
  }
- fun getPackageArchiveInfo(path:String,flags:Int):PackageInfo?=null
+ var archive:PackageInfo?=null
+ fun getPackageArchiveInfo(path:String,flags:Int):PackageInfo?=archive
 }
 '''
 checks = r'''package tv.orbit.shield
@@ -47,10 +48,83 @@ import android.content.Context
 import android.content.pm.*
 import java.io.File
 import java.io.RandomAccessFile
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.io.InputStream
+import java.net.URL
+import java.net.URLStreamHandler
+import java.security.MessageDigest
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+import javax.net.ssl.HttpsURLConnection
 import java.util.UUID
 import org.json.JSONObject
 import org.json.JSONArray
 import kotlinx.coroutines.*
+
+private class Reply(val stall:String="", val redirect:String?=null, val body:ByteArray=byteArrayOf(1,2,3)) {
+ val started=CountDownLatch(1)
+ val released=CountDownLatch(1)
+ val earlyDisconnect=CountDownLatch(1)
+ val closing=AtomicInteger()
+ val overlap=AtomicInteger()
+ val closes=AtomicInteger()
+ @Volatile var firstCloseOn:Thread?=null
+ @Volatile var closedOn:Thread?=null
+ fun block(phase:String) {
+  if(stall!=phase)return
+  started.countDown()
+  released.await(5,TimeUnit.SECONDS)
+  throw IOException("blocked $phase")
+ }
+ fun connection(url:URL)=object:HttpsURLConnection(url) {
+  override fun connect()=Unit
+  override fun usingProxy()=false
+  override fun getCipherSuite()="test"
+  override fun getLocalCertificates():Array<java.security.cert.Certificate>?=null
+  override fun getServerCertificates()=emptyArray<java.security.cert.Certificate>()
+  override fun getResponseCode():Int {
+   check(!instanceFollowRedirects)
+   if(stall=="connecting") {
+    started.countDown()
+    check(earlyDisconnect.await(3,TimeUnit.SECONDS))
+    // The first disconnect found no socket. The connection comes up afterwards.
+    connected=true
+   }
+   block("headers")
+   return if(redirect!=null)302 else 200
+  }
+  override fun getHeaderField(key:String):String?=if(key=="Location")redirect else null
+  override fun getInputStream():InputStream {
+   block("stream")
+   return object:ByteArrayInputStream(body) {
+    override fun read(bytes:ByteArray,offset:Int,length:Int):Int {
+     if(available()==0)block("read")
+     return super.read(bytes,offset,length)
+    }
+   }
+  }
+  override fun disconnect() {
+   if(closing.incrementAndGet()!=1)overlap.incrementAndGet()
+   try {
+    closedOn=Thread.currentThread()
+    if(closes.incrementAndGet()==1)firstCloseOn=Thread.currentThread()
+    if(stall=="connecting" && !connected) {
+     earlyDisconnect.countDown()
+     Thread.sleep(50)
+     return
+    }
+    connected=false
+    released.countDown()
+   } finally {closing.decrementAndGet()}
+  }
+ }
+}
+
 fun main(args:Array<String>)=runBlocking {
  val pkg=OfficialEmulatorApk.VLC_PACKAGE
  val pin=OfficialApkPolicy.sources.getValue(pkg).pin!!
@@ -176,6 +250,78 @@ fun main(args:Array<String>)=runBlocking {
  }
  cancelled.join()
  check(cancelled.isCancelled && !cancelledTarget.exists() && second.exists())
+ val replies=java.util.concurrent.ConcurrentLinkedQueue<Reply>()
+ URL.setURLStreamHandlerFactory { protocol ->
+  if(protocol!="https") null else object:URLStreamHandler() {
+   override fun openConnection(url:URL)=replies.remove().connection(url)
+  }
+ }
+ val ui=Thread.currentThread()
+ val player="com.brouken.player"
+ val late=mutableListOf<String>()
+ suspend fun interrupt(name:String,app:String,vararg chain:Reply) {
+  val target=OfficialEmulatorApk.createAttempt(activity)
+  replies.addAll(chain.toList())
+  val job=async(Dispatchers.IO){ OfficialEmulatorApk.download(activity,app,target) }
+  val blocked=chain.last()
+  try {
+   check(blocked.started.await(3,TimeUnit.SECONDS)) { "Did not reach $name" }
+   job.cancel()
+   if(!blocked.released.await(1,TimeUnit.SECONDS))late.add(name)
+  } finally {
+   blocked.released.countDown()
+   withTimeout(2000){job.cancelAndJoin()}
+  }
+  check(job.isCancelled && replies.isEmpty() && chain.all{it.firstCloseOn!==ui && it.closedOn!==ui && it.overlap.get()==0})
+  check(chain.dropLast(1).all{it.closes.get()==1} && blocked.closes.get()==2)
+  check(!target.exists() && second.readText()=="staged" && unrelated.readText()=="keep")
+ }
+ for(phase in listOf("headers","stream","read")) {
+  interrupt("Termux $phase",termux,Reply(phase))
+  interrupt("metadata $phase",player,Reply(phase))
+ }
+ interrupt("redirect headers",player,Reply(redirect="https://api.github.com/next"),Reply("headers"))
+ interrupt("disconnect before socket opens",termux,Reply("connecting"))
+ check(late.isEmpty()) { "Cancellation did not disconnect: $late" }
+ println("PASS: early disconnect before socket opens followed by serialized final cleanup")
+ println("PASS: blocked headers, stream and body cancelled off UI, redirects and staging cleanup")
+ for((app,location) in listOf(termux to "https://github.com/file",player to "https://example.org/file")) {
+  val reply=Reply(redirect=location)
+  replies.add(reply)
+  val target=OfficialEmulatorApk.createAttempt(activity)
+  val error=runCatching { OfficialEmulatorApk.download(activity,app,target) }.exceptionOrNull()
+  check(error is IllegalArgumentException && !target.exists() && replies.isEmpty())
+  check(reply.closes.get()==1 && reply.closedOn!==ui)
+ }
+ println("PASS: direct Termux redirects and unapproved GitHub redirect targets remain rejected")
+ // A retry must use fresh connections and persist exactly the bytes reported to the UI.
+ val apk=ByteArrayOutputStream().apply {
+  ZipOutputStream(this).use { zip ->
+   zip.putNextEntry(ZipEntry("classes.dex"))
+   zip.write(kotlin.random.Random(1).nextBytes(90000))
+  }
+ }.toByteArray()
+ val sha=MessageDigest.getInstance("SHA-256").digest(apk).joinToString(""){"%02x".format(it)}
+ val(repo,name)=latest.getValue(player)
+ val metadata=release(asset(repo,"v1",name,apk.size.toLong(),sha),tag="v1",pre=false).toByteArray()
+ interrupt("asset read after redirect",player,Reply(body=metadata),
+  Reply(redirect="https://release-assets.githubusercontent.com/retry"),Reply("read"))
+ check(late.isEmpty())
+ val retry=listOf(Reply(body=metadata),Reply(redirect="https://release-assets.githubusercontent.com/retry"),Reply(body=apk))
+ replies.addAll(retry)
+ activity.packageManager.archive=PackageInfo(player)
+ val fresh=OfficialEmulatorApk.createAttempt(activity)
+ val progress=mutableListOf<Long>()
+ check(OfficialEmulatorApk.download(activity,player,fresh) { written,total ->
+  check(Thread.currentThread()!==ui && written==fresh.length() && total==apk.size.toLong())
+  check(written>(progress.lastOrNull()?:0L))
+  progress.add(written)
+ }==fresh)
+ check(progress.size>=3 && progress.last()==apk.size.toLong() && fresh.readBytes().contentEquals(apk))
+ check(replies.isEmpty() && retry.all{it.closes.get()==1 && it.closedOn!==ui})
+ OfficialEmulatorApk.discard(activity,fresh)
+ check(!fresh.exists() && second.exists())
+ println("PASS: redirected APK cancellation, retry and synchronous progress after each write")
  OfficialEmulatorApk.discard(activity,second)
  check(!second.exists() && unrelated.exists())
  println("PASS: exact pinned player/stable upstream descriptors, URL/tag/size/digest/signer constraints, installed status, scoped staging/restore/stale cleanup and cancellation")

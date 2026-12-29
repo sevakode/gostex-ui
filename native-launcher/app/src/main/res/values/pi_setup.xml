@@ -40,4 +40,15 @@
     <string name="pi_termux_first_launch">Open Termux. Wait for the command prompt, then return to GOSTEX.</string>
     <string name="pi_termux_continue">Continue to setup</string>
     <string name="pi_termux_unavailable">Termux is unavailable. If already installed, check that it is enabled and open it once.</string>
+    <string name="pi_termux_progress">Downloading Termux · %1$d%%</string>
+    <string name="pi_termux_verifying">Verifying the Termux APK…</string>
+    <string name="pi_continue_termux">Continue in Termux</string>
+    <string name="pi_key_in_termux">Enter your API key only at the Pi prompt in Termux. Never send it in chat.</string>
+    <string name="pi_codex_phone">Scan with your phone, then continue in Termux. On your phone, enter the code Pi shows on the TV.</string>
+    <string name="pi_copilot_phone">For GitHub.com, scan with your phone. In Termux leave the domain blank and press Enter. Type the Pi code on your phone. For Enterprise, use the link shown by Pi instead.</string>
+    <string name="pi_browser_return">Open the link shown by Pi. After signing in on your phone, paste the final browser address only into Pi in Termux.</string>
+    <string name="pi_follow_prompt">Follow the steps shown by Pi in Termux. Keep your sign-in code private.</string>
+    <string name="pi_codex_separate">This updates openai-codex in Pi. Your OpenAI API key stays in place.</string>
+    <string name="pi_openai_replace">This replaces the openai connection in Pi, including any API key. Choose ChatGPT · Codex to keep the key.</string>
+    <string name="pi_replace_connection">Signing in replaces any account or key saved for %1$s in Pi.</string>
 </resources>

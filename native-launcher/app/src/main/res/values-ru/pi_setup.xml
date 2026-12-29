@@ -40,4 +40,15 @@
     <string name="pi_termux_first_launch">Откройте Termux. Дождитесь приглашения ввода и вернитесь в GOSTEX.</string>
     <string name="pi_termux_continue">Перейти к настройке</string>
     <string name="pi_termux_unavailable">Termux недоступен. Если он уже установлен, убедитесь, что приложение включено, и откройте его один раз.</string>
+    <string name="pi_termux_progress">Скачиваем Termux · %1$d%%</string>
+    <string name="pi_termux_verifying">Проверяем APK Termux…</string>
+    <string name="pi_continue_termux">Продолжить в Termux</string>
+    <string name="pi_key_in_termux">Введите ключ API только по запросу Pi в Termux. Не отправляйте ключ в чат.</string>
+    <string name="pi_codex_phone">Отсканируйте QR-код телефоном и продолжите в Termux. Введите на телефоне код, который покажет Pi.</string>
+    <string name="pi_copilot_phone">Для GitHub.com отсканируйте QR-код. В Termux оставьте домен пустым и нажмите Enter. Введите код Pi на телефоне. Для Enterprise используйте ссылку из Pi.</string>
+    <string name="pi_browser_return">Откройте на телефоне ссылку из Pi. После входа скопируйте итоговый адрес из браузера и вставьте его только в Pi в Termux.</string>
+    <string name="pi_follow_prompt">Следуйте инструкциям Pi в Termux. Никому не сообщайте код входа.</string>
+    <string name="pi_codex_separate">Обновится подключение openai-codex в Pi. Ключ OpenAI API сохранится.</string>
+    <string name="pi_openai_replace">Это заменит подключение openai в Pi, включая ключ API. Чтобы сохранить ключ, выберите ChatGPT · Codex.</string>
+    <string name="pi_replace_connection">При входе Pi заменит прежний аккаунт или ключ для %1$s.</string>
 </resources>

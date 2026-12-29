@@ -20,6 +20,7 @@ The rows below identify the environment and scenario tested. A result applies to
 
 The following checks used builds outside the 0.33.282 release. The public 282 APK does not include the assistant.
 
+- **Pi setup on rc.20** — On the Android TV API 31 ARM64 emulator, the Termux download reached 24% before the test throttled the network and cancelled. Focus returned to **Install Termux**, a new attempt started at 0%, and the confirmed installation matched the F-Droid digest. Back restored the selected provider in four subscription previews and two API key previews. Both public device sign-in QR codes decoded offline and matched the vectors packaged in the signed APK. No account or live sign-in code was used.
 - **Setup focus on rc.19** — A second clean Android TV API 31 ARM64 run passed 47 navigation, keyboard and locale checks. After the first F-Droid installation, Back returned from Termux to **Continue to setup**. The user could open both sign-in lists. Leaving setup highlighted **Set up Pi and sign in** on both the first and subsequent visits. The installed Termux APK matched the pinned digest. This run stopped before sign-in.
 - **First Pi installation on rc.18** — A clean Android TV API 31 ARM64 emulator at 1280×720 downloaded Termux 0.118.3 directly from F-Droid. Denial, offline retry, download cancellation and declining Android installation returned focus to **Install Termux**. After confirmation, the installed APK matched the F-Droid index. A pointer was required for the first paste. GOSTEX then launched Node.js and Pi 1.12.0 installation. With networking disabled, the SDK check succeeded and both provider lists opened. No account was used.
 - **Upgrade on rc.17 → rc.18** — On offline ARM64 AOSP API 31, an existing GitHub Termux APK stayed byte-identical. The assistant offered command access without offering a replacement APK. After an app restart, the updater removed a simulated abandoned download part while preserving a staged APK filename and unrelated files in the same folder.
@@ -63,10 +64,11 @@ The following checks used builds outside the 0.33.282 release. The public 282 AP
 
 Use a disposable device profile with no Termux plugins. For an existing installation, keep the app and verify that setup skips the installer.
 
-1. In **GOSTEX assistant**, choose **Subscriptions and API keys via Pi**. Press Down for the manual guide and Up for **Install Termux**. Decline Android installation permission, then retry. Cancel the download and confirm the same button regains focus.
+1. In **GOSTEX assistant**, choose **Subscriptions and API keys via Pi**. Press Down for the manual guide and Up for **Install Termux**. Decline Android installation permission, then retry. On a slow connection, wait for a percentage, cancel and immediately start another download. Check that the first attempt cannot change the new percentage or open an installer.
 2. Complete the download and decline the system installer. Verify Termux is still absent. Retry, approve and compare the installed APK with the [F-Droid pin](../app/src/main/java/tv/orbit/shield/OfficialApkPolicy.kt).
 3. Press **Open Termux**, wait for its prompt and press Back. Check focus on **Continue to setup**. The separate command permission needs explicit approval. Follow the [Pi instructions](../tools/pi/README.md) and check installation after each step.
-4. Leave the setup dialog with Back. Verify the assistant highlights **Set up Pi and sign in**. Reopen the wizard and ensure it skips the installer.
+4. Open **Sign in with a subscription**. Select **ChatGPT · Codex** and check the public address under the QR code. Press Back before starting the command. Focus should return to Codex. Repeat for GitHub Copilot. Check that **ChatGPT · OpenAI** explains the effect on an existing key. Check that **Add API key → OpenAI** sends you to Termux for key entry. Keep real accounts and credentials out of this test.
+5. Leave the setup dialog with Back. Verify the assistant highlights **Set up Pi and sign in**. Reopen the wizard and ensure it skips the installer.
 
 ### Checking the assistant with a remote
 

@@ -69,9 +69,12 @@ internal class EmulatorInstall(
 ) {
     private var stagedApk: File? = null
     private var downloadJob: Job? = null
+    private var downloadNotice = ""
     private var pendingPermissionPackage by mutableStateOf<String?>(null)
     private var permissionAbandoned by mutableStateOf(false)
     var downloadingPackage by mutableStateOf<String?>(null)
+        private set
+    var downloadPercent by mutableIntStateOf(-1)
         private set
     var installingPackage by mutableStateOf<String?>(null)
         private set
@@ -117,7 +120,19 @@ internal class EmulatorInstall(
     }
 
     fun cancelDownload(pkg: String) {
-        if (downloadingPackage == pkg) downloadJob?.cancel()
+        if (downloadingPackage != pkg || installingPackage != null) return
+        val job = downloadJob ?: return
+        // DNS or TLS may still be unwinding. Allow a retry with its own staging file immediately.
+        replaceMessage(downloadNotice, "")
+        clearDownload()
+        job.cancel()
+    }
+
+    private fun clearDownload() {
+        downloadJob = null
+        downloadingPackage = null
+        downloadNotice = ""
+        downloadPercent = -1
     }
 
     /** Retain the result slot until Android returns so a late grant cannot resume or replace an attempt. */
@@ -183,22 +198,37 @@ internal class EmulatorInstall(
         })
         showMessage(progress)
         val lifecycle = activity.lifecycle
-        val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_STOP) cancelDownload(pkg) }
         val job = activity.lifecycleScope.launch(start = CoroutineStart.LAZY) {
+            val owner = coroutineContext[Job]
+            val observer = LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_STOP && downloadJob === owner) cancelDownload(pkg)
+            }
             lifecycle.addObserver(observer)
             var attempt: File? = null
             var handedOff = false
             try {
+                // Publish at most one UI change per percent, tied to this attempt's main scope.
+                var lastPercent = -1
+                val progressCallback: ((Long, Long) -> Unit)? = if (!isTermux) null else { written, size ->
+                    val percent = (100L * written / size).toInt()
+                    if (percent != lastPercent) {
+                        lastPercent = percent
+                        launch {
+                            if (downloadJob === owner) downloadPercent = percent
+                        }
+                    }
+                }
                 val file = withContext(Dispatchers.IO) {
                     val target = OfficialEmulatorApk.createAttempt(activity)
                     attempt = target
-                    OfficialEmulatorApk.download(activity, pkg, target)
+                    OfficialEmulatorApk.download(activity, pkg, target, progressCallback)
                 }
                 coroutineContext.ensureActive()
                 val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.torrserve-installer", file)
                 // A download may finish under another window. Never open the installer
                 // while paused, and never delete its file merely because Home resumes us.
                 lifecycle.withResumed {
+                    if (downloadJob !== owner) return@withResumed
                     check(!activity.isFinishing && !activity.isDestroyed && !PortableMaintenance.running)
                     if (isTermux) check(OfficialEmulatorApk.mayInstall(activity, pkg))
                     stagedApk = file
@@ -212,9 +242,10 @@ internal class EmulatorInstall(
                     replaceMessage(progress, activity.getString(R.string.app_install_confirm))
                 }
             } catch (e: CancellationException) {
-                replaceMessage(progress, "")
+                if (downloadJob === owner) replaceMessage(progress, "")
                 throw e
             } catch (_: EmulatorApkIncompatible) {
+                coroutineContext.ensureActive()
                 showMessage(activity.getString(when {
                     isTermux -> R.string.pi_termux_failed
                     isVlc -> R.string.vlc_install_incompatible
@@ -222,21 +253,22 @@ internal class EmulatorInstall(
                     else -> R.string.emulator_install_incompatible
                 }))
             } catch (_: Exception) {
+                coroutineContext.ensureActive()
                 showMessage(failed())
             } finally {
                 lifecycle.removeObserver(observer)
                 if (!handedOff) {
                     OfficialEmulatorApk.discard(activity, attempt)
-                    if (stagedApk == attempt) {
+                    if (attempt != null && stagedApk == attempt) {
                         stagedApk = null
                         installingPackage = null
                     }
                 }
-                downloadJob = null
-                downloadingPackage = null
+                if (downloadJob === owner) clearDownload()
             }
         }
         downloadingPackage = pkg
+        downloadNotice = progress
         downloadJob = job
         job.start()
     }

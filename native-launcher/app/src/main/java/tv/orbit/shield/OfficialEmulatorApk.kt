@@ -4,7 +4,10 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.content.pm.PackageInfo
 import android.os.Build
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.net.URL
 import java.security.MessageDigest
@@ -12,6 +15,8 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.ZipFile
 import javax.net.ssl.HttpsURLConnection
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.coroutines.coroutineContext
 
 internal class EmulatorApkIncompatible : Exception()
@@ -71,41 +76,71 @@ internal object OfficialEmulatorApk {
         catch (_: Exception) { InstallStatus.UNTRUSTED }
     }
 
-    private suspend fun open(url: String, direct: Boolean = false): HttpsURLConnection {
+    /** Each redirect owns a separate cancellation handler, including the metadata request. */
+    private suspend fun <T : Any> request(
+        url: String, direct: Boolean = false, consume: (HttpsURLConnection, CoroutineContext) -> T,
+    ): T = withContext(Dispatchers.IO) {
         var next = url
         repeat(6) {
             coroutineContext.ensureActive()
             require(if (direct) next == OfficialApkPolicy.termuxApk.url else OfficialApkPolicy.allowedUrl(next))
             val connection = URL(next).openConnection() as HttpsURLConnection
-            connection.instanceFollowRedirects = false
-            connection.connectTimeout = 15000; connection.readTimeout = 30000
-            if (!direct) connection.setRequestProperty("Accept", "application/vnd.github+json")
-            connection.setRequestProperty("User-Agent", "GOSTEX")
-            try {
-                val status = connection.responseCode
-                coroutineContext.ensureActive()
-                if (!direct && status in 300..399) {
-                    next = URL(URL(next), connection.getHeaderField("Location") ?: error("Missing redirect")).toString()
-                    connection.disconnect()
-                } else { require(status == 200); return connection }
-            } catch (error: Throwable) { connection.disconnect(); throw error }
+            val result = suspendCancellableCoroutine<T?> { continuation ->
+                val closeLock = Any()
+                var finished = false
+                fun close(finalCleanup: Boolean) {
+                    synchronized(closeLock) {
+                        if (finished) return
+                        // Cancellation can race connection setup and disconnect an unopened socket.
+                        // Always clean up once the request exits. Ignore late cancellation callbacks.
+                        finished = finalCleanup
+                        runCatching { connection.disconnect() }
+                    }
+                }
+                continuation.invokeOnCancellation {
+                    // Job.cancel() may run on the UI thread. Android's disconnect can block.
+                    Dispatchers.IO.dispatch(EmptyCoroutineContext) { close(finalCleanup = false) }
+                }
+                try {
+                    continuation.resumeWith(runCatching {
+                        connection.instanceFollowRedirects = false
+                        connection.connectTimeout = 15000
+                        connection.readTimeout = 30000
+                        if (!direct) connection.setRequestProperty("Accept", "application/vnd.github+json")
+                        connection.setRequestProperty("User-Agent", "GOSTEX")
+                        continuation.context.ensureActive()
+                        val status = connection.responseCode
+                        continuation.context.ensureActive()
+                        if (!direct && status in 300..399) {
+                            next = URL(connection.url, connection.getHeaderField("Location") ?: error("Missing redirect")).toString()
+                            null
+                        } else {
+                            require(status == 200)
+                            consume(connection, continuation.context)
+                        }
+                    })
+                } finally {
+                    close(finalCleanup = true)
+                }
+            }
+            if (result != null) return@withContext result
         }
         error("Too many redirects")
     }
 
     private suspend fun githubArtifact(pkg: String): OfficialApkPolicy.Artifact {
-        val api = open(OfficialApkPolicy.releaseUrl(pkg))
-        val json = try {
+        val json = request(OfficialApkPolicy.releaseUrl(pkg)) { api, scope ->
             api.inputStream.use { input ->
                 val out = java.io.ByteArrayOutputStream(); val buf = ByteArray(8192)
                 while (true) {
-                    coroutineContext.ensureActive()
+                    scope.ensureActive()
                     val n = input.read(buf); if (n < 0) break
+                    scope.ensureActive()
                     require(out.size() + n <= 1024 * 1024); out.write(buf, 0, n)
                 }
                 out.toString("UTF-8")
             }
-        } finally { api.disconnect() }
+        }
         return OfficialApkPolicy.artifact(pkg, json)
     }
 
@@ -117,7 +152,10 @@ internal object OfficialEmulatorApk {
     }
 
     @Suppress("DEPRECATION")
-    suspend fun download(context: Context, pkg: String, target: File = createAttempt(context)): File {
+    suspend fun download(
+        context: Context, pkg: String, target: File = createAttempt(context),
+        onProgress: ((Long, Long) -> Unit)? = null,
+    ): File {
         require(owned(context, target) && target.absolutePath in attempts && target.isFile && target.length() == 0L)
         try {
             coroutineContext.ensureActive()
@@ -125,19 +163,21 @@ internal object OfficialEmulatorApk {
             val pinned = OfficialApkPolicy.pinFor(pkg)
             val direct = pkg == OfficialApkPolicy.TERMUX_PACKAGE
             val asset = if (direct) OfficialApkPolicy.termuxApk else githubArtifact(pkg)
-            val conn = open(asset.url, direct)
-            try {
+            return request(asset.url, direct) { conn, scope ->
                 val hash = MessageDigest.getInstance("SHA-256"); var total = 0L
                 conn.inputStream.use { input -> target.outputStream().use { output ->
                     val buf = ByteArray(32 * 1024)
                     while (true) {
-                        coroutineContext.ensureActive()
+                        scope.ensureActive()
                         val n = input.read(buf); if (n < 0) break
+                        scope.ensureActive()
                         total += n; require(total <= asset.bytes && total <= OfficialApkPolicy.MAX_BYTES)
                         hash.update(buf, 0, n); output.write(buf, 0, n)
+                        scope.ensureActive()
+                        onProgress?.invoke(total, asset.bytes)
                     }
                 } }
-                coroutineContext.ensureActive()
+                scope.ensureActive()
                 require(total == asset.bytes && hash.digest().joinToString("") { "%02x".format(it) } == asset.sha256)
                 val info = context.packageManager.getPackageArchiveInfo(target.path, if (pinned != null) PackageManager.GET_SIGNING_CERTIFICATES else 0) ?: error("Invalid APK")
                 require(info.packageName == pkg)
@@ -151,9 +191,9 @@ internal object OfficialEmulatorApk {
                         .mapNotNull { it.split('/').getOrNull(1) }.toSet()
                 }
                 if (abis.isNotEmpty() && Build.SUPPORTED_ABIS.none { it in abis }) throw EmulatorApkIncompatible()
-                coroutineContext.ensureActive()
-                return target
-            } finally { conn.disconnect() }
+                scope.ensureActive()
+                target
+            }
         } catch (error: Throwable) { runCatching { discard(context, target) }; throw error }
     }
 }

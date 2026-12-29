@@ -32,13 +32,13 @@ internal fun linkedTorrentMovieCount(movies: List<SavedMovie>, hash: String, bac
     return movies.count { movie -> movie.sources.any { it.uri.equals(target, ignoreCase = true) } }
 }
 
-/** Known torrent identities already present in media, including self-contained magnets. */
+/** The active catalog includes standalone magnets and references bound to this engine. */
 internal fun linkedTorrentHashes(movies: List<SavedMovie>, backend: TorrBackend = TorrBackend.EXTERNAL): Set<String> = movies.asSequence()
     .flatMap { it.sources.asSequence() }
     .mapNotNull { source ->
         val direct = MovieTorrentRef.parse(source.uri)
         if (direct != null) direct.hash.takeIf { direct.backend == backend }
-        else if (backend == TorrBackend.EXTERNAL) magnetHash(source.uri) else null
+        else magnetHash(source.uri)
     }
     .toSet()
 

@@ -7,11 +7,21 @@ src = ROOT / 'native-launcher/app/src/main/java/tv/orbit/shield'
 model = (src / 'MovieLibraryStore.kt').read_text()
 model = model[model.index('internal data class MovieSource('):model.index('/** User collection')]
 logic = (src / 'MovieTorrentLinks.kt').read_text()
+activity = (src / 'MovieLibraryActivity.kt').read_text()
+resolver = activity[activity.index('    private fun torrentBackend('):activity.index('    private suspend fun loadTorrentEntry(')]
+for handler in ('saveTorrentOffline', 'prepareTorrent'):
+    before_load = activity.split(f'private fun {handler}(', 1)[1].split('loadTorrentEntry(uri, address, backend)', 1)[0]
+    assert 'val backend = torrentBackend(address)' in before_load.split('lifecycleScope.launch', 1)[0]
 cover_model = (src / 'ManagedCoverModel.kt').read_text()
 cover_model = cover_model[cover_model.index('internal data class ManagedCover('):cover_model.index('internal data class CoverUpdate(')]
 artwork = (src / 'MediaTorrentArtwork.kt').read_text().replace('package tv.orbit.shield', '')
 checks = '''
 internal enum class TorrBackend { EXTERNAL, BUNDLED }
+private object TorrDownloadBackendOptions { fun read(owner: Library) = owner.selected }
+private class Library(val selected: TorrBackend) {
+''' + resolver + '''
+    fun route(uri: String) = torrentBackend(MovieTorrentRef.parse(uri))
+}
 
 fun main() {
     val hash = "a".repeat(40)
@@ -41,8 +51,19 @@ fun main() {
         MovieSource("base32", "magnet:?xt=urn:btih:${"A".repeat(32)}"),
         MovieSource("multiple", "magnet:?xt=urn:btih:bad&xt=urn:btih:${"d".repeat(40)}"),
         MovieSource("invalid", "magnet:?xt=urn:btih:bad"))))
-    check(linkedTorrentHashes(independent) == setOf("c".repeat(40), "0".repeat(40), "d".repeat(40)))
-    check(linkedTorrentHashes(independent, TorrBackend.BUNDLED).isEmpty())
+    val standalone = setOf("c".repeat(40), "0".repeat(40), "d".repeat(40))
+    for (selected in TorrBackend.entries) {
+        val library = Library(selected)
+        check(library.route(direct.uri) == TorrBackend.EXTERNAL)
+        check(library.route(bundled.uri) == TorrBackend.BUNDLED)
+        for (uri in listOf(magnet.uri, "content://documents/video.torrent", "https://example.org/video.torrent"))
+            check(library.route(uri) == selected)
+        check(linkedTorrentHashes(independent, selected) == standalone)
+        check(linkedTorrentMovieCount(independent, "c".repeat(40), selected) == 0)
+        val pinned = if (selected == TorrBackend.BUNDLED) setOf(hash) else setOf(hash, "b".repeat(40))
+        check(linkedTorrentHashes(movies + independent, selected) == pinned + standalone)
+    }
+    check(linkedTorrentHashes(listOf(movies.first()), TorrBackend.BUNDLED).isEmpty())
     check(linkedTorrentHashes(emptyList()).isEmpty())
     check(linkedTorrentMovieCount(movies, hash) == 2)
     check(linkedTorrentMovieCount(movies, hash, TorrBackend.BUNDLED) == 1)

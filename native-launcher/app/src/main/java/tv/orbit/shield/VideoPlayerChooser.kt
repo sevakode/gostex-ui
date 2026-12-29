@@ -202,6 +202,13 @@ internal class VideoPlayerChooser(private val activity: ComponentActivity, priva
             android.widget.Toast.makeText(activity, R.string.movies_next_not_ordered, android.widget.Toast.LENGTH_LONG).show()
         }
         val intent = Intent(req.intent).setComponent(if (canOpenDirectly) directVlc else player.component)
+        val source = intent.data
+        // VLC checks for the presence of this key. Even false would override the user's VLC settings.
+        if (canOpenDirectly && isGostexVlc(player.component.packageName) && source != null &&
+            TorrPlaybackPreferences.softwareWhileDownloading(activity) && TorrGrowingVideo.metadata(source) != null &&
+            !TorrGrowingVideo.playbackSourceComplete(activity, source)) {
+            intent.putExtra("disable_hardware", true)
+        }
         if (isVlc(player.component.packageName) && key != null) {
             if (position > 0 || wasFinished || req.fromStart) intent.putExtra("position", position)
             if (req.fromStart || wasFinished) intent.putExtra("from_start", true)

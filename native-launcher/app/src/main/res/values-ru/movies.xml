@@ -134,6 +134,9 @@
     <string name="movies_last_played_file">Последняя серия: %1$s</string>
     <string name="movies_auto_next">Автоматически включать следующую серию в VLC</string>
     <string name="movies_restart_near_end">Начинать почти досмотренное заново</string>
+    <string name="movies_download_decoder">Программное декодирование в VLC · GOSTEX</string>
+    <string name="movies_download_decoder_off">Выкл. · Включите, если кадр замирает при загрузке.</string>
+    <string name="movies_download_decoder_on">Вкл. · Только при загрузке. 4К может тормозить.</string>
     <string name="movies_next_not_ordered">Автопереход недоступен для состава или порядка файлов этой раздачи.</string>
     <string name="movies_bundled_folder">Выберите папку, чтобы смотреть видео во время загрузки.</string>
 </resources>

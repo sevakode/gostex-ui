@@ -927,6 +927,10 @@ class MovieLibraryActivity : ComponentActivity() {
             }.show()
     }
 
+    // A saved server reference owns its engine. Resolve standalone links and files once per request.
+    private fun torrentBackend(address: MovieTorrentRef?): TorrBackend =
+        address?.backend ?: TorrDownloadBackendOptions.read(this)
+
     private suspend fun loadTorrentEntry(uri: Uri, address: MovieTorrentRef?, backend: TorrBackend): TorrCatalogEntry =
         withDownloadTorrServer(this@MovieLibraryActivity, backend) { port, authorize ->
             val added = when {
@@ -956,7 +960,7 @@ class MovieLibraryActivity : ComponentActivity() {
         if (!TorrPrefetch.destinationAvailable(this)) { toast(R.string.offline_save_folder); return }
         val uri = Uri.parse(source.uri)
         val address = MovieTorrentRef.parse(source.uri)
-        val backend = address?.backend ?: TorrBackend.EXTERNAL
+        val backend = torrentBackend(address)
         val generation = ++requestGeneration
         busy = true; progressMessage = getString(R.string.offline_save_preparing); error = ""
         fun stillSelected() = generation == requestGeneration && !isFinishing && !isDestroyed && selected?.id == movieId
@@ -1038,7 +1042,7 @@ class MovieLibraryActivity : ComponentActivity() {
     private fun prepareTorrent(uri: Uri, episode: MovieEpisode?, choosePlayer: Boolean, filenameHint: String?, afterFileId: Int? = null, preferredPackage: String? = null, step: Int = 1, exactFileId: Int? = null, exactJobId: String? = null) {
         if (busy) return
         val address = MovieTorrentRef.parse(uri.toString())
-        val backend = address?.backend ?: TorrBackend.EXTERNAL
+        val backend = torrentBackend(address)
         val requestedMovieId = selected?.id
         val generation = ++requestGeneration
         busy = true; progressMessage = getString(R.string.movies_torrent_preparing); error = ""

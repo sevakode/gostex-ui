@@ -30,6 +30,8 @@ assert 'onPlayerCompleted = req.onCompleted.takeIf { playerCanReportEpisodeEnd(p
 start = chooser.index('private fun isGostexVlc(')
 end = chooser.index('private val tvFrameworkStubPackages', start)
 policy = chooser[start:end]
+start = chooser.index('        val source = intent.data', chooser.index('private fun launch('))
+decoder = chooser[start:chooser.index('        if (isVlc(', start)]
 
 # Run the actual Downloads navigation code with a synthetic player and dialogs.
 # The next episode can enter the queue while VLC still owns its direct HTTP stream.
@@ -48,6 +50,23 @@ private object Uri { fun parse(value: String) = value }
 private class Intent(action: String) {
     companion object { const val ACTION_VIEW = "view" }
     fun setDataAndType(url: String, type: String) = this
+    var data: String? = null
+    val extras = mutableMapOf<String, Boolean>()
+    fun putExtra(key: String, value: Boolean) { extras[key] = value }
+}
+private object TorrPlaybackPreferences { fun softwareWhileDownloading(enabled: Boolean) = enabled }
+private object TorrGrowingVideo {
+    fun metadata(source: String) = source.takeIf { it == "active" || it == "complete" }
+    fun playbackSourceComplete(activity: Boolean, source: String) = source == "complete"
+}
+private fun checkDecoder(packageName: String, uri: String?, activity: Boolean, canOpenDirectly: Boolean) {
+    val player = object { val component = object { val packageName = packageName } }
+    val intent = Intent(Intent.ACTION_VIEW).apply { data = uri }
+''' + decoder + r'''
+    val override = activity && canOpenDirectly && uri == "active" &&
+        packageName in setOf("tv.gostex.vlc", "tv.gostex.vlc.debug")
+    // A false extra is different from an absent extra in VLC.
+    check(intent.extras == if (override) mapOf("disable_hardware" to true) else emptyMap<String, Boolean>())
 }
 private class Dialog(val preload: Boolean, val open: () -> Unit, val dismiss: () -> Unit)
 private object TorrPreparationDialog {
@@ -122,6 +141,10 @@ fun main() {
     val hash = "ab".repeat(20)
     val stream = "http://127.0.0.1:8090/stream?link=$hash&index=7&play=1"
     val local = "content://tv.orbit.shield.growing-video/synthetic-grant"
+    for (pkg in listOf(patched, debug, stock, other))
+        for (uri in listOf("active", "complete", "content://documents/movie", stream, local, null))
+            for (enabled in listOf(false, true))
+                for (direct in listOf(false, true)) checkDecoder(pkg, uri, enabled, direct)
     check(localTorrentStreamIdentity(stream) == (hash to 7))
     check(localTorrentStreamIdentity(local) == null)
 

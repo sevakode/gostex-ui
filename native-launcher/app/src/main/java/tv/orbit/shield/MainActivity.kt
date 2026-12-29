@@ -2507,6 +2507,7 @@ private fun settingsTitle(section: String): Int = when {
                 TorrAutoPlaySetting(Modifier.focusRequester(initialFocus))
                 TorrAutoNextSetting()
                 VideoRestartNearEndSetting()
+                VideoDownloadDecoderSetting()
             } else if (section == "libraryGroup") {
                 SettingsLibraryGroupRows(activity, ::rowFocus, onSection)
             } else if (section == "localeGroup") {

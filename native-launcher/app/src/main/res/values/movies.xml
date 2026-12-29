@@ -134,6 +134,9 @@
     <string name="movies_last_played_file">Last played: %1$s</string>
     <string name="movies_auto_next">Play next episode automatically in VLC</string>
     <string name="movies_restart_near_end">Restart nearly finished videos</string>
+    <string name="movies_download_decoder">Software decoding in VLC · GOSTEX</string>
+    <string name="movies_download_decoder_off">Off · Try this if video freezes during a download.</string>
+    <string name="movies_download_decoder_on">On · Only while downloading. 4K may stutter.</string>
     <string name="movies_next_not_ordered">Autoplay is unavailable for this torrent’s file list or episode order.</string>
     <string name="movies_bundled_folder">Choose a folder to watch this video while it downloads.</string>
 </resources>

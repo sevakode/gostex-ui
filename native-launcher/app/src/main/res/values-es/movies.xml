@@ -134,6 +134,9 @@
     <string name="movies_last_played_file">Último episodio: %1$s</string>
     <string name="movies_auto_next">Reproducir el siguiente episodio automáticamente en VLC</string>
     <string name="movies_restart_near_end">Reiniciar vídeos casi terminados</string>
+    <string name="movies_download_decoder">Decodificación por software en VLC · GOSTEX</string>
+    <string name="movies_download_decoder_off">No · Prueba si se congela el vídeo al descargar.</string>
+    <string name="movies_download_decoder_on">Sí · Solo al descargar. El vídeo 4K puede sufrir cortes.</string>
     <string name="movies_next_not_ordered">La reproducción automática no está disponible para los archivos o el orden de este torrent.</string>
     <string name="movies_bundled_folder">Elige una carpeta para ver este vídeo mientras se descarga.</string>
 </resources>

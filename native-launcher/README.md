@@ -27,6 +27,10 @@ Open **Downloads** in the top bar. If the shortcut is hidden, enable **Settings 
 - **Torrent** — In **Settings → System → Services and app installers → Torrent engine for downloads**, choose **Built into GOSTEX** to use the bundled TorrServer (MatriX.151-gostex.1 in the 0.33.282 ARM64 release). **External TorrServe** is the initial selection and requires a separate app and server. The server status in **Services and app installers** checks only the external server. Builds without the bundled engine can omit the selector. Return to **Downloads** and choose **Add torrent file**. For a magnet, choose **Add via magnet link**, paste the link and select **Add magnet**. Select the files and destination. Existing jobs keep their original engine.
 - **Playback and transfer controls** — Press **OK** on an active torrent video to watch the file being downloaded. If playback catches up with the download, the player may have to wait for more data. On a paused video, **OK** opens the preparation dialog and leaves the transfer paused. Move right to **Pause** or **Resume** to control the transfer. Manual pauses persist even when **Continue downloads when GOSTEX opens** is enabled. If folder access expires, reconnect the drive and restore access before resuming.
 
+In **0.33.282-rc.14**, **Play** and **Save for offline** in Media use the selected torrent engine for standalone magnets and torrent files. A source linked from a server keeps its original engine. Open an episode’s download row to play that exact copy.
+
+If the picture stays frozen after a download resumes in **VLC · GOSTEX**, try **Settings → Media & library → Video playback → Software decoding in VLC · GOSTEX** in rc.14. Close the player and reopen the unfinished episode. This option applies at launch and is off by default. Finished files and other players keep their usual decoding settings. Turn it off again if high-resolution video stutters.
+
 Playback and picture-in-picture depend on Android and the chosen player. The optional Grafana screensaver needs access to the configured server.
 
 ## Updating and restoring

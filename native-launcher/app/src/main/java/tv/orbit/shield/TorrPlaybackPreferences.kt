@@ -12,10 +12,12 @@ internal object TorrPlaybackPreferences {
     const val AUTO_KEY = "movies.torrent.autoPlay"
     const val NEXT_KEY = "movies.torrent.autoNext"
     const val RESTART_NEAR_END_KEY = "movies.video.restartNearEnd"
+    const val SOFTWARE_DECODING_KEY = "movies.video.softwareWhileDownloading"
     private fun prefs(context: Context) = context.getSharedPreferences("orbit", Context.MODE_PRIVATE)
     fun autoPlay(context: Context) = prefs(context).readBooleanOrDefault(AUTO_KEY, true)
     fun autoNext(context: Context) = prefs(context).readBooleanOrDefault(NEXT_KEY, true)
     fun restartNearEnd(context: Context) = prefs(context).readBooleanOrDefault(RESTART_NEAR_END_KEY, true)
+    fun softwareWhileDownloading(context: Context) = prefs(context).readBooleanOrDefault(SOFTWARE_DECODING_KEY, false)
     private fun fileKey(series: String, hash: String): String? {
         if (series.isBlank() || series.length > 256 || !hash.matches(Regex("(?i)[0-9a-f]{40}"))) return null
         return "movies.torrent.lastFile:$series:${hash.lowercase(Locale.ROOT)}"
@@ -29,6 +31,27 @@ internal object TorrPlaybackPreferences {
         val path = runCatching { prefs(context).getString(key, null) }.getOrNull() ?: return null
         return lastTorrentFileIndex(paths, path)
     }
+}
+
+@Composable internal fun VideoDownloadDecoderSetting() {
+    val context = LocalContext.current
+    val prefs = remember(context) { context.getSharedPreferences("orbit", Context.MODE_PRIVATE) }
+    val key = TorrPlaybackPreferences.SOFTWARE_DECODING_KEY
+    var enabled by remember(context) { mutableStateOf(TorrPlaybackPreferences.softwareWhileDownloading(context)) }
+    DisposableEffect(prefs) {
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, changed ->
+            if (changed == null || changed == key) enabled = TorrPlaybackPreferences.softwareWhileDownloading(context)
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        enabled = TorrPlaybackPreferences.softwareWhileDownloading(context)
+        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    SettingRow(
+        tr(R.string.movies_download_decoder),
+        tr(if (enabled) R.string.movies_download_decoder_on else R.string.movies_download_decoder_off),
+        isSelected = enabled, trailing = if (enabled) "✓" else "—",
+        onClick = { prefs.edit().putBoolean(key, !enabled).apply() },
+    )
 }
 
 @Composable internal fun VideoRestartNearEndSetting() {

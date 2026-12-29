@@ -16,6 +16,7 @@ import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Text
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.withResumed
 import tv.orbit.shield.GostexPiTermux.BIN
 import tv.orbit.shield.GostexPiTermux.CLI
 import tv.orbit.shield.GostexPiTermux.HOME
@@ -42,7 +43,7 @@ private val apiProviders = linkedMapOf(
     "groq" to "Groq", "kimi-coding" to "Kimi Code", "xai" to "xAI", "zai" to "Z.AI",
 )
 
-private fun MainActivity.openTermux(): Boolean {
+internal fun MainActivity.openTermux(): Boolean {
     val launch = packageManager.getLaunchIntentForPackage("com.termux") ?: return false
     return runCatching { startActivity(launch) }.isSuccess
 }
@@ -130,6 +131,83 @@ private fun AccessStep(activity: MainActivity, focus: FocusRequester, onReady: (
 }
 
 @Composable
+private fun TermuxInstallDialog(activity: MainActivity, onDone: () -> Unit) {
+    val pkg = OfficialApkPolicy.TERMUX_PACKAGE
+    val installer = activity.emulatorInstall
+    val downloading = installer.downloadingPackage == pkg
+    val permission = installer.permissionPackage == pkg
+    val installing = installer.installingPackage == pkg
+    val returning = installer.returnFocusPackage == pkg
+    var resumed by remember { mutableIntStateOf(0) }
+    var attempted by remember { mutableStateOf(false) }
+    var guideFailed by remember { mutableStateOf(false) }
+    DisposableEffect(activity) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) resumed++
+        }
+        activity.lifecycle.addObserver(observer)
+        onDispose { activity.lifecycle.removeObserver(observer) }
+    }
+    // A missing RUN_COMMAND service does not mean that no Termux package is installed.
+    val missing = remember(activity, resumed, installer.revision) {
+        OfficialEmulatorApk.installStatus(activity, pkg) == OfficialEmulatorApk.InstallStatus.MISSING
+    }
+    fun cancel() {
+        attempted = false
+        installer.cancelDownload(pkg)
+        installer.abandonPermission(pkg)
+    }
+    fun close() {
+        cancel()
+        onDone()
+    }
+    AgentDialog(::close) {
+        val focus = remember { FocusRequester() }
+        val first = Modifier.focusRequester(focus)
+        Text(tr(R.string.gostex_agent_pi_setup), color = Color.White, fontSize = 18.sp)
+        when {
+            downloading || permission -> SettingRow(tr(R.string.cancel),
+                tr(if (permission) R.string.emulator_install_permission else R.string.pi_termux_downloading),
+                first, onClick = ::cancel)
+            installing -> Text(tr(R.string.app_install_confirm), color = Color.White, fontSize = 14.sp)
+            else -> {
+                val message = when {
+                    !missing -> R.string.pi_termux_unavailable
+                    attempted || returning -> R.string.pi_termux_failed
+                    else -> 0
+                }
+                if (message != 0) Text(tr(message), color = Color(0xFFCCFF00), fontSize = 14.sp)
+                if (missing) SettingRow(tr(R.string.pi_termux_installer), tr(R.string.pi_termux_source), first) {
+                    guideFailed = false
+                    if (OfficialEmulatorApk.installStatus(activity, pkg) == OfficialEmulatorApk.InstallStatus.MISSING) {
+                        attempted = true
+                        installer.download(pkg)
+                    } else resumed++
+                }
+                Text(tr(R.string.gostex_agent_pi_missing), color = Color.White, fontSize = 14.sp, lineHeight = 19.sp)
+                Image(painterResource(R.drawable.gostex_agent_termux), tr(R.string.pi_get),
+                    Modifier.align(Alignment.CenterHorizontally))
+                if (guideFailed) Text(tr(R.string.pi_guide_failed), color = Color(0xFFCCFF00), fontSize = 14.sp)
+                Text(TERMUX_GUIDE.removePrefix("https://"), color = Color(0xFFCCFF00), fontSize = 14.sp)
+                SettingRow(tr(R.string.pi_get), modifier = if (missing) Modifier else first) {
+                    guideFailed = runCatching { activity.startActivity(Intent(Intent.ACTION_VIEW, TERMUX_GUIDE.toUri())) }.isFailure
+                }
+            }
+        }
+        SettingRow(tr(R.string.close), modifier = if (installing) first else Modifier, onClick = ::close)
+        LaunchedEffect(missing, installing, returning, downloading, permission) {
+            withFrameNanos { }
+            activity.lifecycle.withResumed {
+                if (focus.requestFocus() && returning && missing) {
+                    attempted = true
+                    installer.clearReturnFocus(pkg)
+                }
+            }
+        }
+    }
+}
+
+@Composable
 internal fun GostexPiSetup(
     activity: MainActivity,
     installed: Boolean,
@@ -138,6 +216,10 @@ internal fun GostexPiSetup(
     onChooseModel: () -> Unit,
     onDone: () -> Unit,
 ) {
+    if (!installed) {
+        TermuxInstallDialog(activity, onDone)
+        return
+    }
     var page by remember { mutableStateOf(SetupPage.MAIN) }
     var mainRow by remember { mutableStateOf(if (preferLogin) SetupPage.LOGIN else SetupPage.INSTALL) }
     var installRow by remember { mutableIntStateOf(R.string.pi_access) }
@@ -179,7 +261,7 @@ internal fun GostexPiSetup(
             else -> onDone()
         }
     }
-    if (inspecting && installed) {
+    if (inspecting) {
         DisposableEffect(activity) {
             val observer = LifecycleEventObserver { _, event ->
                 if (event == Lifecycle.Event.ON_STOP) inspecting = false
@@ -208,23 +290,13 @@ internal fun GostexPiSetup(
             }
         }
     }
-    key(page, pending, sent, installed, inspecting) {
+    key(page, pending, sent, inspecting) {
         AgentDialog(back) {
             val initialFocus = remember { FocusRequester() }
             val first = Modifier.focusRequester(initialFocus)
             Text(tr(page.title), color = Color.White, fontSize = 18.sp)
             if (status != 0) Text(tr(status), color = Color(0xFFCCFF00), fontSize = 14.sp)
             when {
-                !installed -> {
-                    Image(painterResource(R.drawable.gostex_agent_termux), tr(R.string.pi_get),
-                        Modifier.align(Alignment.CenterHorizontally))
-                    Text(tr(R.string.gostex_agent_pi_missing), color = Color.White, fontSize = 14.sp, lineHeight = 20.sp)
-                    Text(TERMUX_GUIDE.removePrefix("https://"), color = Color(0xFFCCFF00), fontSize = 14.sp)
-                    SettingRow(tr(R.string.pi_get), modifier = first) {
-                        runCatching { activity.startActivity(Intent(Intent.ACTION_VIEW, TERMUX_GUIDE.toUri())) }
-                            .onFailure { status = R.string.pi_guide_failed }
-                    }
-                }
                 inspecting -> {
                     Text(tr(R.string.pi_install_checking), color = Color.White, fontSize = 14.sp)
                     SettingRow(tr(R.string.cancel), modifier = first, onClick = back)
@@ -314,7 +386,7 @@ internal fun GostexPiSetup(
                     }
                 }
             }
-            if (installed && !inspecting && page != SetupPage.MAIN && pending == null) SettingRow(tr(R.string.back), onClick = back)
+            if (!inspecting && page != SetupPage.MAIN && pending == null) SettingRow(tr(R.string.back), onClick = back)
             SettingRow(tr(R.string.close), onClick = onDone)
             LaunchedEffect(Unit) {
                 withFrameNanos { }

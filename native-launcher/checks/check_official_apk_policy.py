@@ -110,6 +110,29 @@ fun main(args:Array<String>)=runBlocking {
  check(OfficialApkPolicy.installedState(pkg,-1,listOf(pin.certificateSha256))==OfficialApkPolicy.InstalledState.UNTRUSTED)
 
  val activity=Context(File(args[0]))
+ val termux=OfficialApkPolicy.TERMUX_PACKAGE
+ val fdroid=OfficialApkPolicy.termuxApk
+ val pinned=OfficialApkPolicy.pinFor(termux)!!
+ check(termux=="com.termux" && OfficialEmulatorApk.supports(termux))
+ check(termux !in OfficialApkPolicy.sources && runCatching { OfficialApkPolicy.releaseUrl(termux) }.isFailure)
+ check(fdroid.url=="https://f-droid.org/repo/com.termux_1002.apk" && fdroid.bytes==113880067L)
+ check(fdroid.sha256=="e6265a57eb5ca363808488e3b01955958bed93bc0c8a0d281849b363b11027ec")
+ check(pinned.tag=="0.118.3" && pinned.versionCode==1002L)
+ check(pinned.certificateSha256=="228fb2cfe90831c1499ec3ccaf61e96e8e1ce70766b9474672ce427334d41c42")
+ check(!OfficialApkPolicy.allowedUrl(fdroid.url)) // no new GitHub redirect target
+ check(OfficialEmulatorApk.mayInstall(activity,termux))
+ for (version in listOf(1000L,1002L,1022L)) {
+  check(OfficialApkPolicy.installedState(termux,version,listOf(pinned.certificateSha256))==OfficialApkPolicy.InstalledState.CURRENT)
+  activity.packageManager.installed=PackageInfo(termux,version,SigningInfo(arrayOf(Signature(byteArrayOf(1,2,3)))))
+  check(!OfficialEmulatorApk.mayInstall(activity,termux))
+  val stage=OfficialEmulatorApk.createAttempt(activity)
+  check(runCatching { OfficialEmulatorApk.download(activity,termux,stage) }.isFailure && !stage.exists())
+ }
+ activity.packageManager.installed=null
+ activity.packageManager.inaccessible=true
+ check(!OfficialEmulatorApk.mayInstall(activity,termux))
+ activity.packageManager.inaccessible=false
+ println("PASS: Pi setup offers the pinned F-Droid APK only when Termux is absent")
  check(OfficialEmulatorApk.installStatus(activity,pkg)==OfficialEmulatorApk.InstallStatus.MISSING)
  activity.packageManager.installed=PackageInfo(pkg,pin.versionCode,SigningInfo(arrayOf(Signature(byteArrayOf(1,2,3)))))
  check(OfficialEmulatorApk.installStatus(activity,pkg)==OfficialEmulatorApk.InstallStatus.UNTRUSTED)

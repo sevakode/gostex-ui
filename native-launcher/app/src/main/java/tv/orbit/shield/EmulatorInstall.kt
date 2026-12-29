@@ -142,7 +142,9 @@ internal class EmulatorInstall(
         if (!OfficialEmulatorApk.supports(pkg) || PortableMaintenance.running) return
         val isPlayer = pkg == "com.brouken.player"
         val isVlc = pkg == OfficialEmulatorApk.VLC_PACKAGE
+        val isTermux = pkg == OfficialApkPolicy.TERMUX_PACKAGE
         fun failed() = activity.getString(when {
+            isTermux -> R.string.pi_termux_failed
             isVlc -> R.string.vlc_install_failed
             isPlayer -> R.string.just_player_failed
             else -> R.string.emulator_install_failed
@@ -150,6 +152,10 @@ internal class EmulatorInstall(
         if (downloadJob != null || pendingPermissionPackage != null || installingPackage != null) {
             val waitingForAndroid = installingPackage != null || permissionAbandoned
             showMessage(activity.getString(if (waitingForAndroid) R.string.app_install_confirm else R.string.app_install_busy))
+            return
+        }
+        if (isTermux && !OfficialEmulatorApk.mayInstall(activity, pkg)) {
+            showMessage(activity.getString(R.string.pi_termux_unavailable))
             return
         }
         if (isVlc) when (OfficialEmulatorApk.installStatus(activity, pkg)) {
@@ -170,6 +176,7 @@ internal class EmulatorInstall(
             return
         }
         val progress = activity.getString(when {
+            isTermux -> R.string.pi_termux_downloading
             isVlc -> R.string.vlc_install_downloading
             isPlayer -> R.string.just_player_downloading
             else -> R.string.emulator_install_downloading
@@ -193,6 +200,7 @@ internal class EmulatorInstall(
                 // while paused, and never delete its file merely because Home resumes us.
                 lifecycle.withResumed {
                     check(!activity.isFinishing && !activity.isDestroyed && !PortableMaintenance.running)
+                    if (isTermux) check(OfficialEmulatorApk.mayInstall(activity, pkg))
                     stagedApk = file
                     installingPackage = pkg
                     lifecycle.removeObserver(observer)
@@ -208,6 +216,7 @@ internal class EmulatorInstall(
                 throw e
             } catch (_: EmulatorApkIncompatible) {
                 showMessage(activity.getString(when {
+                    isTermux -> R.string.pi_termux_failed
                     isVlc -> R.string.vlc_install_incompatible
                     isPlayer -> R.string.just_player_incompatible
                     else -> R.string.emulator_install_incompatible
@@ -240,7 +249,10 @@ internal class EmulatorInstall(
         installingPackage = null
         revision++
         if (pkg != null) returnFocusPackage = pkg
-        if (pkg == OfficialEmulatorApk.VLC_PACKAGE && OfficialEmulatorApk.installStatus(activity, pkg) == OfficialEmulatorApk.InstallStatus.CURRENT) {
+        if (pkg == OfficialApkPolicy.TERMUX_PACKAGE) {
+            val installed = OfficialEmulatorApk.installStatus(activity, pkg) == OfficialEmulatorApk.InstallStatus.CURRENT
+            showMessage(activity.getString(if (installed) R.string.pi_termux_installed else R.string.pi_termux_failed))
+        } else if (pkg == OfficialEmulatorApk.VLC_PACKAGE && OfficialEmulatorApk.installStatus(activity, pkg) == OfficialEmulatorApk.InstallStatus.CURRENT) {
             showMessage(activity.getString(R.string.vlc_install_installed))
         } else if (resultCode != Activity.RESULT_CANCELED && resultCode != Activity.RESULT_OK) {
             showMessage(activity.getString(if (pkg == OfficialEmulatorApk.VLC_PACKAGE) R.string.vlc_install_failed else R.string.emulator_install_failed))

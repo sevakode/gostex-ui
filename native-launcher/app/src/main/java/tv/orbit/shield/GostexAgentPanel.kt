@@ -431,7 +431,18 @@ private fun PiRows(
 private fun PiDialogs(session: AgentSession, installed: Boolean) {
     val context = session.activity
     val route = session.route
-    val dismiss = { session.route = null }
+    val scope = rememberCoroutineScope()
+    val dismiss: () -> Unit = {
+        session.route = null
+        // Installing Termux replaces the originating row while the dialog is
+        // visible. Android cannot restore focus to the removed button.
+        if (route == PiRoute.SETUP) scope.launch {
+            withFrameNanos { }
+            if (session.route == null && !session.busy && session.catalog.isEmpty()) {
+                session.setupFocus.requestFocus()
+            }
+        }
+    }
     if (session.catalog.isNotEmpty()) PiCatalog(session)
     if (route == null) return
     if (route == PiRoute.DISCONNECT) {
@@ -460,7 +471,12 @@ private fun PiDialogs(session: AgentSession, installed: Boolean) {
             }
         }
     }
-    if (installed && !session.termuxPermitted) {
+    // Entering the wizard without Termux is different from opening an existing
+    // installation. Let Android finish first, then let the owner start Termux.
+    var firstLaunch by remember(route) { mutableStateOf(route == PiRoute.SETUP && !installed) }
+    if (installed && firstLaunch) {
+        TermuxFirstLaunch(context, dismiss) { firstLaunch = false }
+    } else if (installed && !session.termuxPermitted) {
         AgentConfirm(R.string.gostex_agent_pi_access, tr(R.string.gostex_agent_pi_permission),
             R.string.gostex_agent_pi_access) {
             if (!it) dismiss() else try {
@@ -481,11 +497,34 @@ private fun PiDialogs(session: AgentSession, installed: Boolean) {
                 if (session.pi?.provider == provider) session.history = emptyList()
             },
             onChooseModel = {
-                dismiss()
+                session.route = null
                 session.fetchCatalog()
             },
             onDone = dismiss,
         )
+    }
+}
+
+@Composable
+private fun TermuxFirstLaunch(activity: MainActivity, dismiss: () -> Unit, proceed: () -> Unit) {
+    var opened by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    AgentDialog(dismiss) {
+        val first = remember { FocusRequester() }
+        val next = remember { FocusRequester() }
+        Text(tr(R.string.pi_termux_installed), color = Color.White, fontSize = 18.sp)
+        AgentNote(tr(if (failed) R.string.pi_termux_unavailable else R.string.pi_termux_first_launch))
+        SettingRow(tr(R.string.pi_terminal), modifier = Modifier.focusRequester(first)) {
+            opened = activity.openTermux()
+            failed = !opened
+        }
+        SettingRow(tr(R.string.pi_termux_continue), modifier = Modifier.focusRequester(next), onClick = proceed)
+        SettingRow(tr(R.string.close), onClick = dismiss)
+        LaunchedEffect(opened) {
+            activity.emulatorInstall.clearReturnFocus(OfficialApkPolicy.TERMUX_PACKAGE)
+            withFrameNanos { }
+            if (opened) next.requestFocus() else first.requestFocus()
+        }
     }
 }
 

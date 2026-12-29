@@ -49,7 +49,7 @@
     <string name="gostex_agent_pi_choose">Pi · choose provider and model</string>
     <string name="gostex_agent_pi_setup">Set up Pi and sign in</string>
     <string name="gostex_agent_pi_guide">Install Pi or manage subscriptions and keys in Termux. Credentials stay in Pi.</string>
-    <string name="gostex_agent_pi_missing">Scan the code for installation instructions. Install Termux on the TV and open it once, then return here to set up Pi.</string>
+    <string name="gostex_agent_pi_missing">Termux is a separate app. Confirm installation in Android. Use the same source for Termux and its plug-ins. Scan the code for the guide.</string>
     <string name="gostex_agent_pi_access">Allow access to Termux</string>
     <string name="gostex_agent_pi_permission">Android will let the entire GOSTEX app run commands in Termux, beyond this Pi setup step. You can revoke the permission in Android settings.</string>
     <string name="gostex_agent_pi_denied">Termux access denied. Enable it in Android app permissions and retry.</string>
@@ -66,7 +66,7 @@
     <string name="gostex_agent_optional">Choose how to connect. You can use GOSTEX without an assistant.</string>
     <string name="gostex_agent_enter">Enter API key</string>
     <string name="gostex_agent_pi_start">Subscriptions and API keys via Pi</string>
-    <string name="gostex_agent_pi_requires">Requires Termux. Open the installation guide to get started.</string>
+    <string name="gostex_agent_pi_requires">Install Termux from F-Droid or open the guide.</string>
     <string name="gostex_agent_pi_ready">For accounts already connected in Pi.</string>
     <string name="gostex_agent_pi_invalid">Cannot read the saved Pi selection. Chat is paused. Choose a Pi model again or reset the Pi selection.</string>
     <string name="gostex_agent_pi_reset">Reset Pi selection</string>

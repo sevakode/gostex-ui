@@ -23,7 +23,7 @@ internal object OfficialEmulatorApk {
     private const val STALE_MS = 24L * 60 * 60 * 1000
     private val attempts = ConcurrentHashMap.newKeySet<String>()
     private val filename = Regex("emulator-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.apk")
-    fun supports(pkg: String) = pkg in OfficialApkPolicy.sources
+    fun supports(pkg: String) = OfficialApkPolicy.supports(pkg)
     private fun directory(context: Context) = File(context.cacheDir, "emulator-install")
     private fun owned(context: Context, file: File): Boolean =
         filename.matches(file.name) && file.canonicalFile.parentFile == directory(context).canonicalFile && file.canonicalFile.name == file.name
@@ -62,28 +62,29 @@ internal object OfficialEmulatorApk {
 
     @Suppress("DEPRECATION")
     fun installStatus(context: Context, pkg: String): InstallStatus {
-        val source = OfficialApkPolicy.sources[pkg] ?: return InstallStatus.UNTRUSTED
+        if (!supports(pkg)) return InstallStatus.UNTRUSTED
+        val pinned = OfficialApkPolicy.pinFor(pkg)
         return try {
-            val info = context.packageManager.getPackageInfo(pkg, if (source.pin != null) PackageManager.GET_SIGNING_CERTIFICATES else 0)
-            InstallStatus.valueOf(OfficialApkPolicy.installedState(pkg, info.longVersionCode, if (source.pin != null) signers(info) else emptyList()).name)
+            val info = context.packageManager.getPackageInfo(pkg, if (pinned != null) PackageManager.GET_SIGNING_CERTIFICATES else 0)
+            InstallStatus.valueOf(OfficialApkPolicy.installedState(pkg, info.longVersionCode, if (pinned != null) signers(info) else emptyList()).name)
         } catch (_: PackageManager.NameNotFoundException) { InstallStatus.MISSING }
         catch (_: Exception) { InstallStatus.UNTRUSTED }
     }
 
-    private suspend fun open(url: String): HttpsURLConnection {
+    private suspend fun open(url: String, direct: Boolean = false): HttpsURLConnection {
         var next = url
         repeat(6) {
             coroutineContext.ensureActive()
-            require(OfficialApkPolicy.allowedUrl(next))
+            require(if (direct) next == OfficialApkPolicy.termuxApk.url else OfficialApkPolicy.allowedUrl(next))
             val connection = URL(next).openConnection() as HttpsURLConnection
             connection.instanceFollowRedirects = false
             connection.connectTimeout = 15000; connection.readTimeout = 30000
-            connection.setRequestProperty("Accept", "application/vnd.github+json")
+            if (!direct) connection.setRequestProperty("Accept", "application/vnd.github+json")
             connection.setRequestProperty("User-Agent", "GOSTEX")
             try {
                 val status = connection.responseCode
                 coroutineContext.ensureActive()
-                if (status in 300..399) {
+                if (!direct && status in 300..399) {
                     next = URL(URL(next), connection.getHeaderField("Location") ?: error("Missing redirect")).toString()
                     connection.disconnect()
                 } else { require(status == 200); return connection }
@@ -91,27 +92,40 @@ internal object OfficialEmulatorApk {
         }
         error("Too many redirects")
     }
+
+    private suspend fun githubArtifact(pkg: String): OfficialApkPolicy.Artifact {
+        val api = open(OfficialApkPolicy.releaseUrl(pkg))
+        val json = try {
+            api.inputStream.use { input ->
+                val out = java.io.ByteArrayOutputStream(); val buf = ByteArray(8192)
+                while (true) {
+                    coroutineContext.ensureActive()
+                    val n = input.read(buf); if (n < 0) break
+                    require(out.size() + n <= 1024 * 1024); out.write(buf, 0, n)
+                }
+                out.toString("UTF-8")
+            }
+        } finally { api.disconnect() }
+        return OfficialApkPolicy.artifact(pkg, json)
+    }
+
+    fun mayInstall(context: Context, pkg: String): Boolean = when {
+        !supports(pkg) -> false
+        pkg == OfficialApkPolicy.TERMUX_PACKAGE -> installStatus(context, pkg) == InstallStatus.MISSING
+        OfficialApkPolicy.pinFor(pkg) != null -> installStatus(context, pkg) != InstallStatus.UNTRUSTED
+        else -> true
+    }
+
     @Suppress("DEPRECATION")
     suspend fun download(context: Context, pkg: String, target: File = createAttempt(context)): File {
         require(owned(context, target) && target.absolutePath in attempts && target.isFile && target.length() == 0L)
         try {
             coroutineContext.ensureActive()
-            val source = OfficialApkPolicy.sources[pkg] ?: error("Unknown source")
-            if (source.pin != null) require(installStatus(context, pkg) != InstallStatus.UNTRUSTED)
-            val api = open(OfficialApkPolicy.releaseUrl(pkg))
-            val json = try {
-                api.inputStream.use { input ->
-                    val out = java.io.ByteArrayOutputStream(); val buf = ByteArray(8192)
-                    while (true) {
-                        coroutineContext.ensureActive()
-                        val n = input.read(buf); if (n < 0) break
-                        require(out.size() + n <= 1024 * 1024); out.write(buf, 0, n)
-                    }
-                    out.toString("UTF-8")
-                }
-            } finally { api.disconnect() }
-            val asset = OfficialApkPolicy.artifact(pkg, json)
-            val conn = open(asset.url)
+            require(mayInstall(context, pkg))
+            val pinned = OfficialApkPolicy.pinFor(pkg)
+            val direct = pkg == OfficialApkPolicy.TERMUX_PACKAGE
+            val asset = if (direct) OfficialApkPolicy.termuxApk else githubArtifact(pkg)
+            val conn = open(asset.url, direct)
             try {
                 val hash = MessageDigest.getInstance("SHA-256"); var total = 0L
                 conn.inputStream.use { input -> target.outputStream().use { output ->
@@ -125,11 +139,11 @@ internal object OfficialEmulatorApk {
                 } }
                 coroutineContext.ensureActive()
                 require(total == asset.bytes && hash.digest().joinToString("") { "%02x".format(it) } == asset.sha256)
-                val info = context.packageManager.getPackageArchiveInfo(target.path, if (source.pin != null) PackageManager.GET_SIGNING_CERTIFICATES else 0) ?: error("Invalid APK")
+                val info = context.packageManager.getPackageArchiveInfo(target.path, if (pinned != null) PackageManager.GET_SIGNING_CERTIFICATES else 0) ?: error("Invalid APK")
                 require(info.packageName == pkg)
-                source.pin?.let { pin ->
+                pinned?.let { pin ->
                     require(info.longVersionCode == pin.versionCode && OfficialApkPolicy.trustedSigners(pin, signers(info)))
-                    require(installStatus(context, pkg) != InstallStatus.UNTRUSTED)
+                    require(mayInstall(context, pkg))
                 }
                 if ((info.applicationInfo?.minSdkVersion ?: Int.MAX_VALUE) > Build.VERSION.SDK_INT) throw EmulatorApkIncompatible()
                 val abis = ZipFile(target).use { zip ->

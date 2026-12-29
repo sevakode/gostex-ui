@@ -7,12 +7,22 @@ import java.util.Locale
 /** Release metadata is untrusted. The player pin is independent of GitHub's latest release. */
 internal object OfficialApkPolicy {
     const val VLC_PACKAGE = "tv.gostex.vlc"
+    const val TERMUX_PACKAGE = "com.termux"
     const val MAX_BYTES = 160L * 1024 * 1024
     data class Pin(val tag: String, val name: String, val bytes: Long, val sha256: String,
                    val certificateSha256: String, val versionCode: Long)
     data class Source(val repo: String, val asset: Regex, val pin: Pin? = null)
     data class Artifact(val url: String, val bytes: Long, val sha256: String)
     enum class InstalledState { MISSING, CURRENT, UPDATE_AVAILABLE, UNTRUSTED }
+    // Pi setup only. Keep F-Droid separate from the GitHub app catalog and
+    // never use this APK to update an existing installation from any channel.
+    val termuxPin = Pin(
+        tag = "0.118.3", name = "com.termux_1002.apk", bytes = 113880067,
+        sha256 = "e6265a57eb5ca363808488e3b01955958bed93bc0c8a0d281849b363b11027ec",
+        certificateSha256 = "228fb2cfe90831c1499ec3ccaf61e96e8e1ce70766b9474672ce427334d41c42",
+        versionCode = 1002
+    )
+    val termuxApk = Artifact("https://f-droid.org/repo/${termuxPin.name}", termuxPin.bytes, termuxPin.sha256)
     private val hosts = setOf("api.github.com", "github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com")
     private val tagPattern = Regex("[A-Za-z0-9._-]{1,80}")
     private val shaPattern = Regex("sha256:[a-fA-F0-9]{64}")
@@ -33,6 +43,9 @@ internal object OfficialApkPolicy {
         uri.scheme == "https" && uri.host?.lowercase(Locale.ROOT) in hosts && uri.rawUserInfo == null &&
             (uri.port == -1 || uri.port == 443) && uri.rawFragment == null
     }.getOrDefault(false)
+
+    fun supports(pkg: String): Boolean = pkg == TERMUX_PACKAGE || pkg in sources
+    fun pinFor(pkg: String): Pin? = if (pkg == TERMUX_PACKAGE) termuxPin else sources[pkg]?.pin
 
     fun releaseUrl(pkg: String): String {
         val source = sources[pkg] ?: error("Unknown source")
@@ -66,11 +79,12 @@ internal object OfficialApkPolicy {
         signers.size == 1 && signers.single().lowercase(Locale.ROOT) == pin.certificateSha256
 
     fun installedState(pkg: String, versionCode: Long?, signers: List<String> = emptyList()): InstalledState {
-        val source = sources[pkg] ?: return InstalledState.UNTRUSTED
+        if (!supports(pkg)) return InstalledState.UNTRUSTED
         if (versionCode == null) return InstalledState.MISSING
         if (versionCode < 0) return InstalledState.UNTRUSTED
-        val pin = source.pin ?: return InstalledState.CURRENT
+        val pin = pinFor(pkg) ?: return InstalledState.CURRENT
         if (!trustedSigners(pin, signers)) return InstalledState.UNTRUSTED
+        if (pkg == TERMUX_PACKAGE) return InstalledState.CURRENT
         return if (versionCode >= pin.versionCode) InstalledState.CURRENT else InstalledState.UPDATE_AVAILABLE
     }
 }

@@ -32,4 +32,12 @@
     <string name="pi_node_missing">No se pudo verificar Node.js 22.19+ y npm. Revisa la instalación en Termux.</string>
     <string name="pi_package_missing">Node.js está listo. No se pudo verificar Pi. Revisa Termux o instala Pi aquí.</string>
     <string name="pi_install_ready">Pi está listo. Inicia sesión, añade una clave API o elige un modelo si ya te conectaste.</string>
+    <string name="pi_termux_installer">Instalar Termux</string>
+    <string name="pi_termux_source">F-Droid · 0.118.3 · 114 MB</string>
+    <string name="pi_termux_downloading">Descargando Termux…</string>
+    <string name="pi_termux_failed">No se instaló Termux. Comprueba la conexión y el permiso de instalación de Android e inténtalo de nuevo.</string>
+    <string name="pi_termux_installed">Termux instalado</string>
+    <string name="pi_termux_first_launch">Abre Termux. Cuando aparezca la línea de comandos, vuelve a GOSTEX.</string>
+    <string name="pi_termux_continue">Continuar con la configuración</string>
+    <string name="pi_termux_unavailable">Termux no está disponible. Si ya está instalado, comprueba que esté habilitado y ábrelo una vez.</string>
 </resources>

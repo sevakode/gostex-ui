@@ -154,8 +154,24 @@ def run(command: list[str]) -> None:
     print(result.stdout, end="")
 
 
+def check_source_build(patch: str) -> None:
+    """Both Gradle projects are configured even for a build using prebuilt AARs."""
+    player = patch_section(patch, "application/vlc-android/build.gradle")
+    jni = patch_section((PATCH_DIR / "gostex-libvlcjni.patch").read_text(), "libvlc/build.gradle")
+    for section, keys in (
+            (player, ("build_host", "build_time", "build_revision")),
+            (jni, ("build_libvlc_revision", "build_vlc_revision"))):
+        added = [line[1:].strip() for line in section.splitlines() if line.startswith("+")]
+        for key in keys:
+            values = [line for line in added if line.startswith(f'resValue "string", "{key}",')]
+            expected = {"build_host": "GOSTEX", "build_time": r"\d{4}-\d{2}-\d{2}"}.get(key, "[0-9a-f]{12}")
+            if len(values) != 1 or not re.fullmatch(f'resValue "string", "{key}", "{expected}"', values[0]):
+                raise ValueError(f"Missing public build metadata for {key}")
+
+
 def main() -> None:
     patch = (PATCH_DIR / "gostex-vlc.patch").read_text()
+    check_source_build(patch)
     policy = extract_policy(patch)
     compiler_classpath = ":".join(map(str, COMPILER))
     stdlib = str(COMPILER[1])

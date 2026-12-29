@@ -12,6 +12,12 @@ If consent was interrupted by Home, process recreation or reboot, another explic
 
 Installed Linux builds stage verified ZIPs and `pending.properties`; the stable `gostex-launch` bootstrap applies them at the next launcher start. It retains the previous image for fallback/rollback. It never replaces a running image during gameplay. Desktop development runs on macOS expose diagnostics/settings but do not pretend to install Linux packages.
 
+## Android TV release rehearsal
+
+Use a fresh, disposable emulator and confirm the running build has a lower code than the signed target. If a candidate is newer than the public channel, its normal response is that no newer version is available. A local test build can use `-Pgostex.androidVersionFile` to point to a separate properties file for this check. Keep the trust key, feed URL, package and signing identity unchanged. Exclude the test APK from distribution and restore the candidate output after the check.
+
+Start offline, add a favorite and change a playback setting. Disable automatic download, reconnect and check manually. Download the verified update. Return once without allowing the source, then grant permission. Check that GOSTEX waits for another OK. Cancel the system dialog and retry using the remote. After accepting, verify the installed APK digest against the target, the launcher as installer, UID continuity and both saved choices. See [tested builds and limitations](compatibility.md#local-candidates).
+
 ## Feed protocol
 
 A UTF-8 properties file has exactly these fields:

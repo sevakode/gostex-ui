@@ -1,0 +1,31 @@
+diff --git a/libvlc/build.gradle b/libvlc/build.gradle
+index d3eb53a..4bf6cc6 100644
+--- a/libvlc/build.gradle
++++ b/libvlc/build.gradle
+@@ -7,24 +7,13 @@ ext {
+     library_version = "$rootProject.ext.libvlcVersion"
+ }
+
+-def libvlc_revision = providers.exec {
+-    commandLine('git', 'rev-parse', '--short', 'HEAD')
+-}.standardOutput.asText.get().trim()
+-
+-def vlcSourceDir = "$projectDir/../vlc"
+-File vlcSourcesFile = file("$vlcSourceDir/NEWS")
+-def vlc_revision = vlcSourcesFile.exists() ? providers.exec {
+-    workingDir(vlcSourceDir)
+-    commandLine('git', 'rev-parse', '--short', 'HEAD')
+-}.standardOutput.asText.get().trim() : 'unknown'
+-
+ android {
+
+     namespace = 'org.videolan'
+
+     defaultConfig {
+-        resValue "string", "build_libvlc_revision", libvlc_revision
+-        resValue "string", "build_vlc_revision", vlc_revision
++        resValue "string", "build_libvlc_revision", "0b8dc65efb20"
++        resValue "string", "build_vlc_revision", "84177b2273ab"
+         tasks.whenTaskAdded { task ->
+             if (task.name.startsWith('merge')) {
+                 task.dependsOn hrtfsCopy

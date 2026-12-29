@@ -3,11 +3,10 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-from kotlin_toolchain import ROOT, JAVA, COMPILER
+from kotlin_toolchain import ROOT, JAVA, COMPILER, jar
 
-json_candidates = list((Path.home() / '.gradle/caches/modules-2/files-2.1/org.json/json').glob('*/*/*.jar'))
-json_candidates += list((ROOT / '.tools/native/gradle-cache/caches/modules-2/files-2.1/org.json/json').glob('*/*/*.jar'))
-jsonjar = next(p for p in json_candidates if not p.name.endswith(('-sources.jar', '-javadoc.jar')))
+# Resolved by :release-runtime:test before the host checks run.
+jsonjar = jar('org.json', 'json', '20180813')
 
 context = r'''package android.content
 import java.io.File

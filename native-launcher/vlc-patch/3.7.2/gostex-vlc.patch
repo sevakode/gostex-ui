@@ -1017,20 +1017,77 @@ index 2e093b6..3e8daf7 100644
          val now = SystemClock.elapsedRealtime()
          val last = lastWaitNotification.get()
 diff --git a/build.gradle b/build.gradle
-index f0add6a..cc962ae 100644
+index f0add6a..8bdc207 100644
 --- a/build.gradle
 +++ b/build.gradle
 @@ -60,10 +60,10 @@ allprojects {
  }
- 
+
  ext {
 -    appId = "org.videolan.vlc"
 -    versionCode = 3070200
 +    appId = "tv.gostex.vlc"
-+    versionCode = 3070240
++    versionCode = 3070250
      vlcMajorVersion = project.hasProperty('forceVlc4') && project.getProperty('forceVlc4') ? 4 : 3
 -    versionName = vlcMajorVersion == 3 ? '3.7.2' : '4.0.0-preview - ' + versionCode
-+    versionName = vlcMajorVersion == 3 ? '3.7.2-gostex.5' : '4.0.0-preview - ' + versionCode
++    versionName = vlcMajorVersion == 3 ? '3.7.2-gostex.6' : '4.0.0-preview - ' + versionCode
      remoteAccessVersion = '0.24.0'
      libvlcVersion = vlcMajorVersion == 3 ? '3.7.7' :'4.0.0-eap29'
      medialibraryVersion = (vlcMajorVersion == 3 ? '0.13.24' : '0.13.22-vlc4')
+diff --git a/application/vlc-android/build.gradle b/application/vlc-android/build.gradle
+index 0b906f0..4a40dd8 100644
+--- a/application/vlc-android/build.gradle
++++ b/application/vlc-android/build.gradle
+@@ -6,10 +6,6 @@ plugins {
+     id 'kotlin-parcelize'
+ }
+
+-def build_revision = providers.exec {
+-    commandLine('git', 'rev-parse', '--short', 'HEAD')
+-}.standardOutput.asText.get().trim()
+-
+ android {
+
+     dataBinding {
+@@ -24,9 +20,9 @@ android {
+
+     defaultConfig {
+
+-        resValue "string", "build_time", buildTime(project)
+-        resValue "string", "build_host", hostName(project)
+-        resValue "string", "build_revision", build_revision
++        resValue "string", "build_time", "2026-12-29"
++        resValue "string", "build_host", "GOSTEX"
++        resValue "string", "build_revision", "e5740f713d99"
+         resValue "string", "changelog", changelog()
+         resValue "string", "dav1d_version", dav1dVersion()
+         resValue 'string', 'tv_provider_authority', "${rootProject.ext.appId}.tv"
+@@ -240,28 +236,6 @@ dependencies {
+ }
+
+
+-static def buildTime(project) {
+-    if (project.hasProperty('forceDeterministic')) {
+-        def code = new ByteArrayOutputStream()
+-        project.exec {
+-            commandLine 'git', 'show', '--no-patch', '--format=%cd' , '--date=format-local:%Y-%m-%d'
+-            standardOutput = code
+-        }
+-        return code.toString()
+-    }
+-    return new Date().format("yyyy-MM-dd", TimeZone.getTimeZone("UTC"))
+-}
+-
+-static def hostName(project) {
+-    if (project.hasProperty('forceDeterministic')) {
+-        if (project.hasProperty('forcedHostName')) {
+-            return project.findProperty("forcedHostName")
+-        }
+-        return 'Unknown'
+-    }
+-    return "${System.getProperty("user.name")}@${InetAddress.localHost.hostName}"
+-}
+-
+ def dav1dVersion() {
+     def code = "0.0.0"
+     File dav1dContribFile = file('../../libvlcjni/vlc/contrib/src/dav1d/rules.mak')

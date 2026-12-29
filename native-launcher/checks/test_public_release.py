@@ -6,7 +6,9 @@ import unittest
 import warnings
 import zipfile
 
-from check_public_release import check
+from check_game_metadata import validate_metadata
+from check_public_release import ROOT, check
+from check_release_assets import ENGINE, ENGINE_FILES, check_release_assets, source_inventory
 
 
 class PublicReleaseCheckTest(unittest.TestCase):
@@ -39,6 +41,15 @@ class PublicReleaseCheckTest(unittest.TestCase):
         for row in ({'tree': 'private-synthetic-path', 'files': []},
                     {'tree': '', 'files': ['private-synthetic-file']}):
             self.package(json.dumps([row]))
+            issues = self.check()
+            self.assertTrue(issues)
+            self.assertNotIn('private-synthetic', str(issues))
+
+    def test_catalog_rejects_locations_extra_fields_and_duplicate_keys(self):
+        for raw in ('[{"scene":"content://private-synthetic"}]', '[{"cover":"file:///private-synthetic"}]',
+                    '[{"tree":"private-synthetic","tree":""}]', '[{"private-synthetic":"value"}]',
+                    '[{"files":null}]', '[{"cover":false}]', '[{"title":{"extra":true}}]'):
+            self.package(raw)
             issues = self.check()
             self.assertTrue(issues)
             self.assertNotIn('private-synthetic', str(issues))
@@ -106,6 +117,65 @@ class PublicReleaseCheckTest(unittest.TestCase):
             warnings.simplefilter('ignore', UserWarning)
             self.package('[]', [(name, image), (name, image)])
         self.assertTrue(check(self.apk, [self.license], manifest))
+
+
+class ReleaseInventoryTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.files = source_inventory(ROOT)
+
+    def package_issues(self, *, omit=None, change=None, extras=()):
+        with tempfile.TemporaryFile() as stream:
+            with warnings.catch_warnings(), zipfile.ZipFile(stream, 'w') as apk:
+                warnings.simplefilter('ignore', UserWarning)
+                for name, path in self.files.items():
+                    if name == change:
+                        apk.writestr(name, b'?' * path.stat().st_size)
+                    elif name != omit:
+                        apk.write(path, name)
+                for name in extras:
+                    apk.writestr(name, b'synthetic')
+            with zipfile.ZipFile(stream) as apk:
+                return check_release_assets(apk, ROOT)
+
+    def test_current_static_files_and_generated_files(self):
+        self.assertEqual([], self.package_issues())
+        self.assertEqual([], self.package_issues(extras=[ENGINE, *ENGINE_FILES, 'assets/dexopt/baseline.prof']))
+        self.assertTrue(self.package_issues(extras=[ENGINE]))
+        self.assertTrue(self.package_issues(extras=ENGINE_FILES))
+
+    def test_missing_and_duplicate_notices(self):
+        name = next(name for name in self.files if name.endswith('-NOTICE.txt'))
+        self.assertTrue(self.package_issues(omit=name))
+        self.assertTrue(self.package_issues(extras=[name]))
+
+    def test_same_size_changes_are_detected(self):
+        for name in ('assets/DESCRIPTION-LICENSE.txt', 'assets/descriptions.json',
+                     next(name for name in self.files if name.endswith('.idx'))):
+            self.assertTrue(self.package_issues(change=name))
+
+    def test_unexpected_names_are_never_logged(self):
+        issues = self.package_issues(extras=['assets/private-synthetic.json'])
+        self.assertTrue(issues)
+        self.assertNotIn('private-synthetic', str(issues))
+
+    def test_unbundled_references_and_description_credits(self):
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp)
+            for name in ('catalog.json', 'descriptions.json', 'media-sources.json', 'metadata-aliases.json'):
+                (folder / name).write_bytes(self.files['assets/' + name].read_bytes())
+            counts = validate_metadata(folder)['after']
+            self.assertGreater(counts['historicalMediaRecords'], 0)
+            self.assertEqual(0, counts['mediaFilesVerified'])
+            path = folder / 'descriptions.json'
+            for provider, key in (('Wikipedia', 'licenseUrl'), ('Wikipedia', 'adaptation'), ('GameFAQs', 'url')):
+                data = json.loads(self.files['assets/descriptions.json'].read_bytes())
+                row = next(item for locales in data.values() for item in locales.values()
+                           if item.get('sourceName') == provider and item['modified'])
+                row[key] = ''
+                path.write_text(json.dumps(data), encoding='utf-8')
+                with self.assertRaises(ValueError):
+                    validate_metadata(folder)
 
 
 if __name__ == '__main__':

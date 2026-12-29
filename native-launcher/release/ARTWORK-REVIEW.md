@@ -1,4 +1,29 @@
-# Artwork review for the first public build
+# Android artwork inventory
+
+The [current catalog](../app/src/main/assets/art/catalog.json) has six packaged
+PNG illustrations. The other entries use generated scenes. The catalog and
+[review manifest](artwork-rights.json) link to these files.
+
+| World or reference | File in `assets/art/` |
+| --- | --- |
+| Hyrule | `aurora-hyrule.png` |
+| Tatooine | `amber-droids.png` |
+| Gotham | `gotham.png` |
+| Castlevania | `castlevania.png` |
+| Berserk | `berserk.png` |
+| The Lands Between | `elden-ring.png` |
+
+The [generation records](../design/world-art-prompts.md) document the origin of
+the images. Catalog links identify the works they reference. The owner requested
+these illustrations. The project makes no claim of authorization by the owners
+of the referenced works. See the [release checks](README.md) for the distinction
+between reviewing provenance and establishing permission.
+
+There are no game covers or screenshots in the current APK. The Libretro lookup
+index and historical credits contain metadata. Images selected by the user stay
+in the user's library.
+
+## Historical snapshots
 
 The 0.33.5 local candidate excludes all bundled game covers and screenshots
 at the owner's request. It retains three generated screensaver illustrations,
@@ -19,7 +44,7 @@ permission to redistribute the images:
 
 The local `.reports/release96/artwork-inventory.json` records the SHA-256 and
 available provenance for each image in the 0.33.4-preview3 candidate. All 140
-matched their current source files; all 134 records with a recorded image hash
+matched the source files at that time; all 134 records with a recorded image hash
 also matched. This inventory describes that specific APK and is not a grant of
 rights or a substitute for checking the final release APK.
 
@@ -32,21 +57,6 @@ image in this APK. The repository has a separate
 do not treat a license for RetroArch software or UI assets as a license for
 individual game covers.
 
-The current signed historical build also remains necessary for direct recovery
-of some existing libraries. It already contains the old catalog and artwork;
-removing images from a future APK does not remove them from that old release or
-Git history. Any retirement or replacement of the historical release must be
-coordinated with a tested migration; deleting it now could break recovery.
-
-Available paths:
-
-1. **Personal test first:** use the private local preview only with the owner,
-   then complete the public rights review separately.
-2. **Public build without unreviewed bundled art:** replace or omit such images,
-   preserve existing user-selected covers and test the resulting offline and
-   online experience before publishing. This needs implementation and testing.
-3. **Public build with specific images:** establish and record a valid basis for
-   each exact image, including required attribution. The digest-bound review
-   manifest is described in `README.md`.
-
-The automated check records exact-byte inclusion decisions and provenance. It does not make a legal determination, establish rights-holder permission or inspect all other resources.
+Some older libraries still need the historical signed build for recovery.
+Removing images from a newer APK cannot change the contents of the earlier
+release or Git history. Test migration before retiring any recovery build.

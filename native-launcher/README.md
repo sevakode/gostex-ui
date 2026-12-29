@@ -43,6 +43,8 @@ Open **Settings → Updates and diagnostics → Check now**. Choose **Download u
 | Copy games and selected settings | **Settings → Media & library → Game library → Portable library copy → Choose destination**. Keep the originals until you have verified the copy. Back up emulator saves separately and reinstall apps separately. |
 | Restore a portable copy | Under **Portable library copy**, choose **Check a portable copy → Choose copy folder**. Select the copy, review conflicts and choose **Keep current** or **Use copy** for each group. Only **Restore library** and its confirmation apply the changes. Keep the copy drive connected because games remain in the selected folder. |
 
+Both exports can reveal personal choices such as hidden apps, their order and time zones. A portable copy also includes game files and selected artwork. Keep copies private and remove unwanted exports from the destination separately. See [what GOSTEX stores and shares](docs/privacy.md) for the contents of each export and the controls for network access.
+
 ## Optional assistant
 
 The assistant is absent from [public build 282](https://github.com/sevakode/gostex-ui/releases/tag/build-282). In a build with **Settings → System → GOSTEX assistant**, choose a direct OpenAI API key or [Pi through Termux](tools/pi/README.md) (setup guide in Russian). Pi can keep separate provider connections. GOSTEX remembers the selected model. The launcher works without an account.
@@ -104,4 +106,4 @@ See [device coverage](docs/compatibility.md) for the remaining checks.
 
 The built-in browser uses Android System WebView. Game and archive support varies by emulator and platform. Linux and Steam Deck development has its own [setup guide](docs/steam-deck.md).
 
-The application source code is available under the [MIT License](../LICENSE). Game descriptions, artwork, fonts and dependencies have their own sources and licensing; see the attribution displayed in the app and their respective notices.
+The application source code is available under the [MIT License](../LICENSE). See [description credits](app/src/main/assets/DESCRIPTION-LICENSE.txt), the [artwork inventory](release/ARTWORK-REVIEW.md) and [bundled notices](release/README.md) for other material.

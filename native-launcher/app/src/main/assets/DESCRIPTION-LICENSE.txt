@@ -1,15 +1,20 @@
-Game descriptions are excerpts from Wikipedia article introductions, authored by
-Wikipedia contributors and available under Creative Commons Attribution-ShareAlike
-4.0 International: https://creativecommons.org/licenses/by-sa/4.0/
+Game descriptions in GOSTEX
 
-Each language entry in descriptions.json includes the original article URL, title,
-language, author credit and license URL. Article URLs provide access to the page
-history and contributor attribution. Text is excerpted (first two introductory
-paragraphs) without translation or paraphrase. UI previews truncate visually; the
-full stored excerpt and original source are available from the description panel.
+Wikipedia contributors wrote the source articles for entries marked Wikipedia
+in descriptions.json. An omitted sourceName also means Wikipedia. The excerpts
+and GOSTEX adaptations of those articles are available under Creative Commons
+Attribution-ShareAlike 4.0 International (CC BY-SA 4.0).
+https://creativecommons.org/licenses/by-sa/4.0/
 
-Descriptions are independently licensed content; their license does not change
-the license of the application code. Original GOSTEX fallback descriptions are
-not presented as Wikipedia content. Missing translations fall back to English
-with an explicit EN indicator. No fuzzy title matching or automatic ROM uploads
-are used.
+Each entry includes the article title, URL, author credit, language and license
+link. The article history lists the contributors. Entries with modified=true
+describe the change in adaptation and give the original language in
+sourceLanguage. These include summaries and translations. Where available,
+revisionUrl identifies the source revision.
+
+Entries marked GameFAQs are short factual summaries written by GOSTEX. Their
+URLs identify the release data used for the summaries. The Wikipedia credit
+and license above apply only to the Wikipedia material.
+
+The separate catalog.json file contains original fallback descriptions with
+source links. Game images and application code have separate terms.

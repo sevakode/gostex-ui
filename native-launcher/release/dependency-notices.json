@@ -1,0 +1,65 @@
+{
+  "version": 1,
+  "files": [
+    {
+      "path": "assets/licenses/commons-codec-1.19.0-LICENSE.txt",
+      "sha256": "b1d2870f1a00e4d7f56576e5f0870cba109e041f8af66866cf5b499478e654e7",
+      "source": "commons-codec:commons-codec:1.19.0!/META-INF/LICENSE.txt"
+    },
+    {
+      "path": "assets/licenses/commons-codec-1.19.0-NOTICE.txt",
+      "sha256": "b64933ee1d36d14659156223a2604edadb60bffdd465d5368ff422d7689db5fb",
+      "source": "commons-codec:commons-codec:1.19.0!/META-INF/NOTICE.txt"
+    },
+    {
+      "path": "assets/licenses/commons-compress-1.28.0-LICENSE.txt",
+      "sha256": "51b88fd3e9e24edcdce1dd145a4fca2dcd12911407f00b06dfa6ff600f9733c1",
+      "source": "org.apache.commons:commons-compress:1.28.0!/META-INF/LICENSE.txt"
+    },
+    {
+      "path": "assets/licenses/commons-compress-1.28.0-NOTICE.txt",
+      "sha256": "0d98967f0ab328af8d9d536aa9a5c684b5dd665657245f6ee6b5915affe811c0",
+      "source": "org.apache.commons:commons-compress:1.28.0!/META-INF/NOTICE.txt"
+    },
+    {
+      "path": "assets/licenses/commons-io-2.20.0-LICENSE.txt",
+      "sha256": "c1d1a38c99c48ccad170890ade6066e2e240bb6ce59861d4eb7f672eddd2a4c6",
+      "source": "commons-io:commons-io:2.20.0!/META-INF/LICENSE.txt"
+    },
+    {
+      "path": "assets/licenses/commons-io-2.20.0-NOTICE.txt",
+      "sha256": "b54b0db6c617273efff79ba193bb01b05eadcddfff55c24063b38b2acef714c3",
+      "source": "commons-io:commons-io:2.20.0!/META-INF/NOTICE.txt"
+    },
+    {
+      "path": "assets/licenses/commons-lang3-3.18.0-LICENSE.txt",
+      "sha256": "b1d2870f1a00e4d7f56576e5f0870cba109e041f8af66866cf5b499478e654e7",
+      "source": "org.apache.commons:commons-lang3:3.18.0!/META-INF/LICENSE.txt"
+    },
+    {
+      "path": "assets/licenses/commons-lang3-3.18.0-NOTICE.txt",
+      "sha256": "64bc8696af3f6c770521412b85d3a733fa44b2ef5b0f4bd739e0c4d02eca492a",
+      "source": "org.apache.commons:commons-lang3:3.18.0!/META-INF/NOTICE.txt"
+    },
+    {
+      "path": "assets/licenses/gostex-MIT.txt",
+      "sha256": "2b62c5c7f797091189b65c97aad3ed92b15b5e54f6b723bc2181013b72f5df5e",
+      "source": "GOSTEX repository root LICENSE"
+    },
+    {
+      "path": "assets/licenses/junrar-8.1.2.txt",
+      "sha256": "75d1326e7c7ebd7d8e6eb9c5640fb97099e879417b3c80bb0e722fb5f34e0c29",
+      "source": "https://raw.githubusercontent.com/junrar/junrar/v8.1.2/LICENSE (whitespace normalized)"
+    },
+    {
+      "path": "assets/licenses/slf4j-api-2.0.17.txt",
+      "sha256": "8e0d2e086db1da82238c27929308de11db7453a29bc0da50331379105e5da8fd",
+      "source": "org.slf4j:slf4j-api:2.0.17!/META-INF/LICENSE.txt (whitespace normalized)"
+    },
+    {
+      "path": "assets/licenses/xz-1.10-COPYING.txt",
+      "sha256": "1e77ef26cee5216d6531e49cbf2f6111a0270dc7b322fc65477063c5aff88766",
+      "source": "https://raw.githubusercontent.com/tukaani-project/xz-java/v1.10/COPYING"
+    }
+  ]
+}

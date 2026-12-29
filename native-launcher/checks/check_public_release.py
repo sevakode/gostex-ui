@@ -11,6 +11,10 @@ import json
 from pathlib import Path
 import re
 import zipfile
+import zlib
+
+from check_game_metadata import unique_object
+from check_release_assets import check_public_catalog, check_release_assets
 
 ROOT = Path(__file__).resolve().parents[2]
 MAX_CATALOG_BYTES = 1024 * 1024
@@ -70,7 +74,8 @@ def check_artwork(package: zipfile.ZipFile, manifest: Path | None) -> list[str]:
         return ['Artwork review is missing or invalid.']
 
 
-def check(apk: Path, license_paths: list[Path], artwork_manifest: Path | None = None) -> list[str]:
+def check(apk: Path, license_paths: list[Path], artwork_manifest: Path | None = None,
+          *, release_root: Path | None = None) -> list[str]:
     issues = []
     try:
         if not any(path.is_file() and 32 <= path.stat().st_size <= 1_000_000 for path in license_paths):
@@ -85,12 +90,10 @@ def check(apk: Path, license_paths: list[Path], artwork_manifest: Path | None = 
                 issues.append('APK catalog is missing, duplicated, or too large to inspect.')
             else:
                 try:
-                    catalog = json.loads(package.read(catalogs[0]))
+                    catalog = json.loads(package.read(catalogs[0]), object_pairs_hook=unique_object)
                     if not isinstance(catalog, list):
                         raise ValueError('Unexpected catalog format')
-                    if any(not isinstance(row, dict) or not isinstance(row.get('tree', ''), str) or
-                           not isinstance(row.get('files', []), list) or row.get('tree', '') or row.get('files', [])
-                           for row in catalog):
+                    if not check_public_catalog(catalog):
                         issues.append('APK catalog contains file references or invalid records.')
                     if any(isinstance(row, dict) and any(
                             isinstance(row.get(field), str) and row[field].startswith('media/')
@@ -107,7 +110,9 @@ def check(apk: Path, license_paths: list[Path], artwork_manifest: Path | None = 
             if game_images:
                 issues.append(f'APK contains {game_images} bundled game image(s).')
             issues.extend(check_artwork(package, artwork_manifest))
-    except (OSError, zipfile.BadZipFile, RuntimeError):
+            if release_root is not None:
+                issues.extend(check_release_assets(package, release_root))
+    except (OSError, EOFError, ValueError, zipfile.BadZipFile, RuntimeError, zlib.error):
         issues.append('APK cannot be safely inspected.')
     return issues
 
@@ -117,12 +122,13 @@ def main() -> int:
     parser.add_argument('--apk', type=Path, required=True)
     args = parser.parse_args()
     license_paths = [ROOT / name for name in ('LICENSE', 'LICENSE.md', 'LICENSE.txt')]
-    issues = check(args.apk, license_paths, ROOT / 'native-launcher/release/artwork-rights.json')
+    issues = check(args.apk, license_paths, ROOT / 'native-launcher/release/artwork-rights.json',
+                   release_root=ROOT)
     if issues:
         for issue in issues:
             print('BLOCKED:', issue)
         return 1
-    print('PASS: catalog references, prohibited assets, project license presence and recorded artwork review checked.')
+    print('PASS: APK assets match source, metadata, cover indexes, license notices and artwork records.')
     print('A separate provenance, rights and privacy review is still required.')
     return 0
 

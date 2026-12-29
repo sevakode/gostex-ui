@@ -42,9 +42,15 @@ The owner made the source/release repository public and renamed it to `sevakode/
 
 ## Diagnostic report
 
-Debug mode records bounded app-only technical events, lifecycle/launch/update errors and sanitized exception stacks. Four 128KiB files rotate locally. No logcat, complete preferences, cookies, tokens, URLs, ROM lists, filenames, screenshots, saves or memory dumps are collected. Call sites use fixed event codes; arbitrary user content must not be logged.
+On Android, **Settings → Updates and diagnostics → Debug mode** is on by default. GOSTEX keeps up to four rotating 128 KiB files on the device. They contain timestamps, technical events such as app launches and update results, and filtered error messages and stack traces. Turn off debug mode to stop new entries. **Clear debug logs** deletes the local logs. Neither action deletes copies you already exported.
 
-The explicit ZIP export includes `metadata.txt`, `events.log` and `threads.txt` (up to32 threads/16 frames, no thread names, max64KiB). The whole ZIP is capped at2MiB. URLs, credentials, personal paths and token patterns are redacted. Export captures threads only on demand; disabling debug stops ongoing events and there is no telemetry timer. Review the archive before sharing it and choose its recipient explicitly; the source repository and its issues are now public. Export does not send anything automatically.
+**Export diagnostic ZIP** saves up to 2 MiB to a destination you choose. The Android report contains three files.
+
+- `metadata.txt` lists the package, app version and version code, Android API level, manufacturer and device model.
+- `events.log` contains the retained events. Filters redact recognized URLs, credentials, token patterns and personal paths.
+- `threads.txt` captures thread IDs, states and stack frames at export time, even with debug mode off. It omits thread names and includes up to 32 threads and 16 frames per thread, capped at 64 KiB.
+
+GOSTEX does not automatically send the report to the developers. A cloud destination may sync the ZIP. Review the contents before sharing, especially error messages and device details. GitHub issues are public. See [Your data in GOSTEX](privacy.md) for other local copies and network requests.
 
 ## Verification boundaries
 

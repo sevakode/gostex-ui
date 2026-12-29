@@ -18,6 +18,8 @@ BACK, UP, DOWN, LEFT, RIGHT, OK = 4, 19, 20, 21, 22, 23
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--serial', required=True, help='Disposable emulator, e.g. emulator-5554')
+    parser.add_argument('--check-ime', action='store_true',
+                        help='Require the Android TV software keyboard to open, close and reopen')
     args = parser.parse_args()
     if not re.fullmatch(r'emulator-\d+', args.serial):
         parser.error('An emulator serial is required')
@@ -29,11 +31,22 @@ def main():
 
     if adb('shell', 'getprop', 'ro.kernel.qemu') != '1':
         parser.error('An emulator is required')
+    picker = adb('shell', 'cmd', 'package', 'resolve-activity', '--brief',
+                 '-a', 'android.intent.action.OPEN_DOCUMENT_TREE')
+    no_picker = 'frameworkpackagestubs/' in picker or 'No activity found' in picker
 
     def keys(*codes):
         for code in codes:
             adb('shell', 'input', 'keyevent', str(code))
             time.sleep(0.19)
+
+    def expect_keyboard(shown):
+        if not args.check_ime:
+            return
+        state = 'true' if shown else 'false'
+        if f'mInputShown={state}' not in adb('shell', 'dumpsys', 'input_method'):
+            raise RuntimeError(f'expected keyboard shown={state}')
+        print(f'PASS keyboard shown={state}', flush=True)
 
     def labels(root):
         return {label for node in root.iter('node') if node.get('password') != 'true'
@@ -87,13 +100,34 @@ def main():
     keys(DOWN, DOWN, DOWN, DOWN, DOWN, OK)
     expect('system', 'Initial setup')
     keys(OK)
-    expect('first setup', 'Choose download folder', present=['Torrent engine for downloads'])
+    picker_hint = ('This device has no compatible Android file picker. '
+                   'Install or enable a document picker, then try again.' if no_picker else
+                   'Open or create a folder on the drive, then choose “Use this folder”.')
+    expect('first setup', 'Choose download folder', present=['Torrent engine for downloads', picker_hint])
+    if no_picker:
+        keys(OK)
+        expect('unavailable picker stays in setup', 'Choose download folder', present=[picker_hint])
     keys(BACK)
     expect('parent', 'Initial setup')
     keys(DOWN, OK)
     expect('optional sign-in', 'Direct OpenAI API', present=['Subscriptions and API keys via Pi'])
     keys(OK)
     expect('direct setup', 'Enter API key', present=['platform.openai.com/api-keys'])
+    # Exercise focus only. Never enter, submit or log credentials.
+    keys(OK)
+    expect('empty key editor', 'OpenAI API key', present=['Verify and save', 'Cancel'])
+    expect_keyboard(True)
+    keys(BACK)
+    expect('back selects cancel', 'Cancel')
+    expect_keyboard(False)
+    keys(UP, UP)
+    expect('return to key field', 'OpenAI API key')
+    expect_keyboard(True)
+    keys(BACK)
+    expect('cancel after editing', 'Cancel')
+    expect_keyboard(False)
+    keys(OK)
+    expect('return from key editor', 'Enter API key')
     keys(BACK)
     time.sleep(0.3)
     keys(DOWN, OK)

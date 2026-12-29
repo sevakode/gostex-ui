@@ -19,7 +19,7 @@
     <string name="pi_continue">Continuar</string>
     <string name="pi_access">Acceso a comandos en Termux</string>
     <string name="pi_test_access">Comprobar acceso</string>
-    <string name="pi_access_help">Las apps con permiso de Android podrán ejecutar comandos en Termux. Autoriza solo apps de confianza. Para activarlo, copia la línea, pégala en una línea vacía de Termux y pulsa Intro. Vuelve a comprobar el acceso.</string>
+    <string name="pi_access_help">Las apps con permiso de Android podrán ejecutar comandos en Termux. Autoriza solo apps de confianza. Copia la línea. Con la entrada vacía, mantén pulsado el ratón sobre el texto de la terminal, elige Paste y pulsa Intro. Vuelve y comprueba el acceso.</string>
     <string name="pi_access_failed">No se pudo confirmar el acceso. Revisa el ajuste de Termux y el permiso de Android e inténtalo de nuevo.</string>
     <string name="pi_access_ready">Termux ejecutó el comando de prueba.</string>
     <string name="pi_copy_open">Copiar el comando y abrir Termux</string>

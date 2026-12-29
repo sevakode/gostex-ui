@@ -558,15 +558,19 @@ class MainActivity : ComponentActivity() {
         get() = notices.current?.message.orEmpty()
         set(value) { notices.show(value) }
     /** Android TV images may ship a no-op picker stub or no document picker at all. */
-    private fun launchDocumentPicker(action: String, mime: String? = null, launch: () -> Unit): Boolean {
-        if (PortableMaintenance.running) return false
+    internal fun hasDocumentPicker(action: String, mime: String? = null): Boolean {
         val probe = Intent(action).apply {
             if (action != Intent.ACTION_OPEN_DOCUMENT_TREE) addCategory(Intent.CATEGORY_OPENABLE)
             if (mime != null) type = mime
         }
         val resolved = runCatching { packageManager.resolveActivity(probe, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo }.getOrNull()
-        if (resolved == null || !resolved.enabled || !resolved.applicationInfo.enabled ||
-            resolved.packageName == "com.android.tv.frameworkpackagestubs") {
+        return resolved != null && resolved.enabled && resolved.applicationInfo.enabled &&
+            resolved.packageName != "com.android.tv.frameworkpackagestubs" &&
+            resolved.packageName != "com.google.android.tv.frameworkpackagestubs"
+    }
+    private fun launchDocumentPicker(action: String, mime: String? = null, launch: () -> Unit): Boolean {
+        if (PortableMaintenance.running) return false
+        if (!hasDocumentPicker(action, mime)) {
             notice = getString(R.string.document_picker_unavailable)
             return false
         }

@@ -19,7 +19,7 @@
     <string name="pi_continue">Продолжить</string>
     <string name="pi_access">Доступ к командам Termux</string>
     <string name="pi_test_access">Проверить доступ</string>
-    <string name="pi_access_help">Настройка разрешит приложениям с доступом в Android выполнять команды в Termux. Доверяйте только знакомым приложениям. Для включения скопируйте строку ниже, вставьте в пустую строку Termux и нажмите Enter. Вернитесь и проверьте доступ.</string>
+    <string name="pi_access_help">Приложения с разрешением Android смогут выполнять команды в Termux. Давайте доступ только проверенным приложениям. Скопируйте команду. Когда строка ввода пуста, зажмите кнопку мыши на тексте терминала, выберите Paste и нажмите Enter. Вернитесь и проверьте доступ.</string>
     <string name="pi_access_failed">Доступ не подтверждён. Проверьте настройку Termux и разрешение Android, затем повторите.</string>
     <string name="pi_access_ready">Termux выполнил проверочную команду.</string>
     <string name="pi_copy_open">Скопировать команду и открыть Termux</string>

@@ -1,5 +1,7 @@
 package tv.orbit.shield
 
+import android.view.KeyEvent as AndroidKeyEvent
+import android.view.inputmethod.InputMethodManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -24,9 +26,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -104,6 +108,16 @@ private class AgentSession(
     var busy by mutableStateOf(true)
     var cancellable by mutableStateOf(false)
     private var request: Job? = null
+    var termuxInstalled by mutableStateOf(GostexPiTransport.installed(activity))
+        private set
+    var termuxPermitted by mutableStateOf(GostexPiTransport.permitted(activity))
+        private set
+
+    fun refreshTermux() {
+        termuxInstalled = GostexPiTransport.installed(activity)
+        termuxPermitted = GostexPiTransport.permitted(activity)
+        if ((!termuxInstalled || termuxPermitted) && status == R.string.gostex_agent_pi_denied) status = 0
+    }
 
     suspend fun load() {
         selection = withContext(Dispatchers.IO) { GostexAgentPi.selected(activity) }
@@ -238,12 +252,12 @@ internal fun GostexAgentPanel(
     val playback = rememberUpdatedState(mediaPlayback)
     val scope = rememberCoroutineScope()
     val session = remember(activity) { AgentSession(activity, scope) { playback.value } }
-    var installed by remember(activity) { mutableStateOf(GostexPiTransport.installed(activity)) }
+    val installed = session.termuxInstalled
     LaunchedEffect(session) { session.load() }
     DisposableEffect(session) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP) session.stop()
-            if (event == Lifecycle.Event.ON_RESUME) installed = GostexPiTransport.installed(activity)
+            if (event == Lifecycle.Event.ON_RESUME) session.refreshTermux()
         }
         activity.lifecycle.addObserver(observer)
         onDispose {
@@ -253,6 +267,8 @@ internal fun GostexAgentPanel(
     }
     val owner = session.credentials
     val pi = session.pi
+    // The drawer also requests initialFocus, so attach it to setup before the first grant.
+    val firstGrant = installed && !session.termuxPermitted && owner == null && pi == null
     val first = Modifier.focusRequester(initialFocus)
     if (session.status != 0 && !session.needsSetup) {
         Text(tr(session.status), Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = agentAccent)
@@ -263,13 +279,13 @@ internal fun GostexAgentPanel(
     } else {
         if (session.needsPiRecovery) {
             AgentNote(tr(R.string.gostex_agent_pi_invalid))
-            PiRows(session, installed, first)
+            PiRows(session, installed, first, firstGrant)
             SettingRow(tr(if (owner == null) R.string.gostex_agent_pi_reset else R.string.gostex_agent_pi_direct)) {
                 session.route = PiRoute.DISCONNECT
             }
         } else if (owner == null && pi == null) {
             AgentNote(tr(R.string.gostex_agent_optional))
-            if (installed) PiRows(session, installed, first)
+            if (installed) PiRows(session, installed, first, firstGrant)
             SettingRow(tr(R.string.gostex_agent_connect), tr(R.string.gostex_agent_billing),
                 if (installed) Modifier else first) {
                 session.status = 0
@@ -361,23 +377,29 @@ private fun DirectSetup(session: AgentSession) {
 }
 
 @Composable
-private fun PiRows(session: AgentSession, installed: Boolean, modifier: Modifier = Modifier) {
+private fun PiRows(
+    session: AgentSession,
+    installed: Boolean,
+    modifier: Modifier = Modifier,
+    firstGrant: Boolean = false,
+) {
     fun open(route: PiRoute) {
         session.status = 0
-        val context = session.activity
+        session.refreshTermux()
         when {
-            !GostexPiTransport.installed(context) -> session.route = PiRoute.SETUP
-            route == PiRoute.CATALOG && GostexPiTransport.permitted(context) -> session.fetchCatalog()
+            !session.termuxInstalled -> session.route = PiRoute.SETUP
+            route == PiRoute.CATALOG && session.termuxPermitted -> session.fetchCatalog()
             else -> session.route = route
         }
     }
     if (installed) {
-        SettingRow(tr(R.string.gostex_agent_pi_choose), tr(R.string.gostex_agent_pi_ready), modifier) {
+        SettingRow(tr(R.string.gostex_agent_pi_choose), tr(R.string.gostex_agent_pi_ready),
+            if (firstGrant) Modifier else modifier) {
             open(PiRoute.CATALOG)
         }
         SettingRow(tr(R.string.gostex_agent_pi_setup),
             tr(if (session.needsSetup) session.status else R.string.gostex_agent_pi_guide),
-            Modifier.focusRequester(session.setupFocus)) { open(PiRoute.SETUP) }
+            (if (firstGrant) modifier else Modifier).focusRequester(session.setupFocus)) { open(PiRoute.SETUP) }
     } else {
         SettingRow(tr(R.string.gostex_agent_pi_start), tr(R.string.gostex_agent_pi_requires),
             modifier.focusRequester(session.setupFocus)) {
@@ -407,34 +429,19 @@ private fun PiDialogs(session: AgentSession, installed: Boolean) {
         }
         return
     }
-    var needsGrant by remember(route) {
-        mutableStateOf(GostexPiTransport.installed(context) && !GostexPiTransport.permitted(context))
-    }
-    DisposableEffect(context, route) {
-        val observer = LifecycleEventObserver { _, event ->
-            // Termux may have just been installed while the setup dialog stayed open.
-            if (event == Lifecycle.Event.ON_RESUME && GostexPiTransport.installed(context)) {
-                if (!GostexPiTransport.permitted(context)) needsGrant = true
-            }
-        }
-        context.lifecycle.addObserver(observer)
-        onDispose { context.lifecycle.removeObserver(observer) }
-    }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        session.refreshTermux()
         if (session.route == route) {
-            if (!granted || !GostexPiTransport.permitted(context)) {
+            if (!granted || !session.termuxPermitted) {
                 dismiss()
                 session.status = R.string.gostex_agent_pi_denied
             } else if (route == PiRoute.CATALOG) {
                 dismiss()
                 session.fetchCatalog()
-            } else {
-                // Recompose after Android returns the grant without starting a setup command.
-                needsGrant = false
             }
         }
     }
-    if (needsGrant) {
+    if (installed && !session.termuxPermitted) {
         AgentConfirm(R.string.gostex_agent_pi_access, tr(R.string.gostex_agent_pi_permission),
             R.string.gostex_agent_pi_access) {
             if (!it) dismiss() else try {
@@ -580,10 +587,15 @@ private fun AgentEditor(editor: Editor, session: AgentSession) {
         val draft = remember { TextFieldState(if (model) session.model else "") }
         val input = remember { FocusRequester() }
         val submit = remember { FocusRequester() }
+        val cancel = remember { FocusRequester() }
         val keyboard = LocalSoftwareKeyboardController.current
-        fun finishTyping() {
-            submit.requestFocus()
+        val dialogView = LocalView.current
+        val ime = dialogView.context.getSystemService(InputMethodManager::class.java)
+        fun finishTyping(target: FocusRequester) {
+            target.requestFocus()
             keyboard?.hide()
+            // Floating TV keyboards can ignore the insets request. Use this dialog's window.
+            ime?.hideSoftInputFromWindow(dialogView.windowToken, 0)
         }
         var focused by remember { mutableStateOf(false) }
         var invalid by remember { mutableStateOf(false) }
@@ -593,8 +605,21 @@ private fun AgentEditor(editor: Editor, session: AgentSession) {
         val field = Modifier.fillMaxWidth().focusRequester(input).onFocusChanged { focused = it.isFocused }
             .onPreInterceptKeyBeforeSoftKeyboard { event ->
                 if (event.key != Key.Back) false else {
-                    if (event.type == KeyEventType.KeyUp) finishTyping()
+                    if (event.type == KeyEventType.KeyUp) finishTyping(cancel)
                     true
+                }
+            }
+            .onPreviewKeyEvent { event ->
+                // A remote can focus the field again without the IME opening automatically.
+                when (event.nativeKeyEvent.keyCode) {
+                    AndroidKeyEvent.KEYCODE_DPAD_CENTER, AndroidKeyEvent.KEYCODE_BUTTON_A -> {
+                        if (event.type == KeyEventType.KeyUp) {
+                            keyboard?.show()
+                            ime?.showSoftInput(dialogView, 0)
+                        }
+                        true
+                    }
+                    else -> false
                 }
             }
             .semantics { contentDescription = label }
@@ -604,13 +629,15 @@ private fun AgentEditor(editor: Editor, session: AgentSession) {
             BasicSecureTextField(state = draft, modifier = field, textStyle = style,
                 textObfuscationMode = TextObfuscationMode.Hidden, cursorBrush = SolidColor(agentAccent),
                 inputTransformation = InputTransformation.maxLength(512),
-                onKeyboardAction = { finishTyping() })
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password,
+                    autoCorrectEnabled = false, imeAction = ImeAction.Done),
+                onKeyboardAction = { finishTyping(submit) })
         } else {
             BasicTextField(state = draft, modifier = field, textStyle = style,
                 cursorBrush = SolidColor(agentAccent), lineLimits = TextFieldLineLimits.SingleLine,
                 inputTransformation = InputTransformation.maxLength(if (model) 128 else 1200),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                onKeyboardAction = { finishTyping() })
+                onKeyboardAction = { finishTyping(submit) })
         }
         SettingRow(tr(when {
             editor == Editor.CHAT -> R.string.gostex_agent_send
@@ -636,7 +663,16 @@ private fun AgentEditor(editor: Editor, session: AgentSession) {
                 }
             }
         }
-        SettingRow(tr(R.string.cancel), onClick = dismiss)
-        LaunchedEffect(Unit) { input.requestFocus() }
+        SettingRow(tr(R.string.cancel), modifier = Modifier.focusRequester(cancel), onClick = dismiss)
+        LaunchedEffect(Unit) {
+            withFrameNanos { }
+            input.requestFocus()
+        }
+        LaunchedEffect(focused) {
+            if (focused) {
+                withFrameNanos { }
+                if (focused) keyboard?.show()
+            }
+        }
     }
 }

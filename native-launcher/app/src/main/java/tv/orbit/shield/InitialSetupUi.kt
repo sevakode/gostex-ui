@@ -2,6 +2,7 @@ package tv.orbit.shield
 
 import android.content.ContentResolver
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.os.CancellationSignal
 import android.provider.DocumentsContract
@@ -25,6 +26,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 private sealed interface SetupFolder {
     data object Unset : SetupFolder
+    data object NoPicker : SetupFolder
     data object Checking : SetupFolder
     data object AccessLost : SetupFolder
     data object Unavailable : SetupFolder
@@ -87,11 +89,14 @@ internal fun InitialSetupSettings(activity: MainActivity, rowFocus: (String) -> 
         activity.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             launch { mediaGranted = withContext(Dispatchers.IO) { MediaAccess.isGranted(context) } }
             storage = SetupFolder.Checking
-            storage = probeSetupFolder(context, folder)
+            storage = if (folder.isBlank() && !withContext(Dispatchers.IO) {
+                activity.hasDocumentPicker(Intent.ACTION_OPEN_DOCUMENT_TREE)
+            }) SetupFolder.NoPicker else probeSetupFolder(context, folder)
         }
     }
     val folderSummary = when (val status = storage) {
         SetupFolder.Unset -> tr(R.string.torr_download_folder_hint)
+        SetupFolder.NoPicker -> tr(R.string.document_picker_unavailable)
         SetupFolder.Checking -> tr(R.string.initial_setup_storage_checking)
         SetupFolder.AccessLost -> tr(R.string.initial_setup_storage_access_lost)
         SetupFolder.Unavailable -> tr(R.string.initial_setup_storage_unavailable)

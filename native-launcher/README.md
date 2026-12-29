@@ -6,7 +6,7 @@ GOSTEX UI is a TV launcher for apps, a local game library, downloads, and web br
 
 1. Download the Android ARM64 APK from [GitHub Releases](https://github.com/sevakode/gostex-ui/releases/latest). Open it in Android's installer and approve the installation source if prompted. Launch GOSTEX from Apps.
 2. Move with the D-pad, press **OK** to select, and press **Back** to return one level. Hold **OK** on a game or app tile for more actions. Select the gear in the top bar to open **Settings** on the right.
-3. Open **System → Initial setup** to choose a download folder and review apps and permissions. If you see **Torrent engine for downloads** here, choose the built-in engine to skip external server setup. Access to other apps' media sessions is optional.
+3. Open **System → Initial setup** to choose a download folder and review apps and permissions. If Android has no compatible folder picker, enable or install one that supports folder selection. You can continue setting up apps in the meantime. If you see **Torrent engine for downloads** here, choose the built-in engine to skip external server setup. Access to other apps' media sessions is optional.
 4. To make Home open GOSTEX, choose **Settings → System → Default launcher** and select GOSTEX on the Android screen. Some devices restrict the Home app choice.
 
 ## Games and storage
@@ -41,7 +41,7 @@ Open **Settings → Updates and diagnostics → Check now**. Choose **Download u
 
 The assistant is absent from [public build 282](https://github.com/sevakode/gostex-ui/releases/tag/build-282). In a build with **Settings → System → GOSTEX assistant**, choose a direct OpenAI API key or [Pi through Termux](tools/pi/README.md) (setup guide in Russian). Pi can keep separate provider connections. GOSTEX remembers the selected model. The launcher works without an account.
 
-For Pi, install and open Termux once. In **Set up Pi and sign in → Set up Pi in Termux → Command access in Termux**, review the command before copying it. Paste it at an empty Termux prompt and press Enter if you agree. This enables external commands for apps with the [Android permission](https://github.com/termux/termux-app/wiki/RUN_COMMAND-Intent). The permission covers GOSTEX as a whole, including the separate Remote startup option if enabled. Return to **Check access**. This runs only the local `true` command. Install Node and Pi in order, then sign in and choose a model. The local model check does not verify your live quota or plan.
+Pi and Node.js run in a separate Termux app. GOSTEX supplies the TV menu and device controls. Install and open Termux once. In **Set up Pi and sign in → Set up Pi in Termux → Command access in Termux**, review the command before copying it. At an empty prompt in Termux 0.118.3, hold the mouse button over terminal text, choose **Paste** and press Enter if you agree. A TV remote alone may be insufficient for this step. This enables external commands for apps with the [Android permission](https://github.com/termux/termux-app/wiki/RUN_COMMAND-Intent). The permission covers GOSTEX as a whole, including the separate Remote startup option if enabled. Return to **Check access**. This runs only the local `true` command. Install Node and Pi in order, then sign in and choose a model. The local model check does not verify your live quota or plan.
 
 Anyone with the remote can use a connected account. Charges may apply. Each question can send up to six earlier chat messages and requested tool results to the chosen provider. Read requests can share app, game, movie and download names, sizes and progress of downloads, and the active player and playback state without another prompt. Opening a screen, launching a game or app, and controlling transfers or playback require confirmation on the TV.
 
@@ -65,7 +65,7 @@ Start the ARM64 candidate on a disposable English API 31 emulator at 1280×720 a
 python3 native-launcher/checks/check_launcher_remote.py --serial emulator-5554
 ```
 
-The script sends D-pad and Back events and checks focus, empty collections, downloads, initial setup and both assistant entry points. It stops before permissions or account entry. See [device coverage](docs/compatibility.md) for the remaining checks.
+The script sends D-pad and Back events and checks focus, empty collections, downloads, initial setup and both assistant entry points. It opens the empty key field, tests **Back → Cancel**, reopens the field and exits without submitting. Add `--check-ime` on an Android TV emulator with the software keyboard enabled to check that it opens, closes and reopens. See [device coverage](docs/compatibility.md) for the remaining checks.
 
 ## Scope and limitations
 

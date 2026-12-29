@@ -24,7 +24,10 @@
     <string name="covers_choose_game">Выбрать игру</string>
     <string name="covers_hold_hint">Также доступно по удержанию плитки</string>
     <string name="cover_saved">Обложка сохранена</string>
-    <string name="cover_error">Не удалось обновить обложку: %1$s</string>
+    <string name="cover_error">Не удалось сохранить обложку. Проверьте доступ к файлу и свободное место.</string>
+    <string name="cover_invalid_image">Выберите PNG, JPEG или WebP до 10 МиБ. Каждая сторона — от 32 до 8192 пикселей.</string>
+    <string name="cover_storage_full">Хранилище обложек заполнено (128 МиБ). Можно выбрать сохранённую обложку.</string>
+    <string name="cover_folder_error">Не удалось открыть общую папку обложек. Проверьте накопитель и доступ к папке.</string>
     <string name="covers_sync_result">Папка проверена · обновлено: %1$d · пропущено: %2$d</string>
     <string name="cover_choice_manual">Используется выбранная тобой картинка</string>
     <string name="cover_choice_original">Используется исходная обложка</string>

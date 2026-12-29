@@ -495,7 +495,7 @@ private fun PiCatalog(session: AgentSession) {
             val item = items?.get(offset + index)
             val selected = if (item == null) label == session.pi?.provider else item == session.pi
             SettingRow(label, modifier = if (index == focusIndex) Modifier.focusRequester(first) else Modifier,
-                isSelected = selected, trailing = if (selected) "✓" else "›") {
+                isSelected = selected, trailing = if (selected) "✓" else "›", titleMaxLines = Int.MAX_VALUE) {
                 if (item == null) {
                     modelsPage = 0
                     returnProvider = label

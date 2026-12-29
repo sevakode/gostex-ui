@@ -24,7 +24,10 @@
     <string name="covers_choose_game">Elegir un juego</string>
     <string name="covers_hold_hint">También al mantener pulsado un juego</string>
     <string name="cover_saved">Carátula guardada</string>
-    <string name="cover_error">Error al actualizar la carátula: %1$s</string>
+    <string name="cover_error">No se pudo guardar la carátula. Comprueba el acceso al archivo y el espacio libre.</string>
+    <string name="cover_invalid_image">Elige un archivo PNG, JPEG o WebP de hasta 10 MiB. Cada lado debe medir entre 32 y 8192 píxeles.</string>
+    <string name="cover_storage_full">El espacio para carátulas está lleno (128 MiB). Puedes elegir una carátula guardada.</string>
+    <string name="cover_folder_error">No se pudo usar la carpeta compartida de carátulas. Comprueba la unidad y los permisos de la carpeta.</string>
     <string name="covers_sync_result">Carpeta revisada · actualizadas: %1$d · omitidas: %2$d</string>
     <string name="cover_choice_manual">Usando tu imagen</string>
     <string name="cover_choice_original">Usando la carátula original</string>

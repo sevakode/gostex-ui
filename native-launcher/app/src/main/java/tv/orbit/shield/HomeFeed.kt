@@ -74,9 +74,10 @@ internal data class HomeFeedRequest(val sequence: Long, val step: Int, val ancho
     private val requesters = mutableMapOf<Pair<String, String>, FocusRequester>()
     var activeShelf by mutableStateOf<String?>(null)
     var activeIndex = 0
-    var handledSequence = -1L
     var request by mutableStateOf(HomeFeedRequest(0, 0))
         private set
+    // Sequence zero is the initial state. A restored drawer owns focus until an explicit move.
+    var handledSequence = request.sequence
     fun moveBy(step: Int) { request = HomeFeedRequest(request.sequence + 1, step.coerceIn(-1, 1)) }
     fun anchor() = HomeFeedAnchor(activeShelf, activeIndex, selected[activeShelf])
     fun restore(anchor: HomeFeedAnchor? = null) { request = HomeFeedRequest(request.sequence + 1, 0, anchor) }

@@ -12,6 +12,7 @@
     <string name="pi_node">Install Node.js, npm, Git and libraries</string>
     <string name="pi_package">Install Pi %1$s for GOSTEX</string>
     <string name="pi_login_help">Sign in inside Termux. One login per provider ID. Signing in again replaces that login. Access and charges depend on your plan.</string>
+    <string name="pi_logout_help">Choose a provider ID to sign out of Pi on this TV. The list also includes providers you have not connected. You can cancel at the next step.</string>
     <string name="pi_remove_confirm">Remove %1$s from the GOSTEX Pi profile? Your plan stays active.</string>
     <string name="pi_configured">Model configured in Pi. Plan access is checked on the first request.</string>
     <string name="pi_check">Check Pi setup</string>

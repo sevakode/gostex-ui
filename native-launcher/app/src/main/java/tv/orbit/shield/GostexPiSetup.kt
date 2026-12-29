@@ -249,7 +249,8 @@ internal fun GostexPiSetup(
                     SettingRow(tr(R.string.pi_logout)) { run(id) }
                 }
                 else -> {
-                    Text(tr(R.string.pi_login_help), color = Color.White, fontSize = 14.sp)
+                    val help = if (page == SetupPage.REMOVE) R.string.pi_logout_help else R.string.pi_login_help
+                    Text(tr(help), color = Color.White, fontSize = 14.sp, lineHeight = 19.sp)
                     val providers = when (page) {
                         SetupPage.LOGIN -> plans
                         SetupPage.KEY -> apiProviders
@@ -257,7 +258,7 @@ internal fun GostexPiSetup(
                     }
                     val focus = providerRow ?: providers.keys.first()
                     for ((id, title) in providers) {
-                        SettingRow(title, id, if (id == focus) first else Modifier) {
+                        SettingRow(title, id, if (id == focus) first else Modifier, titleMaxLines = Int.MAX_VALUE) {
                             providerRow = id
                             if (page == SetupPage.REMOVE) pending = id else run(id)
                         }

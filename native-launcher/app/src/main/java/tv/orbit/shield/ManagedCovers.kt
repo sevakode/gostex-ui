@@ -65,6 +65,8 @@ internal data class CoverSyncResult(val entries: Map<String, ManagedCover>, val 
 /** Images are immutable and content-addressed, so decoded cards cannot show a stale overwrite.
  * A failed batch leaves both the prior index and its original images available. */
 internal object ManagedCoverStore {
+    class InvalidImage : IllegalArgumentException()
+    class StorageFull : IllegalArgumentException()
     private const val MAX_IMAGE_BYTES = 10 * 1024 * 1024
     private const val MAX_TREE_CHILDREN = 4096
     private const val STORE_BUDGET = 128L * 1024 * 1024
@@ -119,7 +121,7 @@ internal object ManagedCoverStore {
         var sample = 1
         while (bounds.outWidth.toLong() * bounds.outHeight / sample / sample > 2_097_152) sample *= 2
         val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
-            ?: error("Image cannot be decoded")
+            ?: throw InvalidImage()
         bitmap.recycle()
         return sha
     }
@@ -133,7 +135,7 @@ internal object ManagedCoverStore {
         if (!file.exists() || file.length() != bytes.size.toLong() ||
             runCatching { digest(file.readBytes()) != sha }.getOrDefault(true)) {
             val used = directory(context).listFiles().orEmpty().sumOf { it.length() }
-            require(used - file.length() + bytes.size <= STORE_BUDGET) { "Cover storage limit reached" }
+            if (used - file.length() + bytes.size > STORE_BUDGET) throw StorageFull()
             val target = AtomicFile(file)
             val stream = target.startWrite()
             try { stream.write(bytes); target.finishWrite(stream); onWritten() }
@@ -173,10 +175,14 @@ internal object ManagedCoverStore {
         }
     }
     suspend fun importManual(context: Context, gameId: String, uri: Uri): Map<String, ManagedCover> {
-        val bytes = context.contentResolver.openInputStream(uri)?.use { bounded(it, MAX_IMAGE_BYTES) } ?: error("Image unavailable")
+        val bytes = context.contentResolver.openInputStream(uri)?.use {
+            try { bounded(it, MAX_IMAGE_BYTES) } catch (_: IllegalArgumentException) { throw InvalidImage() }
+        } ?: error("Image unavailable")
         currentCoroutineContext().ensureActive()
         return gate.mutate {
-            val key = putImage(context, bytes)
+            val sha = try { validateImage(bytes, expected = null) }
+                catch (_: IllegalArgumentException) { throw InvalidImage() }
+            val key = storeImage(context, bytes, sha)
             val entries = read(context).toMutableMap()
             entries[gameId] = (entries[gameId] ?: ManagedCover()).copy(manual = key, sourceName = "", sourceUrl = "", author = "")
             currentCoroutineContext().ensureActive()

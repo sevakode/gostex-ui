@@ -10,7 +10,6 @@ import android.content.SharedPreferences
 /** One optional, user-triggered lookup per newly added torrent; no background catalog scan. */
 internal object TorrentArtwork {
     const val KEY = "downloads.autoCover"
-    private const val MAX_BYTES = 4 * 1024 * 1024
     fun enabled(context: Context) = context.getSharedPreferences("orbit", Context.MODE_PRIVATE).readBooleanOrDefault(KEY, true)
     fun enabled(context: Context, value: Boolean) { context.getSharedPreferences("orbit", Context.MODE_PRIVATE).edit().putBoolean(KEY, value).apply() }
     fun id(hash: String): String { require(hash.matches(Regex("[a-fA-F0-9]{40}"))); return "torrent:${hash.lowercase(java.util.Locale.ROOT)}" }
@@ -38,26 +37,11 @@ internal object TorrentArtwork {
             return loadPoster(results.single().poster ?: return null)
         } finally { client?.close() }
     }
-    internal fun loadPoster(poster: String): Found? {
+    internal suspend fun loadPoster(poster: String): Found? {
         val url = URL(poster)
         if (url.protocol != "https" || url.host != "images.metahub.space" || url.userInfo != null || url.port !in listOf(-1, 443)) return null
-        val connection = url.openConnection() as HttpsURLConnection
-        try {
-            connection.connectTimeout = 8000; connection.readTimeout = 10000; connection.instanceFollowRedirects = false
-            if (connection.responseCode != 200 || connection.contentLengthLong > MAX_BYTES) return null
-            val bytes = connection.inputStream.use { input ->
-                val output = java.io.ByteArrayOutputStream()
-                val buffer = ByteArray(8192)
-                while (true) {
-                    val n = input.read(buffer)
-                    if (n < 0) break
-                    require(output.size() + n <= MAX_BYTES)
-                    output.write(buffer, 0, n)
-                }
-                output.toByteArray()
-            }
-            return Found(bytes, "Cinemeta", poster)
-        } finally { connection.disconnect() }
+        val bytes = readMediaPoster(url.openConnection() as HttpsURLConnection) ?: return null
+        return Found(bytes, "Cinemeta", poster)
     }
 }
 

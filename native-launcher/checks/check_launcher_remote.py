@@ -20,6 +20,8 @@ def main():
     parser.add_argument('--serial', required=True, help='Disposable emulator, e.g. emulator-5554')
     parser.add_argument('--check-ime', action='store_true',
                         help='Require the Android TV software keyboard to open, close and reopen')
+    parser.add_argument('--languages', action='store_true',
+                        help='Change the app language to Russian, Spanish and back to English')
     args = parser.parse_args()
     if not re.fullmatch(r'emulator-\d+', args.serial):
         parser.error('An emulator serial is required')
@@ -140,6 +142,37 @@ def main():
     expect('return from system', 'System')
     keys(BACK)
     expect('close settings', 'Settings', present=['HOME'])
+
+    if args.languages:
+        # A language change recreates the activity with the drawer still open.
+        # A fresh Home feed must leave focus on the gear when the drawer closes.
+        def device_locale():
+            return (adb('shell', 'getprop', 'persist.sys.locale'),
+                    adb('shell', 'settings', 'get', 'system', 'system_locales'))
+
+        original = device_locale()
+        previous = 'English'
+        for steps, language, marker, parent, group, settings, home in [
+            ((UP,), 'Русский', 'Текущий язык', 'Язык интерфейса', 'Язык и часы', 'Настройки', 'ГЛАВНАЯ'),
+            ((DOWN, DOWN), 'Español', 'Idioma actual', 'Idioma de la interfaz', 'Idioma y relojes', 'Ajustes', 'INICIO'),
+            ((UP,), 'English', 'Current language', 'Interface language', 'Language & clocks', 'Settings', 'HOME'),
+        ]:
+            keys(OK)
+            time.sleep(0.4)
+            keys(DOWN, DOWN, DOWN, DOWN, OK, OK)
+            expect(f'current language {previous}', previous)
+            keys(*steps, OK)
+            time.sleep(1.2)
+            expect(f'changed to {language}', language, present=[marker])
+            keys(BACK)
+            expect(f'{language} summary', parent, present=[language])
+            keys(BACK)
+            expect(f'{language} group', group)
+            keys(BACK)
+            expect(f'{language} return to gear', settings, present=[home])
+            if device_locale() != original:
+                raise RuntimeError('Android locale changed')
+            previous = language
 
 
 if __name__ == '__main__':

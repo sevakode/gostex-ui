@@ -73,6 +73,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.tv.material3.*
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -396,16 +397,23 @@ class MainActivity : ComponentActivity() {
     internal suspend fun fetchMediaCover(movie: SavedMovie) {
         val id = "movie:${movie.id}"
         val poster = movie.poster ?: return
-        fun enabled() = getSharedPreferences("orbit", MODE_PRIVATE).readBooleanOrDefault(MediaNavigation.AUTO_COVER_KEY, true)
-        if (!enabled() || managedCovers[id]?.let { it.manual.isNotEmpty() || it.original.isNotEmpty() } == true) return
+        // Compose can keep the same tile mounted while an external player covers the activity.
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { fetchVisiblePoster(id, poster) }
+    }
+    private suspend fun fetchVisiblePoster(id: String, poster: String) {
+        fun needed() = lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) &&
+            !PortableMaintenance.running &&
+            managedCovers[id]?.let { it.manual.isNotEmpty() || it.original.isNotEmpty() } != true &&
+            getSharedPreferences("orbit", MODE_PRIVATE).readBooleanOrDefault(MediaNavigation.AUTO_COVER_KEY, true)
+        if (!needed()) return
         if (!mediaCoverAttempts.begin(id, poster, android.os.SystemClock.elapsedRealtime())) return
         var failedAttempt = false
         try {
             mediaCoverLock.withLock {
-                if (!enabled() || PortableMaintenance.running) return@withLock
+                if (!needed()) return@withLock
                 val found = withContext(Dispatchers.IO) { TorrentArtwork.loadPoster(poster) }
+                if (!needed()) return@withLock
                 if (found == null) { failedAttempt = true; return@withLock }
-                if (!enabled() || PortableMaintenance.running) return@withLock
                 coverEdits++
                 try {
                     managedCovers = withContext(Dispatchers.IO) { ManagedCoverStore.importTorrentAutomatic(this@MainActivity, id, found.bytes, found.sourceName, found.sourceUrl) }
@@ -414,7 +422,10 @@ class MainActivity : ComponentActivity() {
                 } finally { coverEdits-- }
             }
         } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-        catch (_: Exception) { failedAttempt = true /* Keep the title placeholder. */ }
+        catch (_: Exception) {
+            currentCoroutineContext().ensureActive()
+            failedAttempt = needed()
+        }
         finally { mediaCoverAttempts.finish(id, poster, android.os.SystemClock.elapsedRealtime(), failedAttempt) }
     }
     private val torrFolderPicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
@@ -1067,7 +1078,11 @@ class MainActivity : ComponentActivity() {
                 ManagedCoverPreferences.choice(this@MainActivity, id, CoverChoice.MANUAL)
                 coversStatus = getString(R.string.cover_saved)
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-            catch (e: Exception) { notice = getString(R.string.cover_error, e.localizedMessage.orEmpty()) }
+            catch (e: Exception) { notice = getString(when (e) {
+                is ManagedCoverStore.InvalidImage -> R.string.cover_invalid_image
+                is ManagedCoverStore.StorageFull -> R.string.cover_storage_full
+                else -> R.string.cover_error
+            }) }
             finally { coverEdits-- }
             syncCovers(false)
         }
@@ -1097,7 +1112,7 @@ class MainActivity : ComponentActivity() {
                     .setItems(images.map { it.first }.toTypedArray()) { _, index -> importCoverImage(id, images[index].second) }
                     .setNegativeButton(getString(R.string.cancel), null).show()
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-            catch (e: Exception) { notice = getString(R.string.cover_error, e.localizedMessage.orEmpty()) }
+            catch (_: Exception) { notice = getString(R.string.cover_folder_error) }
             finally { coverEdits-- }
         }
     }
@@ -1120,7 +1135,7 @@ class MainActivity : ComponentActivity() {
             }
             syncCovers(true)
             startCoverSync()
-        } catch (e: Exception) { notice = getString(R.string.cover_error, e.localizedMessage.orEmpty()) }
+        } catch (_: Exception) { notice = getString(R.string.cover_folder_error) }
     }
     fun chooseCoversFolder() {
         launchDocumentPicker(Intent.ACTION_OPEN_DOCUMENT_TREE) {
@@ -1198,7 +1213,8 @@ class MainActivity : ComponentActivity() {
         } catch (e: kotlinx.coroutines.CancellationException) { throw e }
         catch (e: Exception) {
             if (!stillCurrent()) return
-            coversStatus = getString(R.string.cover_error, e.localizedMessage.orEmpty())
+            coversStatus = getString(if (e is ManagedCoverStore.StorageFull) R.string.cover_storage_full
+                else R.string.cover_folder_error)
             if (request.manual) notice = coversStatus
         } finally {
             activeCoverSync = null
@@ -2553,6 +2569,7 @@ private fun settingsTitle(section: String): Int = when {
     isSelected: Boolean = false,
     trailing: String = "›",
     leadingIcon: CompactIcon? = null,
+    titleMaxLines: Int = 2,
     onClick: () -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
@@ -2568,7 +2585,7 @@ private fun settingsTitle(section: String): Int = when {
             }
             Column(Modifier.weight(1f)) {
                 Text(title, color = if (focused) Ink else White, fontWeight = FontWeight.SemiBold,
-                    fontSize = 14.sp, lineHeight = 18.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    fontSize = 14.sp, lineHeight = 18.sp, maxLines = titleMaxLines, overflow = TextOverflow.Ellipsis)
                 if (value.isNotEmpty()) Text(value, Modifier.padding(top = 2.dp),
                     color = if (focused) Ink else Color(0xFFC1C1C6), fontSize = 13.sp, lineHeight = 17.sp)
             }

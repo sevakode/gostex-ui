@@ -15,7 +15,7 @@ Choose **Library → ＋ Games**, select a system and pick a game file or folder
 
 If the Library tab is hidden, open **Settings → Media & library → Game library**. You can add games here or turn **Library tab** back on. To find new files on one drive, choose **Folders**, select the source and choose **Scan this folder again**. For lost access, reconnect the drive and choose **Restore folder access** for the same folder on the same drive.
 
-Cover selection and provider order are configurable. Some online providers require their own API key. A manual cover choice takes priority over automatic updates.
+Cover selection and provider order are configurable. Some online providers require their own API key. A manual cover choice takes priority over automatic updates. For a custom image use PNG, JPEG or WebP up to 10 MiB, 32–8192 pixels per side and at most 33,554,432 pixels in total. GOSTEX limits managed cover storage to 128 MiB.
 
 ## Downloads and video
 
@@ -47,6 +47,10 @@ Anyone with the remote can use a connected account. Charges may apply. Each ques
 
 Keep credentials out of chat. Clearing the chat removes local conversation history only. To switch from Pi to a saved direct OpenAI key, confirm the switch on the TV. That key is billed separately from a ChatGPT subscription. Disconnecting a local account does not revoke a provider key or cancel a subscription. To remove command access, revoke the Termux permission for GOSTEX in Android.
 
+Chat history lasts until you leave the assistant section. Settings exports and portable library copies exclude assistant credentials, chat history and the selected model. Sign in again on a new device.
+
+Before handing over a TV, sign out of each Pi provider and check the result in Termux. Removing GOSTEX leaves the separate Termux profile intact. Disconnect any direct OpenAI key in GOSTEX and revoke command access in Android. Clearing Termux data also removes files for other Termux projects.
+
 ## Build
 
 The Android app is in `app/`, with shared update code in `release-runtime/`. Use JDK 21, Gradle 9.8.2, and the Android SDK packages required by the project. There is no Gradle wrapper checked into this repository.
@@ -65,7 +69,12 @@ Start the ARM64 candidate on a disposable English API 31 emulator at 1280×720 a
 python3 native-launcher/checks/check_launcher_remote.py --serial emulator-5554
 ```
 
-The script sends D-pad and Back events and checks focus, empty collections, downloads, initial setup and both assistant entry points. It opens the empty key field, tests **Back → Cancel**, reopens the field and exits without submitting. Add `--check-ime` on an Android TV emulator with the software keyboard enabled to check that it opens, closes and reopens. See [device coverage](docs/compatibility.md) for the remaining checks.
+The script sends D-pad and Back events and checks focus, empty collections, downloads, initial setup and both assistant entry points. It opens the empty key field, tests **Back → Cancel**, reopens the field and exits without submitting.
+
+- Add `--check-ime` on an Android TV emulator with the software keyboard enabled to check that it opens, closes and reopens.
+- Add `--languages` to switch the app from English to Russian, Spanish and back to English. This option saves the app language on the test emulator. It checks that Android retains its locale and that closing the drawer restores focus to Settings.
+
+See [device coverage](docs/compatibility.md) for the remaining checks.
 
 ## Scope and limitations
 

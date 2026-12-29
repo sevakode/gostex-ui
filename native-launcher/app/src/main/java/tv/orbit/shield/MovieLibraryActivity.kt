@@ -1008,7 +1008,7 @@ class MovieLibraryActivity : ComponentActivity() {
             /** Returns the message for one file; a stale record of a deleted copy is forgotten and re-queued. */
             suspend fun saveOne(file: TorrCatalogFile): Int {
                 suspend fun request() = TorrPrefetch.start(this@MovieLibraryActivity, movieId, entry, listOf(file), file.id,
-                    backend = backend, ensureSelected = true, canStart = ::stillSelected)
+                    backend = backend, request = TorrPrefetch.Request.SAVE_OFFLINE, canStart = ::stillSelected)
                 return try {
                     val first = request() ?: return R.string.offline_save_failed
                     // An existing manual download of this file is reused; it is listed in Downloads, not on this card.
@@ -1017,7 +1017,10 @@ class MovieLibraryActivity : ComponentActivity() {
                     val context = this@MovieLibraryActivity
                     val retry = withContext(Dispatchers.IO) {
                         when {
-                            TorrPrefetch.savedStatus(context, first) == SavedVideoIntegrity.Result.VALID -> false
+                            TorrPrefetch.savedStatus(context, first) == SavedVideoIntegrity.Result.VALID -> {
+                                if (!first.pinned && TorrDownloadStore.pinEpisode(context, first, movieId) == null) null
+                                else false
+                            }
                             first.prefetchMovieId == movieId && TorrDownloadDocuments.confirmedMissing(context, first) -> {
                                 TorrDownloadDocuments.deletePrefetch(context, first)
                                 true
@@ -1223,7 +1226,7 @@ class MovieLibraryActivity : ComponentActivity() {
                                 val currentJob = existingExternal ?: when {
                                     backend == TorrBackend.BUNDLED && movieId != null -> TorrPrefetch.start(
                                         this@MovieLibraryActivity, movieId, entry, if (seriesId == null) listOf(file) else videos,
-                                        file.id, backend = backend, ensureSelected = true, canStart = ::stillSelected,
+                                        file.id, backend = backend, request = TorrPrefetch.Request.PLAY_SELECTED, canStart = ::stillSelected,
                                     )
                                     seriesId != null -> TorrPrefetch.start(this@MovieLibraryActivity, seriesId, entry,
                                         videos, file.id, canStart = ::stillSelected)
@@ -1231,7 +1234,7 @@ class MovieLibraryActivity : ComponentActivity() {
                                 }
                                 currentJob ?: if (address != null && movieId != null && backend == TorrBackend.EXTERNAL) {
                                     TorrPrefetch.start(this@MovieLibraryActivity, movieId, entry, listOf(file), file.id,
-                                        backend = backend, reuseOnly = true, canStart = ::stillSelected)
+                                        backend = backend, request = TorrPrefetch.Request.REUSE_ONLY, canStart = ::stillSelected)
                                 } else null
                             }
                         } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }

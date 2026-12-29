@@ -19,8 +19,11 @@ class Context(val noBackupFilesDir: File, val contentResolver: ContentResolver)
 data class UriPermission(val uri: Uri, val isReadPermission: Boolean, val isWritePermission: Boolean)
 class ContentResolver {
     val persistedUriPermissions = mutableListOf<UriPermission>()
-    fun query(uri: Uri, columns: Array<String>, selection: String?, args: Array<String>?, order: String?) =
-        Cursor(uri.pathSegments.last())
+    var queries = 0
+    fun query(uri: Uri, columns: Array<String>, selection: String?, args: Array<String>?, order: String?): Cursor? {
+        queries++
+        return Cursor(uri.pathSegments.last())
+    }
     class Cursor(private val id: String) : AutoCloseable {
         fun moveToFirst() = true
         fun getString(index: Int) = id
@@ -133,6 +136,7 @@ import android.content.ContentResolver
 import android.content.Context
 import android.content.UriPermission
 import android.net.Uri
+import android.provider.DocumentsContract as Docs
 import android.util.AtomicFile
 import java.io.File
 import java.io.IOException
@@ -197,6 +201,61 @@ fun main() {
         base.writeBytes(good)
         journal.clear(context, ready)
         expect(journal.read(context) == null)
+
+        // Create and rename the same document IDs used by the app's own Downloads provider.
+        val localTree = Uri.parse(LOCAL_DOWNLOAD_TREE)
+        fun localUri(id: String) = Docs.buildDocumentUriUsingTree(localTree, id)
+        val files = LocalDownloadFiles(File(root, "local-downloads"), LOCAL_DOWNLOAD_ROOT)
+        val group = files.create(LOCAL_DOWNLOAD_ROOT, "Игры + игры", true)
+        val tempId = files.create(group, ".gostex-" + job.id + ".partial", false)
+        val archive = job.copy(source = localUri(files.finish(tempId, job.title)))
+        val localResolver = ContentResolver()
+        val localContext = Context(root, localResolver)
+        localResolver.offered += tree
+        check(journal.retainAccess(localContext, archive)) { "Built-in Downloads incorrectly requires a source grant" }
+        expect(localResolver.requests == listOf(tree to 3))
+        expect(journal.hasSourceAccess(localContext, archive) && journal.hasAccess(localContext, archive))
+        journal.begin(localContext, archive)
+        val interrupted = archive.copy(stagingId = staged.stagingId)
+        journal.update(localContext, archive, interrupted)
+        val restoredResolver = ContentResolver()
+        val restoredContext = Context(root, restoredResolver)
+        expect(journal.read(restoredContext) == interrupted && journal.hasSourceAccess(restoredContext, interrupted))
+        expect(!journal.hasAccess(restoredContext, interrupted))
+        restoredResolver.persistedUriPermissions += UriPermission(tree, true, false)
+        expect(!journal.retainAccess(restoredContext, interrupted) && !journal.hasAccess(restoredContext, interrupted))
+        restoredResolver.offered += tree
+        expect(journal.reconnectDestination(restoredContext, interrupted, tree))
+        expect(journal.hasAccess(restoredContext, interrupted) && restoredResolver.requests.all { it == (tree to 3) })
+        journal.clear(restoredContext, interrupted)
+        for (name in listOf("Game.7Z", "Game.rar", "Game.ZIP")) {
+            val fromRoot = job.copy(source = localUri("local/" + name), title = name)
+            expect(journal.retainAccess(localContext, fromRoot))
+        }
+        val rawLocal = archive.source.toString()
+        val malformed = listOf(
+            localTree, localUri(LOCAL_DOWNLOAD_ROOT), localUri(tempId), localUri("$tempId/game.zip"),
+            localUri("local2/game.zip"), localUri("local/../game.zip"), localUri("local/./game.zip"),
+            localUri("local//game.zip"), localUri("local/folder\\game.zip"), localUri("local/game.bin"),
+            localUri("local/" + "а".repeat(128) + "/game.zip"), localUri("local/game.zip/"),
+            Uri.parse(rawLocal.replace("%2F", "%2f")), Uri.parse(rawLocal.replace("/tree/local/", "/tree/other/")),
+            Uri.parse(rawLocal + "?alias=1"), Uri.parse(rawLocal + "#1"),
+            Docs.buildDocumentUri(LOCAL_DOWNLOAD_AUTHORITY, "local/game.zip"),
+        )
+        for (invalid in malformed) {
+            // Even a spurious permission must not turn a malformed local URI into a completed archive.
+            val fake = UriPermission(invalid, true, false)
+            localResolver.persistedUriPermissions += fake
+            val bad = job.copy(source = invalid)
+            expect(!journal.hasSourceAccess(localContext, bad) && !journal.retainAccess(localContext, bad))
+            rejected { journal.begin(localContext, bad) }
+            localResolver.persistedUriPermissions.remove(fake)
+        }
+        expect(!journal.retainAccess(localContext, archive.copy(title = "other.zip")))
+        expect(localResolver.requests == listOf(tree to 3))
+        val lookalike = Uri.parse(rawLocal.replace(LOCAL_DOWNLOAD_AUTHORITY, LOCAL_DOWNLOAD_AUTHORITY + ".other"))
+        expect(!journal.hasSourceAccess(localContext, archive.copy(source = lookalike)))
+        expect(localResolver.queries == 0 && restoredResolver.queries == 0)
 
         val start = CountDownLatch(1)
         val saved = AtomicInteger()
@@ -276,6 +335,8 @@ with tempfile.TemporaryDirectory(prefix="gostex-archive-recovery-") as tmp:
         str(JAVA), "-cp", os.pathsep.join(map(str, COMPILER)), "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler",
         "-no-stdlib", "-no-reflect", "-classpath", str(COMPILER[1]), "-d", str(classes),
         str(production / "GameArchiveRecovery.kt"), str(production / "TorrDownloadPaths.kt"),
+        str(production / "GameArchivePlan.kt"), str(production / "LocalDownloadTree.kt"),
+        str(production / "LocalDownloadFiles.kt"),
         *map(str, sorted(folder.glob("*.kt"))),
     ], check=True, timeout=60)
     subprocess.run([str(JAVA), "-cp", os.pathsep.join(map(str, [classes, COMPILER[1]])), "tv.orbit.shield.ChecksKt"],

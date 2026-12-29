@@ -171,8 +171,38 @@ fun main(args: Array<String>) {
             check(!TorrDownloadResumeOptions.read(ctx))
             TorrDownloadResumeOptions.write(ctx, true)
             listOf(interruptedHttp, interruptedTorrent, manuallyPaused, failed, prefetch, noValidator, bundled, parked, finalizing,
-                selectedQueued, selectedActive, selectedPaused, selectedWeak, autoActive,
+                selectedQueued.copy(pinned = false), selectedActive.copy(pinned = false), selectedPaused, selectedWeak, autoActive,
                 restart.copy(state = "running")).forEach { TorrDownloadStore.add(ctx, it) }
+            val card = selectedActive.prefetchMovieId
+            val queued = row(selectedQueued.id)
+            val active = row(selectedActive.id)
+            check(TorrDownloadStore.pinEpisode(ctx, active, "movie:other") == null)
+            check(TorrDownloadStore.pinEpisode(ctx, manuallyPaused, "") == null)
+            check(TorrDownloadStore.pinEpisode(ctx, interruptedHttp, card) == null)
+            for (stale in listOf(active.copy(tree = "other"), active.copy(document = "other"),
+                active.copy(backend = TorrBackend.EXTERNAL), active.copy(total = 1), active.copy(index = 1))) {
+                check(TorrDownloadStore.pinEpisode(ctx, stale, card) == null)
+            }
+            val before = ctx.journalFile.readText()
+            ctx.failWriteOnce = true
+            check(runCatching { TorrDownloadStore.pinEpisode(ctx, active, card) }.isFailure)
+            check(row(active.id) == active && ctx.journalFile.readText() == before)
+            check(TorrDownloadStore.pinEpisode(ctx, queued, card) == selectedQueued)
+            // The worker claimed the row and committed a checkpoint while the card was open.
+            val snapshot = active.copy(state = "queued", offset = 0, etag = null)
+            check(TorrDownloadStore.pinEpisode(ctx, snapshot, card) == selectedActive)
+            check(TorrDownloadStore.pinEpisode(ctx, snapshot, card) == selectedActive)
+            check(runCatching { TorrDownloadStore.update(ctx, active.id) { it.copy(pinned = false) } }.isFailure)
+            check(TorrDownloadStore.pinEpisode(ctx, selectedPaused.copy(state = "running"), card) == null)
+            check(TorrDownloadStore.beginDiscard(ctx, selectedPaused.id) == selectedPaused)
+            check(TorrDownloadStore.pinEpisode(ctx, selectedPaused, card) == null)
+            TorrDownloadStore.endDiscard(selectedPaused.id)
+            val renaming = selected("20").copy(state = "finalizing", pinned = false, offset = legacy.total, etag = tag)
+            TorrDownloadStore.add(ctx, renaming)
+            check(TorrDownloadStore.pinEpisode(ctx, renaming, card) == renaming && row(renaming.id) == renaming)
+            val done = TorrDownloadStore.update(ctx, renaming.id) { it.copy(state = "done") }
+            check(TorrDownloadStore.pinEpisode(ctx, done, card) == done.copy(pinned = true))
+            println("PASS: promoting an episode preserves its checkpoint, commit, identity, rename and pause boundaries")
             TorrDownloadStore.add(ctx, sessionJob, admitted)
             TorrDownloadStore.queue(ctx, listOf(SESSION_ID))
             check(TorrDownloadStore.takeRecoveredQueue().isEmpty())

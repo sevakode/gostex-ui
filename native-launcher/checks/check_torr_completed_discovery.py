@@ -6,6 +6,10 @@ from kotlin_toolchain import JAVA, COMPILER, ROOT, CACHE
 
 base = ROOT / "native-launcher/app/src/main/java/tv/orbit/shield"
 library = (base / "MovieLibraryActivity.kt").read_text(encoding="utf-8")
+save = library[library.index("private fun saveTorrentOffline("):library.index("private suspend fun savedEpisodeOrder(")]
+assert "request = TorrPrefetch.Request.SAVE_OFFLINE" in save
+assert save.index("TorrPrefetch.savedStatus(context, first)") < save.index("TorrDownloadStore.pinEpisode(context, first, movieId)")
+assert library.count("TorrPrefetch.Request.SAVE_OFFLINE") == 1
 partial_rows = library[library.index("items(partialEpisodes,"):library.index("items(offlineEpisodes,")]
 saved_rows = library[library.index("items(offlineEpisodes,"):library.index("missingTorrent?.let", library.index("items(offlineEpisodes,"))]
 for rows in (partial_rows, saved_rows):
@@ -226,6 +230,12 @@ internal object TorrDownloadStore {
  fun beginDiscard(context:Context,id:String):TorrDownloadJob?=jobs.value.singleOrNull { it.id==id && it.state=="paused" }
  fun finishDiscard(context:Context,id:String) { jobs.value=jobs.value.filterNot { it.id==id } }
  fun queue(context:Context,ids:List<String>) {}
+ fun pinEpisode(context:Context,expected:TorrDownloadJob,movieId:String):TorrDownloadJob? {
+  check(expected in jobs.value && expected.prefetchMovieId==movieId && movieId.isNotBlank())
+  val selected=expected.copy(pinned=true)
+  jobs.value=jobs.value.map { if(it.id==expected.id) selected else it }
+  return selected
+ }
 }
 object PortableMaintenance { var running=false }
 object TorrDownloadSpace { fun read(context:Context)=0 }
@@ -705,7 +715,7 @@ fun main()=runBlocking {
 
  val bundled=TorrBackend.BUNDLED
  suspend fun explicit(entry:TorrCatalogEntry,currentId:Int) =
-  TorrPrefetch.start(ctx,"movie",entry,entry.files,currentId,bundled,ensureSelected=true) { true }
+  TorrPrefetch.start(ctx,"movie",entry,entry.files,currentId,bundled,request=TorrPrefetch.Request.SAVE_OFFLINE) { true }
  ctx=downloadFixture()
  TorrPrefetch.setCount(ctx,0)
  val bundledEntry=TorrServerCatalog.entry.copy(files=listOf(newFile,TorrCatalogFile(42,"Season/Disc/other.mkv",100)))
@@ -724,6 +734,27 @@ fun main()=runBlocking {
  // An exact external job retains its engine and partial when selected from a bundled source.
  ctx=downloadFixture()
  val externalCopy=stopped.copy(backend=TorrBackend.EXTERNAL)
+ val prefetched=externalCopy.copy(state="running",pinned=false)
+ store(prefetched)
+ check(TorrPrefetch.start(ctx,"movie",bundledEntry,bundledEntry.files,newFile.id,
+  bundled,request=TorrPrefetch.Request.PLAY_SELECTED) { true }==prefetched)
+ check(TorrDownloadStore.jobs.value==listOf(prefetched))
+ check(explicit(bundledEntry,newFile.id)==prefetched.copy(pinned=true))
+ check(explicit(bundledEntry,newFile.id)==prefetched.copy(pinned=true))
+ check(TorrDownloadStore.jobs.value==listOf(prefetched.copy(pinned=true)))
+ val waitingCopyForSave=prefetched.copy(state="queued",error="waiting_torrserver")
+ store(waitingCopyForSave)
+ check(explicit(bundledEntry,newFile.id)==waitingCopyForSave.copy(pinned=true))
+ val manualCopyForSave=prefetched.copy(prefetchMovieId="")
+ store(manualCopyForSave)
+ check(explicit(bundledEntry,newFile.id)==manualCopyForSave)
+ check(TorrDownloadStore.jobs.value==listOf(manualCopyForSave))
+ check(TorrDownloadActions.starts==0 && ctx.contentResolver.creates==0)
+ println("PASS: saving existing prefetch pins only the intended episode without a second worker or file")
+ store(externalCopy.copy(pinned=false))
+ check(explicit(bundledEntry,newFile.id)==externalCopy.copy(state="queued"))
+ check(TorrDownloadActions.starts==1 && ctx.contentResolver.creates==0)
+ ctx=downloadFixture()
  store(externalCopy)
  val externalResumed=externalCopy.copy(state="queued")
  check(explicit(bundledEntry,newFile.id)==externalResumed)
@@ -757,7 +788,7 @@ fun main()=runBlocking {
 
  ctx=downloadFixture()
  suspend fun reuseFromExternal() = TorrPrefetch.start(ctx,"movie",bundledEntry,bundledEntry.files,newFile.id,
-     TorrBackend.EXTERNAL, reuseOnly=true) { true }
+     TorrBackend.EXTERNAL, request=TorrPrefetch.Request.REUSE_ONLY) { true }
  TorrDownloadStore.broken=true
  check(reuseFromExternal()==null && ctx.contentResolver.creates==0)
  TorrDownloadStore.broken=false

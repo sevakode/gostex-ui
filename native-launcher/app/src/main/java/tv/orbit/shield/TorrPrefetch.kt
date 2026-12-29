@@ -78,7 +78,9 @@ internal object TorrPrefetch {
         }
     }
 
-    /** Prepare prefetch jobs, or reuse a durable selected file when there is another-engine download. */
+    enum class Request { PREFETCH, PLAY_SELECTED, REUSE_ONLY, SAVE_OFFLINE }
+
+    /** Only the save action promotes an existing prefetch to a user-selected download. */
     suspend fun start(
         context: Context,
         movieId: String,
@@ -86,14 +88,13 @@ internal object TorrPrefetch {
         videos: List<TorrCatalogFile>,
         currentId: Int,
         backend: TorrBackend = TorrBackend.EXTERNAL,
-        ensureSelected: Boolean = false,
-        reuseOnly: Boolean = false,
+        request: Request = Request.PREFETCH,
         resumedJobId: String? = null,
         canStart: () -> Boolean,
     ): TorrDownloadJob? {
         if (PortableMaintenance.running || !canStart()) return null
         val file = videos.singleOrNull { it.id == currentId && it.size > 0 && it in entry.files } ?: return null
-        if (ensureSelected || reuseOnly) return startSelected(context, movieId, entry, file, backend, reuseOnly, canStart)
+        if (request != Request.PREFETCH) return startSelected(context, movieId, entry, file, backend, request, canStart)
         fun selected(tree: Uri) = singleMovieJob(
             matchingJobs(entry, file).filter { it.backend == backend && it.tree == tree.toString() }, movieId,
         )
@@ -200,10 +201,10 @@ internal object TorrPrefetch {
 
     private suspend fun startSelected(
         context: Context, movieId: String, entry: TorrCatalogEntry, file: TorrCatalogFile,
-        backend: TorrBackend, reuseOnly: Boolean, canStart: () -> Boolean,
+        backend: TorrBackend, request: Request, canStart: () -> Boolean,
     ): TorrDownloadJob? {
         if (!infoHash.matches(entry.hash) || file.id <= 0 || !TorrPlayback.isVideo(file.path)) return null
-        if (reuseOnly && matchingJobs(entry, file).none { it.backend != backend }) return null
+        if (request == Request.REUSE_ONLY && matchingJobs(entry, file).none { it.backend != backend }) return null
         val (job, freshFolder) = withContext(Dispatchers.IO) {
             if (PortableMaintenance.running) return@withContext null
             TorrDownloadStore.recover(context)
@@ -232,7 +233,7 @@ internal object TorrPrefetch {
                 val existing = selectExisting(matches) ?: return@withContext null
                 return@withContext existing to null
             }
-            if (reuseOnly) return@withContext null
+            if (request == Request.REUSE_ONLY) return@withContext null
             val tree = folder ?: return@withContext null
             val fresh = prepare(context, movieId, tree, entry, listOf(file), file.id, backend, ensureSelected = true)
                 .singleOrNull()
@@ -242,9 +243,13 @@ internal object TorrPrefetch {
         } ?: return null
         if (PortableMaintenance.running || !canStart() ||
             freshFolder != null && destination(context)?.toString() != freshFolder) return null
-        val current = TorrDownloadStore.jobs.value.firstOrNull { it.id == job.id } ?: return null
+        val current = if (request == Request.SAVE_OFFLINE && !job.pinned && job.prefetchMovieId == movieId && job.state != "done") {
+            withContext(Dispatchers.IO) { TorrDownloadStore.pinEpisode(context, job, movieId) }
+        } else TorrDownloadStore.jobs.value.firstOrNull { it.id == job.id }
+        if (current == null || PortableMaintenance.running || !canStart()) return null
         if (current.error == "video_invalid") return null
-        if (current.state in setOf("paused", "error", "queued")) {
+        // A queued job already has a worker or a recovery hold. Keep its wait reason intact.
+        if (current.state in setOf("paused", "error")) {
             try {
                 TorrDownloadActions.startMany(context, listOf(current.id))
             } catch (cancelled: kotlinx.coroutines.CancellationException) {

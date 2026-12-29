@@ -45,6 +45,7 @@ internal object GameArchiveRecovery {
     private val publicDownloads = Regex("/storage/emulated/[0-9]+/Download")
     private val indexedDownload = Regex("msf:[1-9][0-9]*")
     private val uuid = Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+    private val localPartial = Regex("\\.gostex-" + uuid.pattern + "\\.partial")
     private val fingerprint = Regex("[0-9a-f]{64}")
 
     private fun file(context: Context) = File(context.noBackupFilesDir, "game-archive-recovery")
@@ -164,7 +165,9 @@ internal object GameArchiveRecovery {
 
     private fun validate(job: Job) {
         val sourceIds = job.source.pathSegments
-        val sourceValid = validUri(job.source) && when (sourceIds.size) {
+        val sourceValid = if (job.source.authority == LOCAL_DOWNLOAD_AUTHORITY) {
+            localArchiveName(job.source) == job.title
+        } else validUri(job.source) && when (sourceIds.size) {
             2 -> sourceIds[0] == "document" && validDocumentId(sourceIds[1])
             4 -> sourceIds[0] == "tree" && validDocumentId(sourceIds[1]) &&
                 sourceIds[2] == "document" && validDocumentId(sourceIds[3])
@@ -278,8 +281,27 @@ internal object GameArchiveRecovery {
         }
     }
 
-    private fun sourceGranted(grants: List<UriPermission>, source: Uri): Boolean = grants.any { grant ->
-        grant.isReadPermission && (grant.uri == source || inGrantedTree(source, grant.uri))
+    private fun sourceGranted(grants: List<UriPermission>, source: Uri): Boolean {
+        if (source.authority == LOCAL_DOWNLOAD_AUTHORITY) return localArchiveName(source) != null
+        return grants.any { grant ->
+            grant.isReadPermission && (grant.uri == source || inGrantedTree(source, grant.uri))
+        }
+    }
+
+    // The owner UID needs no SAF grant. Check the provider's canonical ID without opening
+    // the archive here. Storage reopens it and verifies the saved plan on resume.
+    private fun localArchiveName(source: Uri): String? {
+        if (!validUri(source)) return null
+        val id = source.pathSegments.getOrNull(3) ?: return null
+        if (!validDocumentId(id) || !id.startsWith("$LOCAL_DOWNLOAD_ROOT/") ||
+            Docs.buildDocumentUriUsingTree(Uri.parse(LOCAL_DOWNLOAD_TREE), id) != source) return null
+        val parts = id.substringAfter('/').split('/')
+        for (name in parts) {
+            if (name.isBlank() || name == "." || name == ".." || '\\' in name || localPartial.matches(name)) return null
+            val bytes = name.toByteArray()
+            if (bytes.size > 255 || bytes.decodeToString() != name) return null
+        }
+        return parts.last().takeIf { GameArchiveFormat.supportsName(it) }
     }
 
     fun canReconnectIndexedDownload(job: Job, selected: Uri): Boolean {

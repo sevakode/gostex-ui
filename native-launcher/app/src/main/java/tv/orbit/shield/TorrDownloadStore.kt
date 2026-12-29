@@ -290,6 +290,22 @@ internal object TorrDownloadStore {
 
     @Synchronized fun invalidateSession(id: String) { sessions.remove(id) }
 
+    /** Keep the selected episode without replacing the worker's document, checkpoint or queue state. */
+    @Synchronized fun pinEpisode(context: Context, expected: TorrDownloadJob, movieId: String): TorrDownloadJob? {
+        init(context)
+        val job = mutable.value.firstOrNull { it.id == expected.id } ?: return null
+        if (movieId.isBlank() || job.prefetchMovieId != movieId || job.http != null ||
+            job.error == "video_invalid" || job.id in discardingJobs || !canUseSource(job)) return null
+        // A checkpoint or a worker claiming the row can race the card. A new pause takes precedence.
+        if (expected.copy(offset = job.offset, etag = job.etag, state = job.state, error = job.error, pinned = job.pinned) != job ||
+            (job.state in setOf("paused", "error") && job.state != expected.state)) return null
+        // The rename transaction owns its exact snapshot until the completed URI is committed.
+        if (job.pinned || job.state == "finalizing") return job
+        val pinned = job.copy(pinned = true)
+        persist(mutable.value.map { if (it.id == job.id) pinned else it })
+        return pinned
+    }
+
     @Synchronized fun update(context: Context, id: String, transform: (TorrDownloadJob) -> TorrDownloadJob): TorrDownloadJob {
         init(context)
         val old = mutable.value.firstOrNull { it.id == id } ?: throw IOException("Download not found")

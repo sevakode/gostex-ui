@@ -130,6 +130,15 @@ internal object TorrPrefetch {
         else owned.singleOrNull()
     }
 
+    /** Recheck the live queue at HTTP handoff. Never enqueue or resume anything from this check. */
+    fun activeBeforeStream(movieId: String, entry: TorrCatalogEntry, file: TorrCatalogFile): TorrDownloadJob? {
+        if (PortableMaintenance.running || file.size <= 0 || file !in entry.files) return null
+        val active = matchingJobs(entry, file).filter {
+            it.state in setOf("queued", "running", "finalizing") && it.error != "video_invalid"
+        }
+        return singleMovieJob(active, movieId)
+    }
+
     /** A former default folder can still contain the exact file owned by the active worker. */
     fun existingExternalPlaybackJob(
         context: Context, movieId: String, entry: TorrCatalogEntry, file: TorrCatalogFile,

@@ -11,6 +11,9 @@ saved_rows = library[library.index("items(offlineEpisodes,"):library.index("miss
 for rows in (partial_rows, saved_rows):
     assert "exactFileId = job.index, exactJobId = job.id" in rows
 prepare = library[library.index("private fun prepareTorrent("):library.index("private fun showTorrentGrowing(")]
+handoff = prepare[prepare.index("fun launchPlayer(localUri:"):prepare.index("startMovieIntent(intent, identified")]
+assert "localUri == null && movieId != null" in handoff
+assert handoff.index("TorrPrefetch.activeBeforeStream(") < handoff.index("showTorrentGrowing(active, ::launchPlayer)")
 exact = prepare[prepare.index("if (exactJobId != null) {"):prepare.index("val existingExternal")]
 assert "TorrPrefetch.exactPlaybackJob" in exact and "TorrPrefetch.start(" not in exact
 assert prepare.index("exactJobId != null -> error") < prepare.index("backend == TorrBackend.BUNDLED -> {")
@@ -503,6 +506,24 @@ fun main()=runBlocking {
 
  ctx=fixture()
  val selectedFile=currentEntry.files.single { it.id==running.index }
+ fun handoff() = TorrPrefetch.activeBeforeStream("movie",currentEntry,selectedFile)
+ store()
+ check(handoff()==null)
+ for (phase in listOf("queued","running","finalizing")) {
+  val active=running.copy(state=phase)
+  store(active)
+  check(handoff()==active)
+  store(active,active.copy(id="other"))
+  check(handoff()==null)
+ }
+ store(manual)
+ check(handoff()==manual)
+ store(manual.copy(backend=TorrBackend.BUNDLED))
+ check(handoff()?.id==manual.id)
+ store(paused, running.copy(prefetchMovieId="other"), running.copy(total=99),
+  running.copy(index=9), running.copy(hash="other"), running.copy(error="video_invalid"))
+ check(handoff()==null && TorrDownloadActions.starts==0)
+ println("PASS: late download replaces the pending HTTP handoff without starting another worker")
  val replacementTree=Uri.parse("content://provider/tree/replacement")
  ctx.contentResolver.persistedUriPermissions+=Permission(replacementTree)
  ctx.prefs.values["downloads.folder"]=replacementTree.toString()

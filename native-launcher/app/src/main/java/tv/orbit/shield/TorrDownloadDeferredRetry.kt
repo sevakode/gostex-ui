@@ -23,6 +23,34 @@ internal class TorrDownloadDeferredRetry {
 
     fun deadline(id: String): Long? = schedules[id]?.deadline
 
+    data class Choice(val job: TorrDownloadJob? = null, val wakeAt: Long? = null)
+
+    /** The single worker cannot interrupt an episode once it starts prefetching it. */
+    fun choose(eligible: List<TorrDownloadJob>, now: Long, hasReader: (String) -> Boolean): Choice {
+        var watching = false
+        for (job in eligible) {
+            val retryAt = deadline(job.id) ?: continue
+            if (!hasReader(job.id)) continue
+            if (retryAt <= now) return Choice(job)
+            watching = true
+        }
+        var wake: Long? = null
+        for (job in eligible) {
+            val retryAt = deadline(job.id)
+            if (retryAt != null && retryAt > now) {
+                wake = minOf(wake ?: retryAt, retryAt)
+            } else if (watching && !job.pinned && job.prefetchMovieId.isNotBlank()) {
+                // Closing the player does not wake the worker. Only recheck while
+                // a ready prefetch is actually held, without shortening the retry.
+                val recheck = now + 1_000L
+                wake = minOf(wake ?: recheck, recheck)
+            } else {
+                return Choice(job)
+            }
+        }
+        return Choice(wakeAt = wake)
+    }
+
     fun forget(id: String) {
         schedules.remove(id)
     }

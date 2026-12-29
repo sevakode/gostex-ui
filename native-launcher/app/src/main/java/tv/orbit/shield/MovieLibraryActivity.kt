@@ -1074,6 +1074,15 @@ class MovieLibraryActivity : ComponentActivity() {
                         if (!stillSelected()) { localUri?.let { TorrGrowingVideo.close(this@MovieLibraryActivity, it) }; return }
                         if (backend == TorrBackend.BUNDLED && localUri == null) return
                         val file = videos[index]
+                        // A prefetch can start while the buffer dialog is open or VLC is away.
+                        // Reuse the writer on explicit replay as well as the initial handoff.
+                        if (localUri == null && movieId != null) {
+                            val active = TorrPrefetch.activeBeforeStream(movieId, entry, file)
+                            if (active != null) {
+                                showTorrentGrowing(active, ::launchPlayer)
+                                return
+                            }
+                        }
                         val url = TorrPlayback.url(entry.hash, file.id)
                         val intent = Intent(Intent.ACTION_VIEW).setDataAndType(localUri ?: Uri.parse(url), "video/*")
                             .addFlags(if (localUri != null) Intent.FLAG_GRANT_READ_URI_PERMISSION else 0)

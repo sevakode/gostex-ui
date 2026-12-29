@@ -31,8 +31,90 @@ start = chooser.index('private fun isGostexVlc(')
 end = chooser.index('private val tvFrameworkStubPackages', start)
 policy = chooser[start:end]
 
+# Run the actual Downloads navigation code with a synthetic player and dialogs.
+# The next episode can enter the queue while VLC still owns its direct HTTP stream.
+main = (sources / 'MainActivity.kt').read_text(encoding='utf-8')
+growing = (sources / 'TorrPreparationDialog.kt').read_text(encoding='utf-8')
+assert 'TorrPreparationDialog.showGrowing(this, job, allowAutoOpen = allowAutoOpen,' in main
+assert 'if (allowAutoOpen && readable && TorrPlaybackPreferences.autoPlay(activity))' in growing
+assert 'if (canRead(now)) open(now)' in growing
+route = main[main.index('    internal fun prepareTorrPlayback('):main.index('    internal fun findTorrentCover(')]
+route = route.replace('android.app.AlertDialog', 'Dialog')
+fixture = r'''
+private object PortableMaintenance { const val running = false }
+private object R { object string { const val torr_play_failed = 1 } }
+private object TorrPlayback { fun url(hash: String, id: Int) = hash + id }
+private object Uri { fun parse(value: String) = value }
+private class Intent(action: String) {
+    companion object { const val ACTION_VIEW = "view" }
+    fun setDataAndType(url: String, type: String) = this
+}
+private class Dialog(val preload: Boolean, val open: () -> Unit, val dismiss: () -> Unit)
+private object TorrPreparationDialog {
+    fun matchingDownload(owner: Downloads, hash: String, id: Int, size: Long): String? {
+        check(hash == "hash" && id == 3 && size == 123L)
+        return owner.local
+    }
+    fun show(owner: Downloads, hash: String, id: Int, onOpen: () -> Unit, onDismiss: () -> Unit,
+             startPreload: Boolean) = Dialog(startPreload, onOpen, onDismiss)
+}
+private class Downloads {
+    val isFinishing = false
+    val isDestroyed = false
+    var torrDownloadMessage = 0
+    fun getString(id: Int) = id
+    var torrentPlaybackDialog: Dialog? = null
+    var local: String? = null
+    var localDialog: Pair<String, Boolean>? = null
+    var streamStarts = 0
+    lateinit var back: () -> Unit
+    val videoPlayer = this
+    fun open(intent: Intent, onError: () -> Unit, onReturned: () -> Unit) {
+        streamStarts++
+        back = onReturned
+    }
+    fun playTorrentJob(job: String, allowAutoOpen: Boolean = true) {
+        localDialog = job to allowAutoOpen
+    }
+''' + route + r'''
+}
+private fun checkPlayerReturn() {
+    fun stream() = Downloads().apply {
+        prepareTorrPlayback("hash", 3, 123)
+        check(torrentPlaybackDialog!!.preload)
+        torrentPlaybackDialog!!.open()
+        check(streamStarts == 1)
+    }
+    stream().apply {
+        local = "episode3"
+        back()
+        check(localDialog == ("episode3" to false)) { "Back permitted a second launch via the new local copy" }
+        check(streamStarts == 1)
+    }
+    stream().apply {
+        back()
+        check(!torrentPlaybackDialog!!.preload && streamStarts == 1)
+        local = "episode3"
+        torrentPlaybackDialog!!.open()
+        check(localDialog?.first == local && streamStarts == 1) { "Explicit replay bypassed the local job" }
+    }
+    stream().apply {
+        back()
+        torrentPlaybackDialog!!.open()
+        check(streamStarts == 2) // explicit replay without a local job
+    }
+    Downloads().apply {
+        local = "episode3"
+        prepareTorrPlayback("hash", 3, 123)
+        check(localDialog == ("episode3" to true)) // fresh selection respects the autoplay preference
+    }
+    println("PASS: Back keeps the new local job manual, explicit replay rechecks the queue")
+}
+'''
+
 checks = r'''
 fun main() {
+    checkPlayerReturn()
     val patched = "tv.gostex.vlc"
     val debug = "tv.gostex.vlc.debug"
     val stock = "org.videolan.vlc"
@@ -67,7 +149,7 @@ fun main() {
 with tempfile.TemporaryDirectory(prefix='gostex-torr-player-route-') as td:
     folder = Path(td)
     kotlin = folder / 'Checks.kt'
-    kotlin.write_text('package tv.orbit.shield\n\n' + policy + checks, encoding='utf-8')
+    kotlin.write_text('package tv.orbit.shield\n\n' + policy + fixture + checks, encoding='utf-8')
     classes = folder / 'classes'
     subprocess.run([
         str(JAVA), '-cp', ':'.join(map(str, COMPILER)), 'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler',

@@ -8,6 +8,35 @@ from kotlin_toolchain import COMPILER, JAVA, ROOT
 
 checks = '''package tv.orbit.shield
 
+internal data class TorrDownloadJob(
+    val id: String, val prefetchMovieId: String = "", val pinned: Boolean = false,
+)
+
+private fun checkWatching() {
+    val retry = TorrDownloadDeferredRetry()
+    val current = TorrDownloadJob("playing", "series")
+    val next = TorrDownloadJob("next", "series")
+    val manual = TorrDownloadJob("manual")
+    val pinned = next.copy(id = "saved", pinned = true)
+    val queue = listOf(next, current)
+    fun choose(now: Long, jobs: List<TorrDownloadJob> = queue, watching: Boolean = true) =
+        retry.choose(jobs, now) { watching && it == current.id }
+    check(retry.defer(current.id, 100L, "source_timeout", 1_000L))
+    check(choose(1_000L).let { it.job == null && it.wakeAt == 2_000L })
+    check(choose(15_500L).wakeAt == 16_000L)
+    check(choose(16_000L).job == current)
+    check(choose(1_001L, queue + manual).job == manual)
+    check(choose(1_001L, queue + pinned).job == pinned)
+    check(choose(1_001L, listOf(current)).wakeAt == 16_000L)
+    check(choose(2_000L, watching = false).job == next)
+    check(choose(2_000L, listOf(next)).job == next)
+    check(choose(2_000L, emptyList()).let { it.job == null && it.wakeAt == null })
+    check(retry.deadline(current.id) == 16_000L)
+    retry.forget(current.id)
+    check(choose(2_000L).job == next)
+    println("PASS: a watched retry precedes prefetch, preserves backoff and allows independent manual jobs")
+}
+
 private fun checkDeferredRetries() {
     val retry = TorrDownloadDeferredRetry()
     val reasons = listOf("source_timeout", "source_connect", "source_io", "source_incomplete")
@@ -61,6 +90,7 @@ fun main() {
     check(recovered.delayAfterFailure(reason, 600, enabled = true) == null)
   println("PASS: durable progress renews retry budget; stalls, disabled retries and permanent errors stay bounded")
   checkDeferredRetries()
+  checkWatching()
 }
 '''
 with tempfile.TemporaryDirectory(prefix='gostex-recovery-test-') as td:

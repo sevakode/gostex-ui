@@ -332,11 +332,11 @@ class MainActivity : ComponentActivity() {
         else chooseTorrDestination(entry, listOf(file), backend, playWhenReady = true)
     }
 
-    internal fun playTorrentJob(job: TorrDownloadJob) {
+    internal fun playTorrentJob(job: TorrDownloadJob, allowAutoOpen: Boolean = true) {
         if (PortableMaintenance.running) return
         torrentPlaybackDialog?.dismiss()
         var dialog: android.app.AlertDialog? = null
-        dialog = TorrPreparationDialog.showGrowing(this, job, onOpen = { uri ->
+        dialog = TorrPreparationDialog.showGrowing(this, job, allowAutoOpen = allowAutoOpen, onOpen = { uri ->
             videoPlayer.open(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "video/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
                 onError = { torrDownloadMessage = getString(R.string.torr_play_failed) },
                 resumeIdentity = TorrPlayback.url(job.hash, job.index),
@@ -350,12 +350,19 @@ class MainActivity : ComponentActivity() {
         if (PortableMaintenance.running) return
         val local = TorrPreparationDialog.matchingDownload(this, hash, fileId, fileSize)
         if (local != null) {
-            playTorrentJob(local)
+            // Prefetch can create this job while VLC is playing. Back restores controls only.
+            playTorrentJob(local, allowAutoOpen = startPreload)
             return
         }
         torrentPlaybackDialog?.dismiss()
         var dialog: android.app.AlertDialog? = null
-        dialog = TorrPreparationDialog.show(this, hash, fileId, onOpen = {
+        dialog = TorrPreparationDialog.show(this, hash, fileId, onOpen = openPlayer@{
+            // The transfer may have appeared while the preparation dialog was open.
+            val queued = TorrPreparationDialog.matchingDownload(this, hash, fileId, fileSize)
+            if (queued != null) {
+                playTorrentJob(queued)
+                return@openPlayer
+            }
             runCatching {
                 val url = Uri.parse(TorrPlayback.url(hash, fileId))
                 videoPlayer.open(Intent(Intent.ACTION_VIEW).setDataAndType(url, "video/*"),
@@ -446,7 +453,7 @@ class MainActivity : ComponentActivity() {
                 torrDownloadMessage = getString(R.string.torr_download_added)
                 if (request.playWhenReady && !isFinishing && !isDestroyed &&
                     lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
-                    jobs.singleOrNull()?.let(::playTorrentJob)
+                    jobs.singleOrNull()?.let { playTorrentJob(it) }
                 }
             } catch (error: TorrDownloadPartialBatch) {
                 torrDownloadMessage = getString(R.string.torr_download_partial_batch, error.prepared)

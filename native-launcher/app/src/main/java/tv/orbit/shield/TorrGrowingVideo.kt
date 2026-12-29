@@ -112,6 +112,16 @@ internal object TorrGrowingVideo {
         return transfer.lock.withLock { transfer.ready() }
     }
 
+    /** An issued URI alone does not mean that a player is still reading the file. */
+    fun hasDeferredReader(jobId: String): Boolean {
+        val transfer = transfers[jobId] ?: return false
+        return transfer.lock.withLock {
+            transfer.deferred && !transfer.finished && sessions.values.any {
+                it.transfer === transfer && !it.closed && !it.terminalReadError && it.openReaders > 0
+            }
+        }
+    }
+
     /** Keep current readers on the verified document while the producer waits for its next attempt. */
     fun defer(jobId: String) {
         val transfer = transfers[jobId] ?: return

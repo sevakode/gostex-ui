@@ -145,15 +145,12 @@ internal class TorrDownloadService : Service() {
                 TorrGrowingVideo.finish(id, success = false)
             }
 
-            val now = SystemClock.elapsedRealtime()
-            var nextWake = Long.MAX_VALUE
-            for (job in queued) {
-                if (!isQueuedForWorker(job, autoRetry)) continue
-                val deadline = deferredRetry.deadline(job.id)
-                if (deadline == null || deadline <= now) return job
-                nextWake = minOf(nextWake, deadline)
-            }
-            if (nextWake == Long.MAX_VALUE) return null
+            val choice = deferredRetry.choose(
+                queued.filter { isQueuedForWorker(it, autoRetry) },
+                SystemClock.elapsedRealtime(), TorrGrowingVideo::hasDeferredReader,
+            )
+            choice.job?.let { return it }
+            val nextWake = choice.wakeAt ?: return null
             if (!showedWaiting) {
                 synchronized(notificationLock) {
                     runCatching { getSystemService(NotificationManager::class.java).notify(

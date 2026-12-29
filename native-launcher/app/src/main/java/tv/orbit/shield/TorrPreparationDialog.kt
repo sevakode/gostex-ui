@@ -33,7 +33,13 @@ internal object TorrPreparationDialog {
     }
 
     /** The transfer owns all network reads. This dialog observes only its local document. */
-    fun showGrowing(activity: ComponentActivity, job: TorrDownloadJob, onOpen: (Uri) -> Unit, onDismiss: () -> Unit): AlertDialog {
+    fun showGrowing(
+        activity: ComponentActivity,
+        job: TorrDownloadJob,
+        onOpen: (Uri) -> Unit,
+        allowAutoOpen: Boolean = true,
+        onDismiss: () -> Unit,
+    ): AlertDialog {
         val dialog = AlertDialog.Builder(activity)
             .setTitle(R.string.movies_growing_title)
             .setMessage(activity.getString(R.string.movies_growing_waiting))
@@ -111,7 +117,7 @@ internal object TorrPreparationDialog {
                     val buttonLabel = activity.getText(if (resumable) R.string.movies_growing_resume else R.string.movies_buffer_open)
                     if (button.text != buttonLabel) button.text = buttonLabel
                     button.isEnabled = readable || resumable
-                    if (readable && TorrPlaybackPreferences.autoPlay(activity)) open(requireNotNull(now))
+                    if (allowAutoOpen && readable && TorrPlaybackPreferences.autoPlay(activity)) open(requireNotNull(now))
                     delay(400)
                 }
             }

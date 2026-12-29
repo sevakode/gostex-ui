@@ -3,10 +3,27 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import xml.etree.ElementTree as ET
 
 from kotlin_toolchain import COMPILER, JAVA, ROOT
 
-source = (ROOT / "native-launcher/app/src/main/java/tv/orbit/shield/VideoPlayerChooser.kt").read_text()
+main = ROOT / "native-launcher/app/src/main"
+sources = main / "java/tv/orbit/shield"
+source = (sources / "VideoPlayerChooser.kt").read_text()
+settings = (sources / "VlcGostexInstall.kt").read_text()
+catalog = (sources / "InstallableAppCatalogUi.kt").read_text()
+preferences = (sources / "TorrPlaybackPreferences.kt").read_text()
+threshold = next(line for line in preferences.splitlines() if line.startswith("internal const val VLC_RECOVERY_VERSION"))
+hints = settings[settings.index("private val vlcReleaseTag"):settings.index("/** Uses the existing on-demand installer")]
+assert "vlcInstallHint(choices.vlcStatus, downloading, installing, permission)" in source
+assert "vlcInstallHint(status, downloading, installing, permission)" in settings
+assert "if (statusText == R.string.app_catalog_not_installed) add(vlcReleaseHint())" in catalog
+assert 'value = if (isVlc) vlcReleaseHint() else ""' in catalog
+for locale in ("values", "values-en", "values-es", "values-ru"):
+    xml = ET.parse(main / "res" / locale / "vlc_install.xml")
+    for key in ("vlc_install_version", "vlc_install_version_no_recovery"):
+        match = xml.findall(f"string[@name='{key}']")
+        assert len(match) == 1 and match[0].text.count("%1$s") == 1, (locale, key)
 
 
 def part(start, end):
@@ -29,7 +46,25 @@ checks = r'''
 private object R { object string {
     const val vlc_install_title = 1
     const val vlc_install_update = 2
+    const val vlc_install_source = 3
+    const val vlc_install_version = 4
+    const val vlc_install_version_no_recovery = 5
+    const val vlc_install_cancel_hint = 6
+    const val app_install_confirm = 7
+    const val vlc_install_permission_hint = 8
+    const val vlc_install_installed = 9
+    const val vlc_install_conflict = 10
 } }
+private annotation class Composable
+private fun tr(id: Int, vararg args: Any) = listOf(id, *args).joinToString("|")
+private object OfficialApkPolicy {
+    const val VLC_PACKAGE = "tv.gostex.vlc"
+    data class Pin(val tag: String, val versionCode: Long)
+    var pin: Pin? = null
+    fun pinFor(pkg: String): Pin? { check(pkg == VLC_PACKAGE); return pin }
+}
+''' + threshold + '\nprivate object Hints {\n' + hints + r'''
+}
 private object OfficialEmulatorApk {
     const val VLC_PACKAGE = "tv.gostex.vlc"
     enum class InstallStatus { MISSING, CURRENT, UPDATE_AVAILABLE, UNTRUSTED }
@@ -118,6 +153,22 @@ private class Fixture(status: Status = Status.UPDATE_AVAILABLE) {
 }
 
 fun main() {
+    tv.orbit.shield.checkHttpOpening()
+    for (status in listOf(Status.MISSING, Status.UPDATE_AVAILABLE)) {
+        fun offer() = Hints.vlcInstallHint(status, false, false, false)
+        OfficialApkPolicy.pin = OfficialApkPolicy.Pin("vlc-gostex-3.7.2-3", 13070220L)
+        check(offer() == tr(R.string.vlc_install_version_no_recovery, "3.7.2-gostex.3"))
+        check(Hints.vlcInstallHint(status, true, false, false) == tr(R.string.vlc_install_cancel_hint))
+        check(Hints.vlcInstallHint(status, false, true, false) == tr(R.string.app_install_confirm))
+        check(Hints.vlcInstallHint(status, false, false, true) == tr(R.string.vlc_install_permission_hint))
+        OfficialApkPolicy.pin = OfficialApkPolicy.Pin("vlc-gostex-3.7.2-5", 13070240L)
+        check(offer() == tr(R.string.vlc_install_version, "3.7.2-gostex.5"))
+        OfficialApkPolicy.pin = OfficialApkPolicy.Pin("future-tag", 13070250L)
+        check(offer() == tr(R.string.vlc_install_version, "future-tag"))
+    }
+    check(Hints.vlcInstallHint(Status.CURRENT, false, false, false) == tr(R.string.vlc_install_installed))
+    check(Hints.vlcInstallHint(Status.UNTRUSTED, false, false, false) == tr(R.string.vlc_install_conflict))
+    println("PASS: VLC offer version, recovery threshold, installer status and translations")
     Fixture().apply {
         begin(force = false)
         check(events == listOf("launch:VLC", "started") && activity.lookups == 0 && install.requests == 0)
@@ -199,9 +250,100 @@ fun main() {
     println("PASS: optional VLC update, direct playback, installer callbacks, cancellation, retry and focus")
 }
 '''
+# Compile the HTTP handoff and extension policy intact. The fake verifier can invalidate
+# the UI or the journal while the production function is suspended on Dispatchers.IO.
+http_fixtures = {
+    "Content.kt": r'''package android.content
+object ClipData { fun newRawUri(label: String, document: String) = document }
+class Intent(val action: String) {
+    companion object { const val ACTION_VIEW = "view"; const val FLAG_GRANT_READ_URI_PERMISSION = 1 }
+    var data = ""; var type = ""; var clipData = ""; var flags = 0
+    fun setDataAndType(uri: String, mime: String) = apply { data = uri; type = mime }
+    fun addFlags(value: Int) = apply { flags = flags or value }
+}
+''',
+    "Mime.kt": r'''package android.webkit
+object MimeTypeMap {
+    fun getSingleton() = this
+    fun getMimeTypeFromExtension(ext: String) = if (ext == "pdf") "application/pdf" else null
+}
+''',
+    "Lifecycle.kt": r'''package androidx.lifecycle
+class Lifecycle {
+    enum class State { STARTED, RESUMED; fun isAtLeast(state: State) = this >= state }
+    var currentState = State.RESUMED
+}
+''',
+    "HttpChecks.kt": r'''package tv.orbit.shield
+import android.content.Intent
+import androidx.lifecycle.Lifecycle
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
+
+data class TorrDownloadJob(val id: String, val finalName: String)
+object TorrDownloadStore { val jobs = MutableStateFlow(emptyList<TorrDownloadJob>()) }
+object PortableMaintenance { var running = false }
+object TorrDownloadDocuments {
+    const val uri = "content://tv.orbit.shield.local-downloads/tree/local/document/local%2Fsample"
+    fun verifyCompletedHttp(activity: MainActivity, job: TorrDownloadJob): String {
+        check(job == activity.job && !activity.verified)
+        activity.afterCheck(activity)
+        activity.verified = true
+        return uri
+    }
+}
+class MainActivity(val job: TorrDownloadJob, val afterCheck: MainActivity.() -> Unit) {
+    val lifecycle = Lifecycle()
+    var isFinishing = false; var isDestroyed = false; var verified = false
+    val contentResolver = this
+    fun getType(uri: String) = if (job.finalName == "noext") null else "text/plain"
+    val opened = mutableListOf<Pair<String?, String>>()
+    private fun record(intent: Intent, id: String?) {
+        check(verified && intent.action == Intent.ACTION_VIEW)
+        check(intent.data == TorrDownloadDocuments.uri && intent.clipData == intent.data)
+        check(intent.flags == Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        opened += id to intent.type
+    }
+    fun openDownloadedVideo(intent: Intent, jobId: String) = record(intent, jobId)
+    fun startActivity(intent: Intent) = record(intent, null)
+}
+fun checkHttpOpening() = runBlocking {
+    suspend fun open(name: String, change: MainActivity.() -> Unit = {}): List<Pair<String?, String>> {
+        val job = TorrDownloadJob("item-42", name)
+        val activity = MainActivity(job, change)
+        TorrDownloadStore.jobs.value = listOf(job)
+        PortableMaintenance.running = false
+        val result = runCatching { openCompletedHttpDownload(activity, job) }
+        if (activity.verified) result.getOrThrow()
+        else check(result.exceptionOrNull() is java.io.IOException)
+        return activity.opened
+    }
+    for (name in listOf("show.MKV", "episode.mp4", "film.m2ts"))
+        check(open(name) == listOf("item-42" to "video/*"))
+    check(open("movie.mkv.PDF") == listOf(null to "application/pdf"))
+    check(open("notes.custom") == listOf(null to "text/plain"))
+    check(open("noext") == listOf(null to "application/octet-stream"))
+    for (name in listOf("show.mkv", "file.pdf")) {
+        check(open(name) { throw java.io.IOException("File changed") }.isEmpty())
+        check(open(name) { lifecycle.currentState = Lifecycle.State.STARTED }.isEmpty())
+        check(open(name) { isFinishing = true }.isEmpty())
+        check(open(name) { isDestroyed = true }.isEmpty())
+        check(open(name) { PortableMaintenance.running = true }.isEmpty())
+        check(open(name) { TorrDownloadStore.jobs.value = emptyList() }.isEmpty())
+        check(open(name) { TorrDownloadStore.jobs.value = listOf(job.copy(finalName = "new.mp4")) }.isEmpty())
+    }
+    println("PASS: verified HTTP video goes to the chooser, other documents use VIEW, stale results never launch")
+}
+''',
+}
 with tempfile.TemporaryDirectory(prefix="gostex-chooser-") as temp:
     path = Path(temp) / "Checks.kt"
     path.write_text(checks)
+    for name, body in http_fixtures.items():
+        (Path(temp) / name).write_text(body)
+    cp = os.pathsep.join(map(str, (COMPILER[1], COMPILER[4])))
     subprocess.run([JAVA, "-cp", os.pathsep.join(map(str, COMPILER)), "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler",
-                    "-no-stdlib", "-no-reflect", "-classpath", COMPILER[1], "-d", temp, path], check=True, timeout=60)
-    subprocess.run([JAVA, "-cp", os.pathsep.join((temp, str(COMPILER[1]))), "ChecksKt"], check=True, timeout=15)
+                    "-no-stdlib", "-no-reflect", "-classpath", cp, "-d", temp, path,
+                    sources / "HttpDownloadFileView.kt", sources / "TorrPlayback.kt",
+                    *(Path(temp) / name for name in http_fixtures)], check=True, timeout=60)
+    subprocess.run([JAVA, "-cp", os.pathsep.join((temp, cp)), "ChecksKt"], check=True, timeout=15)

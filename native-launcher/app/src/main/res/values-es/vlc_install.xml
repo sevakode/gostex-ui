@@ -5,6 +5,8 @@
     <string name="vlc_install_open">Abrir VLC · GOSTEX</string>
     <string name="vlc_install_update">Actualizar VLC · GOSTEX</string>
     <string name="vlc_install_source">Versión de VLC de GOSTEX · descargar de GitHub</string>
+    <string name="vlc_install_version">GitHub · %1$s</string>
+    <string name="vlc_install_version_no_recovery">GitHub · %1$s. Sin recuperación automática de vídeo durante la descarga.</string>
     <string name="vlc_install_installed">Instalado · versión de VLC de GOSTEX</string>
     <string name="vlc_install_downloading">Descargando VLC · GOSTEX…</string>
     <string name="vlc_install_cancel_hint">Descargando… Pulsa de nuevo para cancelar</string>

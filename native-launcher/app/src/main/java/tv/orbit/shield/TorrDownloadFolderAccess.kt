@@ -24,6 +24,23 @@ internal object TorrDownloadFolderAccess {
         Identity(authority, documentId)
     }.getOrNull()
 
+    /** Android persists a grant per app and tree, even when several features took it. */
+    fun canReleaseCoverTree(previous: String, references: () -> Sequence<String>?): Boolean {
+        val old = identity(previous) ?: return false
+        return try {
+            val remaining = references() ?: return false
+            remaining.filter { it.isNotEmpty() && it != LOCAL_DOWNLOAD_TREE }.distinct().none { value ->
+                // A library file opened through this tree also relies on the parent grant.
+                val uri = Uri.parse(value)
+                uri.scheme == ContentResolver.SCHEME_CONTENT && uri.authority == old.authority &&
+                    DocumentsContract.isTreeUri(uri) && DocumentsContract.getTreeDocumentId(uri) == old.documentId
+            }
+        } catch (_: Exception) {
+            // An unreadable queue or library cannot prove that this is the last user.
+            false
+        }
+    }
+
     /** Null means the permission snapshot could not be read, not that every grant is missing. */
     fun snapshot(resolver: ContentResolver): Set<Identity>? = snapshotGrants(resolver)?.readWrite
 

@@ -37,7 +37,7 @@ decoder = chooser[start:chooser.index('        if (isVlc(', start)]
 preferences = (sources / 'TorrPlaybackPreferences.kt').read_text(encoding='utf-8')
 decoder_preferences = preferences[preferences.index('internal object TorrPlaybackPreferences'):preferences.index('    private fun fileKey(')]
 
-recovery_hint = preferences[preferences.index('private const val VLC_RECOVERY_VERSION'):preferences.index('@Composable internal fun VideoDownloadDecoderSetting')]
+recovery_hint = preferences[preferences.index('internal const val VLC_RECOVERY_VERSION'):preferences.index('@Composable internal fun VideoDownloadDecoderSetting')]
 decoder_setting = preferences[preferences.index('@Composable internal fun VideoDownloadDecoderSetting'):preferences.index('@Composable internal fun VideoRestartNearEndSetting')]
 assert 'tr(videoRecoveryHint(recover, enabled, vlcVersion))' in decoder_setting
 assert decoder_setting.index('repeatOnLifecycle(Lifecycle.State.RESUMED)') < decoder_setting.index('withContext(Dispatchers.IO)') < decoder_setting.index('getPackageInfo(OfficialEmulatorApk.VLC_PACKAGE, 0)')

@@ -41,7 +41,7 @@ internal object TorrPlaybackPreferences {
 }
 
 // First universal build with RECOVER_VIDEO. The public installer may still offer an older build.
-private const val VLC_RECOVERY_VERSION = 13070240L
+internal const val VLC_RECOVERY_VERSION = 13070240L
 
 private fun videoRecoveryHint(recover: Boolean, software: Boolean, vlcVersion: Long): Int = when {
     !recover -> R.string.movies_recover_video_off

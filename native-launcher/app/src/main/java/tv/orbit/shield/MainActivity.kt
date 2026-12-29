@@ -369,6 +369,13 @@ class MainActivity : ComponentActivity() {
         else chooseTorrDestination(entry, listOf(file), backend, playWhenReady = true)
     }
 
+    internal fun openDownloadedVideo(intent: Intent, jobId: String) {
+        if (videoPlayer.isOpen) return
+        torrDownloadMessage = ""
+        videoPlayer.open(intent, askResume = true, resumeIdentity = "download:$jobId",
+            onError = { torrDownloadMessage = getString(R.string.http_download_open_failed) })
+    }
+
     internal fun playTorrentJob(job: TorrDownloadJob, allowAutoOpen: Boolean = true) {
         if (PortableMaintenance.running) return
         torrentPlaybackDialog?.dismiss()
@@ -1187,6 +1194,26 @@ class MainActivity : ComponentActivity() {
             coverPicker.launch(arrayOf("image/png", "image/jpeg", "image/webp"))
         }) pendingCoverId = null
     }
+    private fun releaseUnusedCoverFolder(previous: String, replacement: String) {
+        if (previous.isEmpty() || previous == replacement) return
+        val unused = TorrDownloadFolderAccess.canReleaseCoverTree(previous) {
+            // The queue is populated asynchronously. Never infer an empty queue during startup
+            // or while a one-off destination is being prepared but has no journal record yet.
+            if (!TorrDownloadStartup.ready || torrPreparing || pendingDownloadFolderRequest != null ||
+                PortableMaintenance.running) return@canReleaseCoverTree null
+            val destination = getSharedPreferences("orbit", MODE_PRIVATE).getString("downloads.folder", "").orEmpty()
+            sequence {
+                yield(replacement)
+                yield(destination)
+                for (job in TorrDownloadStore.jobs.value) yield(job.tree)
+                for (root in LibraryImport.roots(this@MainActivity)) yield(root.uri)
+            }
+        }
+        if (unused) runCatching {
+            contentResolver.releasePersistableUriPermission(Uri.parse(previous),
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        }
+    }
     private val coversFolderPicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (PortableMaintenance.running) return@registerForActivityResult
         if (uri != null) try {
@@ -1194,9 +1221,7 @@ class MainActivity : ComponentActivity() {
             val old = ManagedCoverPreferences.read(this).folder
             ManagedCoverPreferences.folder(this, uri.toString())
             if (old != uri.toString()) invalidateCoverFolder()
-            if (old.isNotEmpty() && old != uri.toString() && runCatching { LibraryImport.roots(this).none { it.uri == old } }.getOrDefault(false)) {
-                runCatching { contentResolver.releasePersistableUriPermission(Uri.parse(old), Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION) }
-            }
+            releaseUnusedCoverFolder(old, uri.toString())
             syncCovers(true)
             startCoverSync()
         } catch (_: Exception) { notice = getString(R.string.cover_folder_error) }
@@ -1211,9 +1236,7 @@ class MainActivity : ComponentActivity() {
         ManagedCoverPreferences.folder(this, "")
         invalidateCoverFolder()
         coversLoop?.cancel()
-        if (old.isNotEmpty() && runCatching { LibraryImport.roots(this).none { it.uri == old } }.getOrDefault(false)) runCatching {
-            contentResolver.releasePersistableUriPermission(Uri.parse(old), Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-        }
+        releaseUnusedCoverFolder(old, "")
         coversStatus = ""
     }
     internal fun selectCoverChoice(id: String, choice: CoverChoice) {

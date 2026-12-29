@@ -23,12 +23,14 @@ import androidx.tv.material3.Text
 
 @Composable internal fun ManagedCoverSettings(activity: MainActivity, games: List<Game>, initialFocus: FocusRequester) {
     val options = LocalManagedCoverOptions.current
+    val folderFocus = remember { FocusRequester() }
     val folderLabel = if (options.folder.isEmpty()) tr(R.string.covers_no_folder) else runCatching {
         DocumentsContract.getTreeDocumentId(Uri.parse(options.folder)).substringAfter(':')
     }.getOrDefault(tr(R.string.covers_folder_selected))
     Text(tr(R.string.covers_hint), color=Color(0xFFADADB0), fontSize=13.sp, lineHeight=19.sp)
     OnlineCoverSourceSettings(activity,initialFocus)
-    SettingRow(tr(R.string.covers_shared_folder), folderLabel, onClick=activity::chooseCoversFolder)
+    SettingRow(tr(R.string.covers_shared_folder), folderLabel, Modifier.focusRequester(folderFocus),
+        onClick = activity::chooseCoversFolder)
     if (options.folder.isNotEmpty()) {
         SettingRow(tr(R.string.covers_automatic), tr(if (options.automatic) R.string.enabled else R.string.disabled),
             onClick={ activity.setAutomaticCovers(!options.automatic) })
@@ -36,7 +38,11 @@ import androidx.tv.material3.Text
             onClick={ if (!activity.coversBusy) activity.syncCovers(true) })
         Text(tr(R.string.covers_exchange_hint), color=Color(0xFFADADB0), fontSize=12.sp, lineHeight=18.sp)
         if (activity.coversStatus.isNotEmpty()) Text(activity.coversStatus, color=Color(0xFFCCFF00), fontSize=12.sp, lineHeight=18.sp)
-        SettingRow(tr(R.string.covers_disconnect), onClick=activity::disconnectCoversFolder)
+        SettingRow(tr(R.string.covers_disconnect), onClick = {
+            // Move focus before removing the currently focused action.
+            folderFocus.requestFocus()
+            activity.disconnectCoversFolder()
+        })
     }
     Text(tr(R.string.covers_games), color=Color(0xFFF5F5F5), fontSize=15.sp, fontWeight=FontWeight.Bold)
     if (games.isEmpty()) Text(tr(R.string.covers_empty),color=Color(0xFFADADB0),fontSize=13.sp)

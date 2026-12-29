@@ -9,6 +9,29 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.withResumed
 
+private val vlcReleaseTag = Regex("""vlc-gostex-(\d+\.\d+\.\d+)-(\d+)""")
+
+/** Describes the download on offer, independent of the version already on the TV. */
+@Composable internal fun vlcReleaseHint(): String {
+    val pin = OfficialApkPolicy.pinFor(OfficialApkPolicy.VLC_PACKAGE) ?: return tr(R.string.vlc_install_source)
+    val version = vlcReleaseTag.matchEntire(pin.tag)?.destructured?.let { (base, revision) ->
+        "$base-gostex.$revision"
+    } ?: pin.tag
+    return tr(if (pin.versionCode < VLC_RECOVERY_VERSION) R.string.vlc_install_version_no_recovery
+        else R.string.vlc_install_version, version)
+}
+
+@Composable internal fun vlcInstallHint(
+    status: OfficialEmulatorApk.InstallStatus?, downloading: Boolean, installing: Boolean, permission: Boolean,
+): String = when {
+    downloading -> tr(R.string.vlc_install_cancel_hint)
+    installing -> tr(R.string.app_install_confirm)
+    permission -> tr(R.string.vlc_install_permission_hint)
+    status == OfficialEmulatorApk.InstallStatus.CURRENT -> tr(R.string.vlc_install_installed)
+    status == OfficialEmulatorApk.InstallStatus.UNTRUSTED -> tr(R.string.vlc_install_conflict)
+    else -> vlcReleaseHint()
+}
+
 /** Uses the existing on-demand installer; opening/installing never selects a playback default. */
 @Composable internal fun VlcGostexInstallSetting(activity: MainActivity, modifier: Modifier = Modifier) {
     val pkg = OfficialEmulatorApk.VLC_PACKAGE
@@ -41,15 +64,8 @@ import androidx.lifecycle.withResumed
         status == OfficialEmulatorApk.InstallStatus.UPDATE_AVAILABLE -> R.string.vlc_install_update
         else -> R.string.vlc_install_name
     }
-    val hint = when {
-        downloading -> R.string.vlc_install_cancel_hint
-        installing -> R.string.app_install_confirm
-        permission -> R.string.vlc_install_permission_hint
-        status == OfficialEmulatorApk.InstallStatus.CURRENT -> R.string.vlc_install_installed
-        status == OfficialEmulatorApk.InstallStatus.UNTRUSTED -> R.string.vlc_install_conflict
-        else -> R.string.vlc_install_source
-    }
-    SettingRow(tr(title), tr(hint), modifier.focusRequester(focus)) {
+    val hint = vlcInstallHint(status, downloading, installing, permission)
+    SettingRow(tr(title), hint, modifier.focusRequester(focus)) {
         when {
             downloading -> installer.cancelDownload(pkg)
             installing -> { activity.notice = activity.getString(R.string.app_install_confirm) }

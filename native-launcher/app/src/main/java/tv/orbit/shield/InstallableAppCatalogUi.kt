@@ -149,11 +149,14 @@ internal fun InstallableAppCatalogSettings(
             else -> R.string.app_catalog_installed
         }
         val source = OfficialApkPolicy.sources[pkg]
+        val isVlc = pkg == OfficialApkPolicy.VLC_PACKAGE
         val description = buildList {
             add(tr(entry.kindRes) + " · " + tr(statusText))
             if (source != null) {
                 add(activity.getString(R.string.app_catalog_source, source.repo))
-                source.pin?.let { add(activity.getString(R.string.app_catalog_release, it.tag)) }
+                if (isVlc) {
+                    if (statusText == R.string.app_catalog_not_installed) add(vlcReleaseHint())
+                } else source.pin?.let { add(activity.getString(R.string.app_catalog_release, it.tag)) }
             }
         }.joinToString("\n")
         val missing = snapshot?.status == OfficialEmulatorApk.InstallStatus.MISSING
@@ -164,6 +167,7 @@ internal fun InstallableAppCatalogSettings(
         if (snapshot?.status == OfficialEmulatorApk.InstallStatus.UPDATE_AVAILABLE &&
             !downloading && !installing && !permission) {
             SettingRow(activity.getString(R.string.app_catalog_update_action, activity.getString(entry.titleRes)),
+                value = if (isVlc) vlcReleaseHint() else "",
                 onClick = {
                     // This row disappears during the download; keep Cancel within reach.
                     runCatching { focus.requestFocus() }

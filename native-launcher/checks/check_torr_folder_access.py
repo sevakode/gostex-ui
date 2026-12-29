@@ -70,6 +70,22 @@ fun main() {
  val identity = access.identity(TREE) ?: error("Valid tree rejected")
  check(identity.authority == "storage.example" && identity.documentId == "USB:Games/PS1")
  check(access.identity("content://storage.example/tree/USB%3aGames%2fPS1") == identity)
+ // Disconnecting covers must not revoke a shared default, historical job, or library grant.
+ val other = "content://storage.example/tree/USB%3AOther"
+ val alias = "content://storage.example/tree/USB%3aGames%2fPS1"
+ check(!access.canReleaseCoverTree(TREE) { sequenceOf("", TREE) })
+ check(!access.canReleaseCoverTree(TREE) { sequenceOf(alias) })
+ check(!access.canReleaseCoverTree(TREE) { sequenceOf(other, LOCAL_DOWNLOAD_TREE, other, alias) })
+ check(!access.canReleaseCoverTree(TREE) { sequenceOf(TREE + "/document/USB%3AGames%2FPS1%2Fgame.nes") })
+ check(!access.canReleaseCoverTree(TREE) { null })
+ check(!access.canReleaseCoverTree(TREE) { error("unreadable queue") })
+ check(!access.canReleaseCoverTree(TREE) { sequence { yield(other); error("unreadable roots") } })
+ check(!access.canReleaseCoverTree("") { emptySequence() })
+ check(!access.canReleaseCoverTree(TREE + "/document/child") { emptySequence() })
+ check(access.canReleaseCoverTree(TREE) { emptySequence() })
+ check(access.canReleaseCoverTree(TREE) { sequenceOf("", LOCAL_DOWNLOAD_TREE, other,
+   "content://different.example/tree/USB%3AGames%2FPS1", TREE + "2") })
+ println("PASS: shared SAF roots, nested files, unavailable state and unused cover-folder grants")
  check(access.identity("content://STORAGE.EXAMPLE/tree/USB%3AGames%2FPS1") != identity)
  check(access.identity(TREE + "/document/USB%3AGames%2FPS1") == null)
  check(access.identity("content://storage.example/tree/USB%3AGames%2Fps1") != identity)
@@ -236,3 +252,11 @@ reads = ui[ui.index('private fun downloadGameReadsFolder('):ui.index('private fu
 assert 'setOf("cue", "gdi", "m3u")' in reads and 'GameArchiveFormat.supportsName(job.finalName)' in reads
 assert ui.count('finishedFolderAccessHint(job)') == 2 and 'R.string.torr_folder_access_game_restored' in callback
 print('PASS: shared row, restart and bulk policy, localized parity and no auto-start or default-folder write')
+main = source.with_name('MainActivity.kt').read_text()
+cover = main[main.index('private fun releaseUnusedCoverFolder('):main.index('internal fun selectCoverChoice(')]
+assert 'releaseUnusedCoverFolder(old, uri.toString())' in cover and 'releaseUnusedCoverFolder(old, "")' in cover
+assert cover.count('releasePersistableUriPermission(') == 1
+for required in ('TorrDownloadStartup.ready', 'torrPreparing', 'pendingDownloadFolderRequest',
+                 'getString("downloads.folder"', 'TorrDownloadStore.jobs.value', 'yield(job.tree)',
+                 'LibraryImport.roots(', 'yield(root.uri)', 'yield(replacement)', 'yield(destination)'):
+    assert required in cover, required

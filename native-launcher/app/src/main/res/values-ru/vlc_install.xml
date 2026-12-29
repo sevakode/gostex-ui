@@ -5,6 +5,8 @@
     <string name="vlc_install_open">Открыть VLC · GOSTEX</string>
     <string name="vlc_install_update">Обновить VLC · GOSTEX</string>
     <string name="vlc_install_source">Сборка VLC от GOSTEX · загрузка с GitHub</string>
+    <string name="vlc_install_version">С GitHub · %1$s</string>
+    <string name="vlc_install_version_no_recovery">С GitHub · %1$s. Без автовосстановления видео при загрузке.</string>
     <string name="vlc_install_installed">Установлен · сборка VLC от GOSTEX</string>
     <string name="vlc_install_downloading">Загружается VLC · GOSTEX…</string>
     <string name="vlc_install_cancel_hint">Загрузка… Нажми ещё раз, чтобы отменить</string>

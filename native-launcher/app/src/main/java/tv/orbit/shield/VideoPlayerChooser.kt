@@ -408,14 +408,9 @@ internal class VideoPlayerChooser(private val activity: ComponentActivity, priva
                 }
                 val actionTitle = vlcInstallTitle(choices.vlcStatus)
                 if (actionTitle != null || (waitingForInstall && busy)) {
-                    val hint = when {
-                        downloading -> R.string.vlc_install_cancel_hint
-                        installing -> R.string.app_install_confirm
-                        permission -> R.string.vlc_install_permission_hint
-                        else -> R.string.vlc_install_source
-                    }
+                    val hint = vlcInstallHint(choices.vlcStatus, downloading, installing, permission)
                     val title = if (busy || actionTitle == null) R.string.vlc_install_name else actionTitle
-                    SettingRow(tr(title), tr(hint), Modifier.focusRequester(installFocus)) {
+                    SettingRow(tr(title), hint, Modifier.focusRequester(installFocus)) {
                         if (request !== current) return@SettingRow
                         installRequested = true
                         waitingForInstall = true

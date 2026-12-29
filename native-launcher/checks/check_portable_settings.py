@@ -1,7 +1,9 @@
 """Synthetic tests for the portable settings codec; never touches device preferences."""
 import hashlib
+import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 from kotlin_toolchain import ROOT, JAVA, COMPILER, jar as gradle_jar
@@ -16,6 +18,24 @@ verified_json = {
 if not jar.is_file() or hashlib.sha256(jar.read_bytes()).hexdigest() not in verified_json:
     raise SystemExit('Provide a verified org.json 20180813 or 20240303 test jar in PORTABLE_TEST_JSON_JAR')
 sources = ROOT / 'native-launcher/app/src/main/java/tv/orbit/shield'
+
+# Keep the wire names explicit and check them against the Android preference owners.
+boolean_keys = {
+    'MediaScreen.kt': ['media.tabVisible'],
+    'DownloadsNavigation.kt': ['downloads.tabVisible'],
+    'BatteryStatus.kt': ['status.batteryVisible'],
+    'LibraryOptions.kt': ['library.androidGamesVisible'],
+    'TorrPlaybackPreferences.kt': [
+        'movies.torrent.autoPlay', 'movies.torrent.autoNext',
+        'movies.video.restartNearEnd', 'movies.video.softwareWhileDownloading',
+    ],
+}
+for filename, keys in {**boolean_keys, 'TvBrowserOptions.kt': ['browser.searchProvider']}.items():
+    declared = re.findall(r'\bconst\s+val\s+\w+\s*=\s*"([^"]+)"', (sources / filename).read_text())
+    for key in keys:
+        if key not in declared:
+            raise SystemExit(f'{filename} no longer declares {key}')
+
 checks = r'''package tv.orbit.shield
 import org.json.JSONObject
 fun main() {
@@ -36,6 +56,52 @@ fun main() {
     ok(PortableSettingsCodec.decode(PortableSettingsCodec.encode(emptyMap())).isEmpty(), "absent settings remain absent")
     ok(captured["art.speed"] == "future-choice", "unknown choices are preserved")
     fun reject(change: (JSONObject) -> Unit): Boolean { val root = JSONObject(encoded); change(root); return runCatching { PortableSettingsCodec.decode(root.toString()) }.isFailure }
+    val toggles = listOf(@BOOLEAN_KEYS@)
+    val old = PortableSettingsCodec.decode("""{"version":1,"values":{"clock.visible":false,"art.speed":"future-choice"}}""")
+    ok(old == mapOf("clock.visible" to false, "art.speed" to "future-choice"), "old backups supply no new defaults")
+    for (enabled in listOf(false, true)) {
+        val selected = toggles.associateWith { enabled } + ("browser.searchProvider" to "bing")
+        val snapshot = PortableSettingsCodec.capture(selected)
+        ok(snapshot == selected, "capture every new preference ($enabled)")
+        val restored = PortableSettingsCodec.decode(PortableSettingsCodec.encode(snapshot))
+        ok(restored == selected, "new preferences survive JSON ($enabled)")
+        ok((restored + old).filterKeys { it in selected } == selected, "old backup leaves target choices alone")
+    }
+    fun invalid(key: String, value: Any) {
+        ok(reject { it.getJSONObject("values").put(key, value) }, "decode must reject $key = $value")
+    }
+    for (key in toggles) invalid(key, "true")
+    fun choices(key: String, vararg values: Any) {
+        for (value in values) {
+            val expected = mapOf(key to value)
+            val snapshot = PortableSettingsCodec.capture(expected)
+            ok(PortableSettingsCodec.decode(PortableSettingsCodec.encode(snapshot)) == expected, "$key = $value")
+        }
+    }
+    choices("language", "ru", "en", "es")
+    choices("browser.searchProvider", "duckduckgo", "google", "bing")
+    choices("browser.textZoom", 100, 125, 150, 175, 200)
+    choices("clock.format", "system", "12h", "24h")
+    choices("clock.zones", "[]", """["local"]""", """["Pacific/Auckland","local","America/Argentina/Buenos_Aires"]""")
+    for (value in listOf("", "EN", "en-US", "fr", "ru ")) invalid("language", value)
+    for (value in listOf("", "24", "12H", "system ")) invalid("clock.format", value)
+    for (value in listOf("", "Google", "bing ", "https://example.org")) invalid("browser.searchProvider", value)
+    for (value in listOf(0, 99, 101, 201, 150.5, "125")) invalid("browser.textZoom", value)
+    for (value in listOf(
+        "", "local", "{}", "[", "[null]", "[1]", "[true]", "[[]]", "[{}]", """[""]""",
+        """["Mars/Olympus"]""", """[" local"]""", """["+03:00"]""", """["local","local"]""",
+        """["Asia/Tokyo","local","Asia/Tokyo"]""", """["local","Invalid"]""",
+        """["local"]junk""", "[][]", """["local",]""", "[local]", "['local']"
+    )) invalid("clock.zones", value)
+    invalid("clock.zones", org.json.JSONArray(listOf("local")))
+    val privatePrefs = mapOf<String, Any>(
+        "covers.folder" to "content://private/covers", "downloads.folder" to "content://private/downloads",
+        "browser.bookmarks" to "private", "movies.addons.v1" to "private", "updates.feedUrl" to "https://private.example",
+        "agent.model" to "private", "agent.piSelection" to "private", "agent.deviceAccess" to "allow",
+        "remoteAutostart" to true, "covers.steamgriddbKey" to "secret", "grafana.url" to "https://private.example"
+    )
+    ok(PortableSettingsCodec.capture(captured + privatePrefs) == captured, "exclude paths, accounts and permissions")
+    for ((key, value) in privatePrefs) invalid(key, value)
     ok(reject { it.put("version", 2) }, "future schema rejected")
     ok(reject { it.put("extra", true) }, "unknown root field rejected")
     ok(reject { it.getJSONObject("values").put("covers.steamgriddbKey", "secret") }, "secret key cannot be restored")
@@ -54,6 +120,7 @@ fun main() {
     ok(prefs.containsKey("covers.steamgriddbKey"), "original source untouched")
     println("PASS: $count portable settings checks")
 }'''
+checks = checks.replace('@BOOLEAN_KEYS@', ', '.join(json.dumps(k) for keys in boolean_keys.values() for k in keys))
 with tempfile.TemporaryDirectory() as tmp:
     folder = Path(tmp)
     (folder / 'Checks.kt').write_text(checks)

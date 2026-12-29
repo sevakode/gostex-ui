@@ -43,6 +43,10 @@ Open **Settings → Updates and diagnostics → Check now**. Choose **Download u
 | Copy games and selected settings | **Settings → Media & library → Game library → Portable library copy → Choose destination**. Keep the originals until you have verified the copy. Back up emulator saves separately and reinstall apps separately. |
 | Restore a portable copy | Under **Portable library copy**, choose **Check a portable copy → Choose copy folder**. Select the copy, review conflicts and choose **Keep current** or **Use copy** for each group. Only **Restore library** and its confirmation apply the changes. Keep the copy drive connected because games remain in the selected folder. |
 
+**Local preview rc.26.** Settings backups now include your search engine and your choices about showing the Media tab, Downloads icon, battery level and Android games in the library. They also include autoplay after buffering, automatic playback of the next episode in VLC, restarting nearly finished videos and software decoding during downloads in VLC · GOSTEX.
+
+In this preview, **Import JSON** shows which groups will change before you choose **Apply**. Settings missing from the file keep their current values. If the file contains invalid clock settings or a time zone the device does not support, GOSTEX rejects the entire import before making any changes.
+
 Both exports can reveal personal choices such as hidden apps, their order and time zones. A portable copy also includes game files and selected artwork. Keep copies private and remove unwanted exports from the destination separately. See [what GOSTEX stores and shares](docs/privacy.md) for the contents of each export and the controls for network access.
 
 ## Optional assistant

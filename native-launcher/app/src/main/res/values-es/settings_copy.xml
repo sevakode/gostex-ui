@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="settings_copy_title">Copia de ajustes</string>
-    <string name="settings_copy_hint">Solo incluye los ajustes del lanzador.</string>
+    <string name="settings_copy_hint">Solo ajustes del lanzador. Las cuentas, los archivos y el historial se quedan en el dispositivo.</string>
     <string name="settings_copy_export">Exportar JSON</string>
     <string name="settings_copy_import">Importar JSON</string>
     <string name="settings_copy_exported">Archivo de ajustes guardado.</string>
-    <string name="settings_copy_import_failed">No se pudo abrir un archivo de ajustes válido.</string>
+    <string name="settings_copy_import_failed">No se pudo leer la copia. Revisa el archivo y las zonas horarias. No se cambió ningún ajuste.</string>
     <string name="settings_copy_export_failed">No se pudo guardar el archivo de ajustes.</string>
     <string name="settings_copy_apply_failed">No se pudieron guardar los ajustes importados.</string>
     <string name="settings_copy_no_changes">Los ajustes del archivo ya coinciden.</string>

@@ -56,4 +56,6 @@ The default screensaver uses local artwork. **Appearance → Grafana** loads you
 
 **System → Settings backup** saves selected preferences such as language, time zones and layout in JSON. It excludes credentials, browser history and cookies. **Media & library → Game library → Portable library copy** adds game files, covers, home sections and favorites. It excludes game saves and installed apps.
 
+In **local preview rc.26**, settings backups also include your search engine, visibility choices and video playback preferences. Review the affected groups before applying a JSON import. If the import turns off **Save browser history** or **Reopen last page**, GOSTEX forgets the address saved for automatic reopening. Earlier visits remain in your history.
+
 Cloud storage may sync exported files. Delete reports, backups and partial copies at their destination. Clearing GOSTEX data on the TV leaves those files in place.

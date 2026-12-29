@@ -71,6 +71,7 @@ internal object PortableSettingsTransfer {
             }
         }
         editor.apply()
+        TvBrowserHistory.onSettingsRestored(context, preview.original, preview.changes)
         true
     }
 
@@ -98,7 +99,23 @@ internal object PortableSettingsTransfer {
         requirePortableJson(document, MAX_DOCUMENT_BYTES)
         JsonReader(StringReader(document)).use { reader ->
             require(reader.peek() == JsonToken.BEGIN_OBJECT) { "Invalid settings copy" }
-            reader.skipValue()
+            // JSONObject on Android otherwise silently keeps the last occurrence.
+            reader.beginObject()
+            val fields = mutableSetOf<String>()
+            while (reader.hasNext()) {
+                val field = reader.nextName()
+                require(fields.add(field)) { "Repeated settings field" }
+                if (field == "values") {
+                    reader.beginObject()
+                    val names = mutableSetOf<String>()
+                    while (reader.hasNext()) {
+                        require(names.add(reader.nextName())) { "Repeated setting" }
+                        reader.skipValue()
+                    }
+                    reader.endObject()
+                } else reader.skipValue()
+            }
+            reader.endObject()
             require(reader.peek() == JsonToken.END_DOCUMENT) { "Trailing data in settings copy" }
         }
         return document

@@ -123,7 +123,7 @@ internal fun SettingsCopySettings(activity: MainActivity, exportFocus: Modifier,
         DisposableEffect(activity, review) {
             val dialog = AlertDialog.Builder(activity)
                 .setTitle(R.string.settings_copy_import)
-                .setMessage(activity.resources.getQuantityString(R.plurals.settings_copy_confirm, review.count, review.count))
+                .setMessage(activity.settingsCopySummary(review))
                 .setPositiveButton(R.string.settings_copy_apply) { _, _ -> controller.apply(review) }
                 .setNegativeButton(R.string.cancel, null)
                 .create()
@@ -140,5 +140,32 @@ internal fun SettingsCopySettings(activity: MainActivity, exportFocus: Modifier,
                 dialog.dismiss()
             }
         }
+    }
+}
+
+private fun MainActivity.settingsCopySummary(review: PortableSettingsTransfer.Preview): String {
+    val groups = review.changes.keys.mapTo(mutableSetOf()) { key ->
+        when (key.substringBefore('.')) {
+            "language", "clock" -> R.string.settings_locale_group
+            "browser" -> R.string.browser_title
+            "movies" -> R.string.settings_playback_title
+            "media", "library", "downloads", "video", "covers" -> R.string.settings_media_group
+            "controllerIcons" -> R.string.settings_controls_group
+            "apps" -> R.string.apps
+            else -> R.string.settings_appearance_group
+        }
+    }
+    val locale = resources.configuration.locales[0]
+    val names = groups.map { getString(it) }.sortedWith(java.text.Collator.getInstance(locale))
+    return buildString {
+        append(resources.getQuantityString(R.plurals.settings_copy_confirm, review.count, review.count))
+        append("\n\n").append(android.icu.text.ListFormatter.getInstance(locale).format(names))
+        fun showChoice(key: String, label: Int) {
+            val choice = review.changes[key] as? Boolean ?: return
+            append('\n').append(getString(label)).append(" · ")
+            append(getString(if (choice) R.string.enabled else R.string.disabled))
+        }
+        showChoice(TvBrowserHistory.ENABLED, R.string.browser_settings_history)
+        showChoice(TvBrowserHistory.REOPEN_LAST, R.string.browser_settings_reopen)
     }
 }

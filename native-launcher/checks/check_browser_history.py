@@ -11,10 +11,74 @@ from kotlin_toolchain import ROOT, JAVA, COMPILER as compiler, jar as gradle_jar
 
 SOURCE = ROOT / 'native-launcher/app/src/main/java/tv/orbit/shield/TvBrowserHistory.kt'
 source = SOURCE.read_text()
-codec = source[source.index('internal data class BrowserVisit'):source.index('/** Visited pages stay on this device')]
+codec = source[source.index('internal data class BrowserVisit'):source.index('/** Settings rows for the system group')]
 
 CHECKS = '''package tv.orbit.shield
+class Context {
+    companion object { const val MODE_PRIVATE = 0 }
+    private val files = mutableMapOf<String, Preferences>()
+    fun getSharedPreferences(name: String, mode: Int): Preferences {
+        check(mode == MODE_PRIVATE)
+        return files.getOrPut(name) { Preferences() }
+    }
+}
+
+class Preferences {
+    val values = mutableMapOf<String, Any>()
+    fun getBoolean(key: String, default: Boolean) = values[key] as? Boolean ?: default
+    fun getString(key: String, default: String?) = values[key] as? String ?: default
+    fun contains(key: String) = key in values
+    fun edit() = this
+    fun putBoolean(key: String, value: Boolean) = apply { values[key] = value }
+    fun putString(key: String, value: String) = apply { values[key] = value }
+    fun remove(key: String) = apply { values.remove(key) }
+    fun clear() = apply { values.clear() }
+    fun apply() {}
+}
+
+object TvBrowserOptions {
+    fun webUrl(url: String) = url.takeIf { it.startsWith("https://") }
+}
+
+private fun checkRestore() = with(TvBrowserHistory) {
+    val both = mapOf(ENABLED to true, REOPEN_LAST to true)
+    val page = "https://restore.example/"
+    fun verify(before: Map<String, Boolean?>, after: Map<String, Boolean>, cleared: Boolean) {
+        val context = Context()
+        val prefs = context.getSharedPreferences("orbit", Context.MODE_PRIVATE).values
+        prefs.putAll(both)
+        record(context, page, "Saved")
+        rememberPage(context, page)
+        val visits = list(context)
+        check(visits.single().url == page && lastPage(context) == page)
+        // Simulate a stale page from an earlier installation and an import bypassing the UI setters.
+        prefs.clear()
+        before.forEach { (key, value) -> if (value != null) prefs[key] = value }
+        prefs.putAll(after)
+        val restored = prefs.toMap()
+        onSettingsRestored(context, before, after)
+        check(prefs == restored && list(context) == visits)
+        // Re-enable before reading: lastPage itself also forgets a page when disabled.
+        prefs.putAll(both)
+        check(lastPage(context) == if (cleared) null else page)
+    }
+    verify(both, both, false)
+    verify(both, mapOf("clock.visible" to false), false)
+    verify(emptyMap(), emptyMap(), false)
+    for ((key, default) in mapOf(ENABLED to true, REOPEN_LAST to false)) {
+        verify(both, both + (key to false), true)
+        verify(both + (key to false), both, true)
+        verify(mapOf(key to false), mapOf(key to false), false)
+        verify(mapOf(key to false), mapOf(key to true), true)
+        verify(mapOf(key to true), mapOf(key to false), true)
+        verify(mapOf(key to null), mapOf(key to default), false)
+        verify(emptyMap(), mapOf(key to !default), true)
+    }
+    println("PASS: full and partial restores clear only the last page on browser switch changes")
+}
+
 fun main() {
+    checkRestore()
     val valid: (String) -> String? = { if (it.startsWith("https://") || it.startsWith("http://")) it else null }
     var visits = emptyList<BrowserVisit>()
     visits = BrowserHistoryCodec.record(visits, "https://a.example/", "A", 1)

@@ -2,6 +2,8 @@ package tv.orbit.shield
 
 import org.json.JSONArray
 import org.json.JSONObject
+import org.json.JSONTokener
+import java.time.ZoneId
 
 /** A deliberately narrow, versioned snapshot; this codec never reads or writes preferences.
  * Add keys only after reviewing their semantics and privacy. A missing key stays missing. */
@@ -15,10 +17,13 @@ internal object PortableSettingsCodec {
             "clock.format", "clock.zones", "art.captionMode", "art.speed", "art.revealStyle",
             "art.priorities", "library.ndsEmulator", "home.order", "home.shelves.order",
             "video.order", "covers.onlineSources", "grafana.mode", "grafana.scrollMode",
-            "grafana.rotationMode", "apps.catalogOrder").forEach { put(it, Kind.STRING) }
+            "grafana.rotationMode", "apps.catalogOrder", "browser.searchProvider").forEach { put(it, Kind.STRING) }
         listOf("appearance.favoriteBadgeVisible", "clock.visible", "clock.showDate", "art.interludes",
             "apps.tabVisible", "library.tabVisible", "library.groupVersions", "status.networkVisible", "status.mediaPlayerVisible",
             "status.mediaPlayerShowPaused", "covers.onlineLandscape", "covers.automatic",
+            "media.tabVisible", "downloads.tabVisible", "status.batteryVisible", "library.androidGamesVisible",
+            "movies.torrent.autoPlay", "movies.torrent.autoNext", "movies.video.restartNearEnd",
+            "movies.video.softwareWhileDownloading",
             "browser.quickDownload", "browser.historyEnabled", "browser.desktopSites", "browser.reopenLast").forEach { put(it, Kind.BOOLEAN) }
         listOf("art.holdSeconds", "grafana.refreshSeconds", "grafana.rotationSeconds", "browser.textZoom").forEach { put(it, Kind.INT) }
         listOf("home.shelves.visible", "video.visible", "apps.catalogHidden").forEach { put(it, Kind.STRING_SET) }
@@ -26,16 +31,46 @@ internal object PortableSettingsCodec {
 
     internal fun supportedKeys(): Set<String> = kinds.keys.toSet()
 
+    // Zones are themselves a JSON string array. JSONArray(String) also accepts bare IDs,
+    // single quotes and trailing text. A bad list must not overwrite working clocks.
+    private fun checkZones(text: String) {
+        val input = JSONTokener(text)
+        require(input.nextClean() == '[')
+        val seen = mutableSetOf<String>()
+        val available = ZoneId.getAvailableZoneIds()
+        var token = input.nextClean()
+        if (token != ']') {
+            while (true) {
+                require(token == '"')
+                val id = input.nextString('"')
+                require((id == "local" || id in available) && seen.add(id))
+                val separator = input.nextClean()
+                if (separator == ']') break
+                require(separator == ',')
+                token = input.nextClean()
+            }
+        }
+        require(input.nextClean() == '\u0000')
+    }
+
     private fun validText(value: String): String {
         require(value.length <= MAX_STRING && value.none(Char::isISOControl)) { "Invalid setting text" }
         return value
     }
     private fun checked(key: String, value: Any): Any = when (kinds[key] ?: error("Unsupported setting")) {
         Kind.STRING -> validText(value as? String ?: error("Invalid setting type")).also {
-            if (key == "apps.catalogOrder") AppCatalogPreferencesCodec.decodeOrder(it)
+            when (key) {
+                "apps.catalogOrder" -> AppCatalogPreferencesCodec.decodeOrder(it)
+                "language" -> require(it in setOf("en", "es", "ru"))
+                "clock.format" -> require(it in setOf("system", "12h", "24h"))
+                "clock.zones" -> checkZones(it)
+                "browser.searchProvider" -> require(it in setOf("duckduckgo", "google", "bing"))
+            }
         }
         Kind.BOOLEAN -> value as? Boolean ?: error("Invalid setting type")
-        Kind.INT -> value as? Int ?: error("Invalid setting type")
+        Kind.INT -> (value as? Int ?: error("Invalid setting type")).also {
+            if (key == "browser.textZoom") require(it in 100..200 step 25)
+        }
         Kind.STRING_SET -> {
             val items = value as? Set<*> ?: error("Invalid setting type")
             require(items.size <= MAX_SET_ITEMS)

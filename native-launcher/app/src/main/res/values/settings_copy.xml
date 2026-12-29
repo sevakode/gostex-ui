@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="settings_copy_title">Settings backup</string>
-    <string name="settings_copy_hint">Includes only launcher settings.</string>
+    <string name="settings_copy_hint">Launcher settings only. Accounts, files and browsing history stay on this device.</string>
     <string name="settings_copy_export">Export JSON</string>
     <string name="settings_copy_import">Import JSON</string>
     <string name="settings_copy_exported">Settings file saved.</string>
-    <string name="settings_copy_import_failed">Could not open a valid settings file.</string>
+    <string name="settings_copy_import_failed">Could not read the backup. Check the file and time zones. No settings changed.</string>
     <string name="settings_copy_export_failed">Could not save the settings file.</string>
     <string name="settings_copy_apply_failed">Could not save the imported settings.</string>
     <string name="settings_copy_no_changes">The settings in this file already match.</string>

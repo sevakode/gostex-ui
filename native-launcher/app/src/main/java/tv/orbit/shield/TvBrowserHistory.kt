@@ -119,6 +119,15 @@ internal object TvBrowserHistory {
         if (store.contains(LAST_PAGE)) store.edit().remove(LAST_PAGE).apply()
     }
 
+    /** Imports may supply only changed keys. Never revive a page saved before either switch was off. */
+    fun onSettingsRestored(context: Context, before: Map<String, *>, after: Map<String, *>) {
+        fun changed(key: String, default: Boolean): Boolean {
+            val restored = after[key] as? Boolean ?: return false
+            return restored != (before[key] as? Boolean ?: default)
+        }
+        if (changed(ENABLED, true) || changed(REOPEN_LAST, false)) forgetLastPage(context)
+    }
+
     fun list(context: Context): List<BrowserVisit> =
         BrowserHistoryCodec.decode(runCatching { store(context).getString(ENTRIES, null) }.getOrNull(), TvBrowserOptions::webUrl)
 

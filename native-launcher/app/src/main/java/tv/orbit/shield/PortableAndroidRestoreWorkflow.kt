@@ -24,7 +24,9 @@ internal object PortableAndroidRestoreWorkflow {
             currentCoroutineContext().ensureActive()
             PortableMaintenance.sealForCommit()
             withContext(NonCancellable + Dispatchers.IO) {
-                PortableAndroidRestoreApply.applyUnderExclusiveAccess(context, live, roots, expected, decisions) { refreshed }
+                val result = PortableAndroidRestoreApply.applyUnderExclusiveAccess(context, live, roots, expected, decisions) { refreshed }
+                TvBrowserHistory.onSettingsRestored(context, live.settings, result.settings)
+                result
             }
         }
 }

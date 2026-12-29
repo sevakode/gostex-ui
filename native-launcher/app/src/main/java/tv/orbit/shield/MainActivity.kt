@@ -175,7 +175,10 @@ class MainActivity : ComponentActivity() {
             .onFailure { torrDownloadMessage = getString(R.string.torr_download_failed) }
     }
     internal fun startTorrDownload(id: String, restartId: String? = null) = startTorrDownloads(listOf(id), restartId)
-    private var torrGameImporting = false
+    private var torrGameValidationJob: Job? = null
+    private var interruptedTorrGame: Pair<TorrDownloadJob, String>? = null
+    private val torrGameImporting get() = torrGameValidationJob != null || interruptedTorrGame != null
+
     internal fun addDownloadedGame(job: TorrDownloadJob) {
         if (PortableMaintenance.running || torrGameImporting || job.state != "done") return
         if (GameArchiveFormat.supportsName(job.finalName)) {
@@ -202,52 +205,78 @@ class MainActivity : ComponentActivity() {
                         chooseLibraryFolder(platform, LibrarySource.FILES, initial)
                     }.setNegativeButton(R.string.cancel, null).show()
             } else {
-                torrGameImporting = true
-                torrDownloadMessage = getString(R.string.torr_game_checking)
-                importScope.launch {
-                    try {
-                        val root = withContext(Dispatchers.IO) {
-                            check(TorrDownloadStore.jobs.value.any { it.id == job.id && it.state == "done" && it.document == job.document && it.tree == job.tree })
-                            val tree = Uri.parse(job.tree)
-                            val document = Uri.parse(job.document)
-                            check(document.authority == tree.authority && contentResolver.persistedUriPermissions.any { it.uri == tree && it.isReadPermission })
-                            val parentId = job.parentId.ifBlank { DocumentsContract.getTreeDocumentId(tree) }
-                            check(portableSafDirectChild(contentResolver, tree, parentId, DocumentsContract.getDocumentId(document)))
-                            val valid = contentResolver.query(document, arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_SIZE), null, null, null)?.use { cursor ->
-                                cursor.moveToFirst() && cursor.getString(0) == job.finalName && !cursor.isNull(1) && cursor.getLong(1) == job.total && !cursor.moveToNext()
-                            } ?: false
-                            check(valid)
-                            val candidate = LibraryImport.Root(platform, document.toString(), LibrarySource.SINGLE_FILE)
-                            check(LibraryImport.scan(this@MainActivity, candidate, bundled, showHints = false).isNotEmpty())
-                            candidate
-                        }
-                        check(!PortableMaintenance.running && TorrDownloadStore.jobs.value.any { it.id == job.id && it.state == "done" && it.document == job.document })
-                        val added = LibraryImport.addRoot(this@MainActivity, root)
-                        if (!added) {
-                            val fileKey = libraryFileKey(root.uri)
-                            val alreadyVisible = library.any { game ->
-                                game.platform == root.platform && game.files.any { libraryFileKey(it) == fileKey }
-                            }
-                            if (alreadyVisible) {
-                                gameImportRequest = null
-                                importHintRoot = null
-                                gameImportSummary = summarizeGameImport(root.platform,
-                                    library.filter { game -> game.platform == root.platform &&
-                                        game.files.any { libraryFileKey(it) == fileKey } },
-                                    library, library, emptyList())
-                                torrDownloadMessage = getString(R.string.torr_game_already_added)
-                                return@launch
-                            }
-                        }
-                        beginGameImport(root, fromDownload = true)
-                        refreshLibrary()
-                    } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-                    catch (_: Exception) { torrDownloadMessage = getString(R.string.torr_game_failed) }
-                    finally { torrGameImporting = false }
-                }
+                validateDownloadedGame(job, platform)
             }
         }.setNegativeButton(R.string.cancel, null).show()
     }
+
+    private fun resumeTorrGameValidation() {
+        val (job, platform) = interruptedTorrGame ?: return
+        if (!libraryVisible || torrGameValidationJob != null || !importRoot.isActive || isDestroyed || PortableMaintenance.running) return
+        interruptedTorrGame = null
+        validateDownloadedGame(job, platform)
+    }
+
+    private fun validateDownloadedGame(job: TorrDownloadJob, platform: String) {
+        if (torrGameImporting || !libraryVisible || !importRoot.isActive || isDestroyed || PortableMaintenance.running) return
+        fun stillAvailable() = TorrDownloadStore.jobs.value.any {
+            it.id == job.id && it.state == "done" && it.document == job.document && it.tree == job.tree &&
+                it.parentId == job.parentId && it.finalName == job.finalName && it.total == job.total
+        }
+        torrDownloadMessage = getString(R.string.torr_game_checking)
+        torrGameValidationJob = importScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                val root = withContext(Dispatchers.IO) {
+                    check(stillAvailable())
+                    val tree = Uri.parse(job.tree)
+                    val document = Uri.parse(job.document)
+                    check(document.authority == tree.authority && contentResolver.persistedUriPermissions.any { it.uri == tree && it.isReadPermission })
+                    val parentId = job.parentId.ifBlank { DocumentsContract.getTreeDocumentId(tree) }
+                    check(portableSafDirectChild(contentResolver, tree, parentId, DocumentsContract.getDocumentId(document)))
+                    val valid = contentResolver.query(document, arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_SIZE), null, null, null)?.use { cursor ->
+                        cursor.moveToFirst() && cursor.getString(0) == job.finalName && !cursor.isNull(1) && cursor.getLong(1) == job.total && !cursor.moveToNext()
+                    } ?: false
+                    check(valid)
+                    currentCoroutineContext().ensureActive()
+                    val candidate = LibraryImport.Root(platform, document.toString(), LibrarySource.SINGLE_FILE)
+                    check(LibraryImport.scan(this@MainActivity, candidate, bundled, showHints = false).isNotEmpty())
+                    candidate
+                }
+                check(libraryVisible && !PortableMaintenance.running && stillAvailable())
+                val added = LibraryImport.addRoot(this@MainActivity, root)
+                if (!added) {
+                    val fileKey = libraryFileKey(root.uri)
+                    val alreadyVisible = library.any { game ->
+                        game.platform == root.platform && game.files.any { libraryFileKey(it) == fileKey }
+                    }
+                    if (alreadyVisible) {
+                        gameImportRequest = null
+                        importHintRoot = null
+                        gameImportSummary = summarizeGameImport(root.platform,
+                            library.filter { game -> game.platform == root.platform &&
+                                game.files.any { libraryFileKey(it) == fileKey } },
+                            library, library, emptyList())
+                        torrDownloadMessage = getString(R.string.torr_game_already_added)
+                        return@launch
+                    }
+                }
+                beginGameImport(root, fromDownload = true)
+                refreshLibrary()
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                torrDownloadMessage = getString(R.string.torr_game_failed)
+            } finally {
+                // A blocking provider may return after the activity has already resumed.
+                // Discard that result and repeat all checks for the original selection.
+                if (torrGameValidationJob?.isCancelled == true && importRoot.isActive &&
+                    !isDestroyed && !PortableMaintenance.running) interruptedTorrGame = job to platform
+                torrGameValidationJob = null
+                resumeTorrGameValidation()
+            }
+        }
+    }
+
     internal fun startTorrDownloads(ids: List<String>, restartId: String? = null) {
         val prefs = getSharedPreferences("orbit", MODE_PRIVATE)
         if (android.os.Build.VERSION.SDK_INT >= 33 &&
@@ -964,6 +993,7 @@ class MainActivity : ComponentActivity() {
         val returnedFromStop = !libraryVisible && !returningToFolderScan
         libraryVisible = true
         resumeFileValidation()
+        resumeTorrGameValidation()
         watchMountedMedia()
         resumeVersion++
         if (returnedFromStop) refreshLibrary()
@@ -1021,6 +1051,7 @@ class MainActivity : ComponentActivity() {
         }
         fileValidationJob?.cancel()
         importJob?.cancel()
+        torrGameValidationJob?.cancel()
         super.onStop()
     }
     override fun onDestroy() { if (updatesLazy.isInitialized()) updates.close(); importScope.cancel(); super.onDestroy() }

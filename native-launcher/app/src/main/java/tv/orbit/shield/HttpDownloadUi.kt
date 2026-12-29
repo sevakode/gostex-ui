@@ -1,5 +1,6 @@
 package tv.orbit.shield
 
+import android.view.KeyEvent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -28,6 +29,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
@@ -112,7 +114,6 @@ internal fun HttpDownloadUi(
         task.start()
     }
     fun finishTyping() {
-        keyboard?.hide()
         runCatching { primaryFocus.requestFocus() }
     }
     fun download(result: HttpDownloadAdmissionResult, chooseFolder: Boolean) {
@@ -226,13 +227,35 @@ private fun HttpDownloadField(
     onDone: () -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
+    // The dialog owns a separate input window from the launcher's activity.
+    val keyboard = LocalSoftwareKeyboardController.current
+    fun advance() {
+        onDone()
+        keyboard?.hide()
+    }
     Text(label, color = Color.LightGray, fontSize = 13.sp)
     BasicTextField(value, onChange, modifier = Modifier
         .fillMaxWidth().focusRequester(focus).onFocusChanged { focused = it.isFocused }
+        .onPreviewKeyEvent { event ->
+            // Consume the whole gesture before BasicTextField moves the cursor or
+            // handles Enter on key-down. The next row must receive a separate OK.
+            val key = event.nativeKeyEvent
+            if (!key.hasNoModifiers() || (key.keyCode != KeyEvent.KEYCODE_DPAD_DOWN &&
+                    key.keyCode != KeyEvent.KEYCODE_ENTER && key.keyCode != KeyEvent.KEYCODE_NUMPAD_ENTER)
+            ) return@onPreviewKeyEvent false
+            when (key.action) {
+                KeyEvent.ACTION_DOWN -> true
+                KeyEvent.ACTION_UP -> {
+                    if (!key.isCanceled) advance()
+                    true
+                }
+                else -> false
+            }
+        }
         .semantics { contentDescription = label },
         singleLine = true, textStyle = DownloadFieldText, cursorBrush = SolidColor(Color.White),
         keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = type, imeAction = ImeAction.Done),
-        keyboardActions = KeyboardActions(onDone = { onDone() }),
+        keyboardActions = KeyboardActions(onDone = { advance() }),
         decorationBox = { inner ->
             Box(Modifier.fillMaxWidth().background(Color(0xFF29292B))
                 .border(2.dp, if (focused) Color(0xFFCCFF00) else Color.Transparent).padding(12.dp)) { inner() }

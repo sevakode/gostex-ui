@@ -32,6 +32,21 @@ assert re.search(r"launch\(start = CoroutineStart\.UNDISPATCHED\)\s*\{\s*validat
 assert re.search(r"libraryVisible = true\s*resumeFileValidation\(\).*?if \(returnedFromStop\) refreshLibrary\(\)", source, re.S)
 validation = validation[validation.index("private fun resumeFileValidation"):]
 validation = validation.replace("this@MainActivity", "this@RefreshQueue").replace("Dispatchers.IO", "io")
+# Exercise the actual retry and identity checks. Substitute the Android document
+# provider and the post-commit UI only, with independent IO and main queues.
+download_fields = source[source.index("private var torrGameValidationJob"):source.index("internal fun addDownloadedGame")]
+download = source[source.index("private fun resumeTorrGameValidation"):source.index("internal fun startTorrDownloads")]
+assert "torrGameValidationJob?.cancel()" in stop
+assert re.search(r"libraryVisible = true\s+resumeFileValidation\(\)\s+resumeTorrGameValidation\(\)", source)
+assert "currentCoroutineContext().ensureActive()" in download
+download = download[:download.index("val tree = Uri.parse(job.tree)")] + """
+                    reads += job.document
+                    LibraryImport.Root(job.document)
+""" + download[download.index("                }\n                check(libraryVisible"):]
+download = download[:download.index("val added = LibraryImport.addRoot")] + """
+                LibraryImport.addRoot(this@RefreshQueue, root)
+""" + download[download.index("            } catch (cancelled:"):]
+download = download.replace("Dispatchers.IO", "io")
 CHECKS = r'''
 import kotlinx.coroutines.*
 import kotlin.coroutines.CoroutineContext
@@ -58,7 +73,14 @@ fun scenario(start: CoroutineStart): Triple<Boolean, Boolean, Boolean> {
 object PortableMaintenance { var running = false }
 object Uri { fun parse(uri: String) = uri }
 object Intent { const val FLAG_GRANT_READ_URI_PERMISSION = 1 }
-object R { object string { const val import_file_unavailable = "unavailable" } }
+object R { object string {
+ const val import_file_unavailable = "unavailable"
+ const val torr_game_checking = "checking"
+ const val torr_game_failed = "failed"
+} }
+data class TorrDownloadJob(val id: String = "a", val tree: String = "tree", val document: String = "game",
+ val parentId: String = "folder", val state: String = "done", val finalName: String = "game.nes", val total: Long = 24592)
+object TorrDownloadStore { val jobs = kotlinx.coroutines.flow.MutableStateFlow(listOf(TorrDownloadJob())) }
 object LibraryImport {
  data class Root(val uri: String)
  fun scan(activity: RefreshQueue, root: Root, catalog: Unit, showHints: Boolean): List<String> {
@@ -97,6 +119,11 @@ class RefreshQueue {
   error("unexpected retry loop")
  }
  __VALIDATION__
+ __DOWNLOAD_FIELDS__
+ __DOWNLOAD__
+ var torrDownloadMessage = ""
+ fun addDownload() = validateDownloadedGame(TorrDownloadJob(), "nes")
+ fun busy() = torrGameImporting
  var libraryVisible = false
  var scanning = false
  var validatingLibraryFile = false
@@ -129,12 +156,42 @@ class RefreshQueue {
   val returnedFromStop = !libraryVisible
   libraryVisible = true
   resumeFileValidation()
+  resumeTorrGameValidation()
   if (returnedFromStop) refreshLibrary()
  }
  fun stop() {
   libraryVisible = false
   __STOP_QUEUE__
+  torrGameValidationJob?.cancel()
  }
+}
+fun checkDownloadedGame() {
+ val job = TorrDownloadJob()
+ for (early in listOf(false, true)) {
+  val q = RefreshQueue()
+  q.libraryVisible = true
+  q.addDownload()
+  q.io.drain()
+  q.stop()
+  if (early) q.resume()
+  q.main.drain()
+  check(q.registered.isEmpty() && q.busy())
+  if (!early) q.resume()
+  q.settle()
+  check(!q.busy() && q.reads.size == 2 && q.registered == listOf("game" to true))
+ }
+ for (replacement in listOf(null, job.copy(state="error"), job.copy(tree="other"), job.copy(document="other"),
+      job.copy(parentId="other"), job.copy(finalName="other.nes"), job.copy(total=1L), job.copy(id="b"))) {
+  val q = RefreshQueue()
+  q.libraryVisible = true
+  q.addDownload()
+  q.io.drain()
+  TorrDownloadStore.jobs.value = listOfNotNull(replacement)
+  q.settle()
+  check(!q.busy() && q.registered.isEmpty() && q.torrDownloadMessage == "failed")
+  TorrDownloadStore.jobs.value = listOf(job)
+ }
+ println("PASS: downloaded file is rechecked on return, stale results cannot register a source")
 }
 fun checkRefreshQueue() {
  for (earlyResume in listOf(false, true)) {
@@ -219,11 +276,13 @@ fun main() {
  val fixed = scenario(CoroutineStart.__PRODUCTION_POLICY__)
  check(fixed == Triple(false, true, true)); println("PASS: undispatched launch runs cleanup after immediate cancellation: $fixed")
  checkRefreshQueue()
+ checkDownloadedGame()
 }
 '''
 CHECKS = CHECKS.replace("__PRODUCTION_POLICY__", policy.group(1))
 CHECKS = CHECKS.replace("__QUEUE__", queue.group(0)).replace("__STOP_QUEUE__", stop_queue.group(0))
 CHECKS = CHECKS.replace("__DRAIN__", drain).replace("__VALIDATION__", validation)
+CHECKS = CHECKS.replace("__DOWNLOAD_FIELDS__", download_fields).replace("__DOWNLOAD__", download)
 CHECKS = CHECKS.replace("__CANCEL__", cancel.group(0)).replace("__CLEANUP__", cleanup.group(0))
 runtime = os.pathsep.join(map(str, [COMPILER[1], COMPILER[4]]))
 report = {"policy": policy.group(1), "sourceSha256": hashlib.sha256(MAIN.read_bytes()).hexdigest(), "scope": __doc__}

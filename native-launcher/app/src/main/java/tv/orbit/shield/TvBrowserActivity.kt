@@ -86,12 +86,13 @@ internal class TvBrowserActivity : ComponentActivity() {
             setPadding(dp(12), 0, dp(12), 0)
             background = focusBackground(accentFill = false)
             imeOptions = EditorInfo.IME_ACTION_GO or EditorInfo.IME_FLAG_NO_EXTRACT_UI
-            setOnKeyListener { _, _, event -> handleAddressDown(event) }
+            setOnKeyListener { _, _, event -> handleAddressKey(event) }
             setOnEditorActionListener { _, action, event ->
-                if (action == EditorInfo.IME_ACTION_GO || (event?.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_UP)) {
-                    submitAddress()
-                    true
-                } else false
+                when {
+                    event != null -> handleAddressKey(event)
+                    action == EditorInfo.IME_ACTION_GO -> { submitAddress(); true }
+                    else -> false
+                }
             }
         }
         val go = control(null, R.string.browser_go, ::submitAddress)
@@ -279,7 +280,19 @@ internal class TvBrowserActivity : ComponentActivity() {
         startPanel = null
     }
 
-    private fun handleAddressDown(event: KeyEvent): Boolean {
+    private fun handleAddressKey(event: KeyEvent): Boolean {
+        // TextView need not deliver Enter up to an editor listener that rejected down.
+        // Consume repeats here and transfer focus to WebView only once the key is released.
+        if (event.keyCode == KeyEvent.KEYCODE_ENTER || event.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER) {
+            return when (event.action) {
+                KeyEvent.ACTION_DOWN -> true
+                KeyEvent.ACTION_UP -> {
+                    if (!event.isCanceled) submitAddress()
+                    true
+                }
+                else -> false
+            }
+        }
         if (event.keyCode != KeyEvent.KEYCODE_DPAD_DOWN || !event.hasNoModifiers()) return false
         if (!event.isFromSource(InputDevice.SOURCE_DPAD) && !event.isFromSource(InputDevice.SOURCE_GAMEPAD)) {
             return false

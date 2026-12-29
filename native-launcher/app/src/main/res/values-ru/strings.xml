@@ -142,7 +142,7 @@
     <string name="art_priority_hint">Нажми на тему, чтобы поднять её наверх. Темы выше появляются чаще; все темы остаются в галерее.</string>
     <string name="art_priority_number">Приоритет %1$d</string>
     <string name="art_credit_ai">GOSTEX · создано с ИИ</string>
-    <string name="art_credit_generated">GOSTEX · создано на SHIELD</string>
+    <string name="art_credit_generated">GOSTEX · создано на этом устройстве</string>
     <string name="art_fallback_title">Тетрис: город блоков</string>
     <string name="art_fallback_reference">Тетрис</string>
     <string name="art_effect_ink">Растекающиеся чернила</string>

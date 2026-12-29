@@ -140,7 +140,7 @@
     <string name="art_priority_hint">Selecciona un tema para subirlo al primer puesto. Los temas de arriba aparecen más; todos siguen en la galería.</string>
     <string name="art_priority_number">Prioridad %1$d</string>
     <string name="art_credit_ai">GOSTEX · arte con IA</string>
-    <string name="art_credit_generated">GOSTEX · generado en SHIELD</string>
+    <string name="art_credit_generated">GOSTEX · generado en este dispositivo</string>
     <string name="art_fallback_title">Tetris: ciudad de bloques</string>
     <string name="art_fallback_reference">Tetris</string>
     <string name="art_effect_ink">Tinta que se expande</string>

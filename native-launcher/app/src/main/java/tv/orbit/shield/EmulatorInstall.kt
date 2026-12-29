@@ -246,7 +246,7 @@ internal class EmulatorInstall(
             try {
                 // Publish at most one UI change per percent, tied to this attempt's main scope.
                 var lastPercent = -1
-                val progressCallback: ((Long, Long) -> Unit)? = if (!isTermux) null else { written, size ->
+                val progressCallback: (Long, Long) -> Unit = { written, size ->
                     val percent = (100L * written / size).toInt()
                     if (percent != lastPercent) {
                         lastPercent = percent
@@ -329,8 +329,8 @@ internal class EmulatorInstall(
         } else replaceMessage(activity.getString(R.string.app_install_confirm), "")
     }
 
-    /** Also lets a Home detour cancel a still-open permission request, without a second launch. */
-    fun finishPermission(pkg: String) {
+    /** Only the Android result can release this slot and continue the original request. */
+    private fun finishPermission(pkg: String) {
         if (permissionPackage != pkg) return
         pendingPermissionPackage = null
         revision++

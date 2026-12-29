@@ -14,7 +14,7 @@
     <string name="app_catalog_emulator">Emulador</string>
     <string name="app_catalog_empty">Todas las apps están ocultas. Usa Aspecto del catálogo para mostrarlas.</string>
     <string name="app_catalog_downloading">Descargando · selecciona para cancelar</string>
-    <string name="app_catalog_permission">Permiso de instalación · selecciona para continuar</string>
+    <string name="app_catalog_permission">Esperando el permiso de Android · OK para cancelar</string>
     <string name="app_catalog_checking">Comprobando app…</string>
     <string name="app_catalog_not_installed">Sin instalar · selecciona para instalar</string>
     <string name="app_catalog_update">Instalada · actualización disponible</string>

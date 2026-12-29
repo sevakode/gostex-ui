@@ -887,10 +887,9 @@ class MovieLibraryActivity : ComponentActivity() {
             onError = { toast(R.string.movies_player_missing) }, onReturned = onReturned, onCompleted = onCompleted, episodeOrderUnknown = episodeOrderUnknown, resumeIdentity = resumeIdentity, fromStart = fromStart, askResume = askResume, preferredPackage = preferredPackage, onNavigate = onNavigate, onClosed = onClosed)
     }
 
-    private fun continueSavedEpisode(movieId: String, torrent: MovieTorrentRef, fileId: Int, playerPackage: String?) {
-        if (selected?.id != movieId || !TorrPlaybackPreferences.autoNext(this)) return
-        prepareTorrent(Uri.parse(torrent.uri), null, false, null, afterFileId = fileId, preferredPackage = playerPackage)
-    }
+    // A torrent's order is fixed by its info hash. Keep it for this playback session only.
+    // A journal-only order can open only the exact documents selected from the saved rows.
+    private data class EpisodeOrder(val entry: TorrCatalogEntry, val savedIds: Map<Int, String> = emptyMap())
 
     /** Open the retained document itself; Ace asks the user which file to play. */
     private fun preferredAceKey(movieId: String): String {
@@ -1062,7 +1061,37 @@ class MovieLibraryActivity : ComponentActivity() {
         }
     }
 
-    private fun prepareTorrent(uri: Uri, episode: MovieEpisode?, choosePlayer: Boolean, filenameHint: String?, afterFileId: Int? = null, preferredPackage: String? = null, step: Int = 1, exactFileId: Int? = null, exactJobId: String? = null) {
+    private suspend fun savedEpisodeOrder(
+        movieId: String, address: MovieTorrentRef, backend: TorrBackend, fileId: Int, jobId: String,
+    ): EpisodeOrder? {
+        val clicked = withContext(Dispatchers.IO) {
+            TorrPrefetch.exactPlaybackJob(applicationContext, movieId, address.hash, fileId, backend, jobId)
+        }?.takeIf { it.state == "done" } ?: return null
+        // A saved row needs only the cached order. Opening /stream here can wait for peers.
+        val cached = try {
+            withDownloadTorrServer(this, backend) { port, authorize ->
+                TorrServerCatalog.status(address.hash, port, timeoutMs = 1000, authorize = authorize)
+            }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) { null }
+        val match = cached?.files?.singleOrNull { it.id == fileId }
+        if (cached != null && match != null && match.size == clicked.total && TorrPlayback.isVideo(match.path)) {
+            return EpisodeOrder(cached)
+        }
+        val saved = withContext(Dispatchers.IO) {
+            TorrPrefetch.savedSequence(movieId, address.hash, backend, fileId, jobId)
+        }.ifEmpty { listOf(clicked) }
+        return EpisodeOrder(TorrCatalogEntry(address.hash, "", saved.map {
+            TorrCatalogFile(it.index, it.finalName, it.total)
+        }), saved.associate { it.index to it.id })
+    }
+
+    private fun prepareTorrent(
+        uri: Uri, episode: MovieEpisode?, choosePlayer: Boolean, filenameHint: String?,
+        afterFileId: Int? = null, preferredPackage: String? = null, step: Int = 1,
+        exactFileId: Int? = null, exactJobId: String? = null, previousOrder: EpisodeOrder? = null,
+    ) {
         if (busy) return
         val address = MovieTorrentRef.parse(uri.toString())
         val backend = torrentBackend(address)
@@ -1071,7 +1100,14 @@ class MovieLibraryActivity : ComponentActivity() {
         busy = true; progressMessage = getString(R.string.movies_torrent_preparing); error = ""
         lifecycleScope.launch {
             try {
-                val entry = loadTorrentEntry(uri, address, backend)
+                val order = when {
+                    previousOrder != null && afterFileId != null && address != null &&
+                        address.hash.equals(previousOrder.entry.hash, true) -> previousOrder
+                    address != null && exactJobId != null && exactFileId != null && requestedMovieId != null ->
+                        savedEpisodeOrder(requestedMovieId, address, backend, exactFileId, exactJobId)
+                    else -> null
+                } ?: EpisodeOrder(loadTorrentEntry(uri, address, backend))
+                val entry = order.entry
                 val torrent = MovieTorrentRef(entry.hash, backend)
                 if (generation != requestGeneration || isFinishing || isDestroyed) return@launch
                 val videos = entry.files.filter { TorrPlayback.isVideo(it.path) }
@@ -1097,6 +1133,14 @@ class MovieLibraryActivity : ComponentActivity() {
                             lifecycle.withResumed { if (stillSelected()) action(playerPackage) }
                         }
                     }
+                    fun adjacent(direction: Int, playerPackage: String?) {
+                        if (direction != 1 && direction != -1) return
+                        val target = videos.getOrNull(index + direction) ?: return
+                        val targetJob = order.savedIds[target.id]
+                        if (order.savedIds.isNotEmpty() && targetJob == null) return
+                        prepareTorrent(Uri.parse(torrent.uri), null, false, null, afterFileId = videos[index].id,
+                            preferredPackage = playerPackage, step = direction, exactJobId = targetJob, previousOrder = order)
+                    }
                     fun launchPlayer(localUri: Uri? = null) {
                         if (!stillSelected()) { localUri?.let { TorrGrowingVideo.close(this@MovieLibraryActivity, it) }; return }
                         if (backend == TorrBackend.BUNDLED && localUri == null) return
@@ -1120,24 +1164,26 @@ class MovieLibraryActivity : ComponentActivity() {
                                     lastPreparedMovie = movieId
                                     lastPreparedTorrent = torrent
                                 }
-                                if (seriesId != null) TorrPlaybackPreferences.rememberFile(this@MovieLibraryActivity, seriesId, entry.hash, file.path)
+                                // A local filename may omit folders in the original torrent path.
+                                if (seriesId != null && order.savedIds.isEmpty()) {
+                                    TorrPlaybackPreferences.rememberFile(this@MovieLibraryActivity, seriesId, entry.hash, file.path)
+                                }
                             },
                             onReturned = {
                                 if (localUri == null && movieId != null) afterPlayerReturn {
                                     showTorrentBuffer(entry.hash, file.id, startPreload = false, trackDownload = seriesId != null) { launchPlayer() }
                                 }
                             }, onCompleted = if (orderedSeries) ({
-                                afterPlayerReturn { playerPackage -> continueSavedEpisode(seriesId, torrent, file.id, playerPackage) }
+                                afterPlayerReturn { playerPackage ->
+                                    if (TorrPlaybackPreferences.autoNext(this@MovieLibraryActivity)) adjacent(1, playerPackage)
+                                }
                             }) else null,
                             episodeOrderUnknown = localUri == null && seriesId != null && videos.size > 1 && !orderedSeries,
                             resumeIdentity = if (localUri != null) url else null, askResume = afterFileId == null, preferredPackage = preferredPackage,
                             canPrevious = orderedSeries && index > 0,
                             canNext = orderedSeries && index + 1 < videos.size,
                             onNavigate = if (orderedSeries) ({ direction ->
-                                afterPlayerReturn { playerPackage ->
-                                    prepareTorrent(Uri.parse(torrent.uri), null, false, null, afterFileId = file.id,
-                                        preferredPackage = playerPackage, step = direction)
-                                }
+                                afterPlayerReturn { playerPackage -> adjacent(direction, playerPackage) }
                             }) else null,
                             onClosed = { localUri?.let { TorrGrowingVideo.close(this@MovieLibraryActivity, it) } })
                     }

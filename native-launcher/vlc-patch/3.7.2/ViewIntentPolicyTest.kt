@@ -23,6 +23,24 @@ private class PlaybackHarness(var uri: String?, var paused: Boolean, var active:
 }
 
 fun main() {
+    // Android may call onStop(E01) after attachViews(E02) on the same service.
+    val output = GostexVideoOutput()
+    val first = Any()
+    val next = Any()
+    output.attach(first)
+    output.attach(next)
+    check(output.replaced(first) && !output.replaced(next))
+    check(!output.release(first))
+    check(output.replaced(first))
+    check(output.release(next))
+    check(!output.release(next))
+    // Normal stop, reattach and another service with independent ownership.
+    output.attach(first)
+    val independent = GostexVideoOutput()
+    independent.attach(next)
+    check(output.release(first) && independent.release(next))
+    println("PASS: a late stop cannot detach the next episode on the same playback service")
+
     // GOSTEX only retries when a working picture stalls after a break in delivery
     // while the playback clock and audio continue to advance.
     fun beforeGap() = GostexVideoProgress().apply {

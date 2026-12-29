@@ -14,7 +14,7 @@
     <string name="app_catalog_emulator">Эмулятор</string>
     <string name="app_catalog_empty">Все приложения каталога скрыты. Откройте «Вид каталога», чтобы показать их.</string>
     <string name="app_catalog_downloading">Скачивается · выберите для отмены</string>
-    <string name="app_catalog_permission">Разрешение установки · выберите для продолжения</string>
+    <string name="app_catalog_permission">Ждём разрешения Android · OK для отмены</string>
     <string name="app_catalog_checking">Проверяем приложение…</string>
     <string name="app_catalog_not_installed">Не установлено · выберите для установки</string>
     <string name="app_catalog_update">Установлено · доступно обновление</string>

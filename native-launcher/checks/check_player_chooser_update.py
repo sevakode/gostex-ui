@@ -15,12 +15,15 @@ catalog = (sources / "InstallableAppCatalogUi.kt").read_text()
 preferences = (sources / "TorrPlaybackPreferences.kt").read_text()
 threshold = next(line for line in preferences.splitlines() if line.startswith("internal const val VLC_RECOVERY_VERSION"))
 hints = settings[settings.index("private val vlcReleaseTag"):settings.index("/** Uses the existing on-demand installer")]
-assert "vlcInstallHint(choices.vlcStatus, downloading, installing, permission)" in source
-assert "vlcInstallHint(status, downloading, installing, permission)" in settings
+assert "if (downloading) install.downloadPercent else -1" in source
+assert "if (downloading) installer.downloadPercent else -1" in settings
+assert "if (downloading) appInstallProgress(installer.downloadPercent, statusText)" in catalog
 assert "if (statusText == R.string.app_catalog_not_installed) add(vlcReleaseHint())" in catalog
 assert 'value = if (isVlc) vlcReleaseHint() else ""' in catalog
 for locale in ("values", "values-en", "values-es", "values-ru"):
     xml = ET.parse(main / "res" / locale / "vlc_install.xml")
+    assert xml.findtext("string[@name='app_install_progress']").count("%1$d%%") == 1, locale
+    assert xml.findtext("string[@name='app_install_verifying']"), locale
     for key in ("vlc_install_version", "vlc_install_version_no_recovery"):
         match = xml.findall(f"string[@name='{key}']")
         assert len(match) == 1 and match[0].text.count("%1$s") == 1, (locale, key)
@@ -54,6 +57,8 @@ private object R { object string {
     const val vlc_install_permission_hint = 8
     const val vlc_install_installed = 9
     const val vlc_install_conflict = 10
+    const val app_install_progress = 11
+    const val app_install_verifying = 12
 } }
 private annotation class Composable
 private fun tr(id: Int, vararg args: Any) = listOf(id, *args).joinToString("|")
@@ -159,6 +164,13 @@ fun main() {
         OfficialApkPolicy.pin = OfficialApkPolicy.Pin("vlc-gostex-3.7.2-3", 13070220L)
         check(offer() == tr(R.string.vlc_install_version_no_recovery, "3.7.2-gostex.3"))
         check(Hints.vlcInstallHint(status, true, false, false) == tr(R.string.vlc_install_cancel_hint))
+        for (percent in listOf(0, 42, 99)) {
+            check(Hints.vlcInstallHint(status, true, false, false, percent) == tr(R.string.app_install_progress, percent))
+        }
+        check(Hints.vlcInstallHint(status, true, false, false, 100) == tr(R.string.app_install_verifying))
+        check(Hints.vlcInstallHint(status, true, false, false, 101) == tr(R.string.vlc_install_cancel_hint))
+        check(Hints.vlcInstallHint(status, false, true, false, 100) == tr(R.string.app_install_confirm))
+        check(Hints.vlcInstallHint(status, false, false, false, 42) == offer())
         check(Hints.vlcInstallHint(status, false, true, false) == tr(R.string.app_install_confirm))
         check(Hints.vlcInstallHint(status, false, false, true) == tr(R.string.vlc_install_permission_hint))
         OfficialApkPolicy.pin = OfficialApkPolicy.Pin("vlc-gostex-3.7.2-5", 13070240L)

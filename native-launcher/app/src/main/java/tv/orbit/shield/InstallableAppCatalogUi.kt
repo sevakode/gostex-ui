@@ -91,7 +91,7 @@ internal fun InstallableAppCatalogSettings(
         when {
             installer.downloadingPackage == pkg -> installer.cancelDownload(pkg)
             installer.installingPackage == pkg -> { error = activity.getString(R.string.app_install_confirm) }
-            installer.permissionPackage == pkg -> { error = ""; installer.finishPermission(pkg) }
+            installer.permissionPackage == pkg -> { error = ""; installer.abandonPermission(pkg) }
             checkingPackage != null -> Unit
             else -> {
                 checkingPackage = pkg
@@ -151,7 +151,8 @@ internal fun InstallableAppCatalogSettings(
         val source = OfficialApkPolicy.sources[pkg]
         val isVlc = pkg == OfficialApkPolicy.VLC_PACKAGE
         val description = buildList {
-            add(tr(entry.kindRes) + " · " + tr(statusText))
+            val status = if (downloading) appInstallProgress(installer.downloadPercent, statusText) else tr(statusText)
+            add(tr(entry.kindRes) + " · " + status)
             if (source != null) {
                 add(activity.getString(R.string.app_catalog_source, source.repo))
                 if (isVlc) {

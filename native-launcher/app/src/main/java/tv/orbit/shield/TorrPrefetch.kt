@@ -166,6 +166,20 @@ internal object TorrPrefetch {
         }
     }
 
+    /** Offline fallback for an explicit saved row. Never interpolate missing IDs or episodes. */
+    fun savedSequence(movieId: String, hash: String, backend: TorrBackend, fileId: Int, jobId: String): List<TorrDownloadJob> {
+        if (movieId.isBlank() || !infoHash.matches(hash) || PortableMaintenance.running) return emptyList()
+        val saved = TorrDownloadStore.jobs.value.filter {
+            it.prefetchMovieId == movieId && it.backend == backend && it.http == null &&
+                it.hash.equals(hash, true) && it.state == "done" && it.total > 0 && it.index > 0 &&
+                it.error != "video_invalid" && TorrPlayback.isVideo(it.finalName)
+        }.sortedBy { it.index }
+        if (saved.none { it.index == fileId && it.id == jobId } ||
+            saved.zipWithNext().any { (a, b) -> b.index != a.index + 1 } ||
+            !orderedEpisodeFiles(saved.map { it.finalName })) return emptyList()
+        return saved
+    }
+
     /** Resolve the tapped row from the journal, even if the torrent catalog is unavailable. */
     fun exactPlaybackJob(
         context: Context, movieId: String, hash: String, fileId: Int, backend: TorrBackend,

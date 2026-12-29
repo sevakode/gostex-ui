@@ -2,11 +2,13 @@
 
 The separate [VLC · GOSTEX 3.7.2-gostex.3 release](https://github.com/sevakode/gostex-ui/releases/tag/vlc-gostex-3.7.2-3) includes the signed APK and its corresponding source. The Android TV API 31 emulator was used to verify the update from 3.7.2-gostex.2. The player and launcher have separate signed releases.
 
-The patches here build **3.7.2-gostex.6** (local candidate, universal version code 13070250). The launcher installer still targets the published .3 package.
+The patches here build **3.7.2-gostex.8** (local candidate, universal version code 13070270). The launcher installer still targets the published .3 package.
+
+Android TV can start the next episode before it calls `onStop` for the previous window. In .6 the old window could then disconnect the new video surface from the shared playback service. The next episode appeared briefly and closed. Since .7 each playback service tracks its current window by an opaque token. A late stop from an old window leaves the current video and controls alone. Version .8 tracks the window even on a renderer and releases its token on secondary displays. Surface detachment still depends on the display route.
 
 Version .6 replaces the build machine identity in About with GOSTEX. The build date is the preparation date of this candidate. Both Gradle projects use fixed source revisions so an extracted release can build outside a Git checkout.
 
-When working from upstream, apply `gostex-vlc.patch` in VLC Android and `gostex-libvlcjni.patch` in libvlcjni at `0b8dc65efb203c86a0476bc337ddd99ecf1c0ef6`. The .6 source archive already includes both changes. Follow its `README-GOSTEX.txt` to build. The upstream native recipe starts from VLC `84177b2273abc5c4300234e6e18b55a4d2dd5a03` and applies the bundled patches. The release uses VideoLAN's prebuilt libvlc-all 3.7.7 AAR, which reports `586dd059ac` for the core.
+When working from upstream, apply `gostex-vlc.patch` in VLC Android and `gostex-libvlcjni.patch` in libvlcjni at `0b8dc65efb203c86a0476bc337ddd99ecf1c0ef6`. The .8 source archive already includes both changes. Follow its `README-GOSTEX.txt` to build. The upstream native recipe starts from VLC `84177b2273abc5c4300234e6e18b55a4d2dd5a03` and applies the bundled patches. The release uses VideoLAN's prebuilt libvlc-all 3.7.7 AAR, which reports `586dd059ac` for the core.
 
 Before distributing a new build, verify the About strings in the final APK as well as its signature and package identity. Run from the repository root with Build Tools 36.0.0.
 

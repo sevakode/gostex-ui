@@ -15,5 +15,7 @@
     <string name="vlc_install_incompatible">Эта сборка плеера не подходит для версии Android или процессора устройства.</string>
     <string name="vlc_install_conflict">Этот пакет установлен из другого источника. Автоматическая замена недоступна.</string>
     <string name="app_install_busy">Загружается другое приложение. Подожди или отмени его загрузку.</string>
+    <string name="app_install_progress">Загрузка %1$d%% · OK для отмены</string>
+    <string name="app_install_verifying">Проверка APK… · OK для отмены</string>
     <string name="app_install_confirm">Заверши или отмени установку в Android</string>
 </resources>

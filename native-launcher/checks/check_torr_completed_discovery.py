@@ -10,7 +10,13 @@ partial_rows = library[library.index("items(partialEpisodes,"):library.index("it
 saved_rows = library[library.index("items(offlineEpisodes,"):library.index("missingTorrent?.let", library.index("items(offlineEpisodes,"))]
 for rows in (partial_rows, saved_rows):
     assert "exactFileId = job.index, exactJobId = job.id" in rows
+order = library[library.index("private suspend fun savedEpisodeOrder("):library.index("private fun prepareTorrent(")]
+assert "TorrServerCatalog.status(" in order and "timeoutMs = 1000" in order
+assert "loadTorrentEntry(" not in order and "loadFiles(" not in order
+assert "TorrPrefetch.savedSequence(" in order and "ifEmpty { listOf(clicked) }" in order
 prepare = library[library.index("private fun prepareTorrent("):library.index("private fun showTorrentGrowing(")]
+assert "previousOrder = order" in prepare and "exactJobId = targetJob" in prepare
+assert "seriesId != null && order.savedIds.isEmpty()" in prepare
 handoff = prepare[prepare.index("fun launchPlayer(localUri:"):prepare.index("startMovieIntent(intent, identified")]
 assert "localUri == null && movieId != null" in handoff
 assert handoff.index("TorrPrefetch.activeBeforeStream(") < handoff.index("showTorrentGrowing(active, ::launchPlayer)")
@@ -489,6 +495,23 @@ fun main()=runBlocking {
  check(selected { false }==null)
  TorrPrefetch.setCount(ctx,0)
  val running=paused.copy(state="running")
+ val firstSaved=paused.copy(id="one",index=7,finalName="Title.S01E01.mp4",state="done",
+  error="",prefetchMovieId="movie",backend=TorrBackend.EXTERNAL,hash=hash,total=100,offset=100)
+ val secondSaved=firstSaved.copy(id="two",index=8,finalName="Title.S01E02.mp4")
+ fun saved(id:String="one",index:Int=7)=TorrPrefetch.savedSequence("movie",hash.uppercase(),TorrBackend.EXTERNAL,index,id)
+ store(secondSaved,firstSaved)
+ check(saved()==listOf(firstSaved,secondSaved) && saved("two",8)==saved())
+ check(saved("absent").isEmpty() && saved("one",8).isEmpty())
+ for (other in listOf(secondSaved.copy(index=9),secondSaved.copy(state="paused"),secondSaved.copy(error="video_invalid"),
+   secondSaved.copy(prefetchMovieId="other"),secondSaved.copy(backend=TorrBackend.BUNDLED),
+   secondSaved.copy(hash="f".repeat(40)),
+   secondSaved.copy(finalName="Title.S01E03.mp4"),secondSaved.copy(finalName="Title.S02E02.mp4"))) {
+  store(firstSaved,other)
+  check(saved().isEmpty())
+ }
+ store(firstSaved,secondSaved,secondSaved.copy(id="duplicate"))
+ check(saved().isEmpty())
+ println("PASS: exact offline series order, matching episode and job, no mixed, duplicate or missing records")
  store(running)
  check(selected()==running)
  val manual=running.copy(prefetchMovieId="")

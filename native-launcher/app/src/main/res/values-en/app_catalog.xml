@@ -14,7 +14,7 @@
     <string name="app_catalog_emulator">Emulator</string>
     <string name="app_catalog_empty">All catalog apps are hidden. Use Catalog appearance to show them.</string>
     <string name="app_catalog_downloading">Downloading · select to cancel</string>
-    <string name="app_catalog_permission">Installation permission · select to continue</string>
+    <string name="app_catalog_permission">Waiting for Android permission · OK to cancel</string>
     <string name="app_catalog_checking">Checking app…</string>
     <string name="app_catalog_not_installed">Not installed · select to install</string>
     <string name="app_catalog_update">Installed · update available</string>

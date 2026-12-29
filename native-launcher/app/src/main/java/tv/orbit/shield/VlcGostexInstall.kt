@@ -21,10 +21,17 @@ private val vlcReleaseTag = Regex("""vlc-gostex-(\d+\.\d+\.\d+)-(\d+)""")
         else R.string.vlc_install_version, version)
 }
 
+@Composable internal fun appInstallProgress(percent: Int, fallback: Int): String = when (percent) {
+    in 0..99 -> tr(R.string.app_install_progress, percent)
+    100 -> tr(R.string.app_install_verifying)
+    else -> tr(fallback)
+}
+
 @Composable internal fun vlcInstallHint(
     status: OfficialEmulatorApk.InstallStatus?, downloading: Boolean, installing: Boolean, permission: Boolean,
+    percent: Int = -1,
 ): String = when {
-    downloading -> tr(R.string.vlc_install_cancel_hint)
+    downloading -> appInstallProgress(percent, R.string.vlc_install_cancel_hint)
     installing -> tr(R.string.app_install_confirm)
     permission -> tr(R.string.vlc_install_permission_hint)
     status == OfficialEmulatorApk.InstallStatus.CURRENT -> tr(R.string.vlc_install_installed)
@@ -64,7 +71,7 @@ private val vlcReleaseTag = Regex("""vlc-gostex-(\d+\.\d+\.\d+)-(\d+)""")
         status == OfficialEmulatorApk.InstallStatus.UPDATE_AVAILABLE -> R.string.vlc_install_update
         else -> R.string.vlc_install_name
     }
-    val hint = vlcInstallHint(status, downloading, installing, permission)
+    val hint = vlcInstallHint(status, downloading, installing, permission, if (downloading) installer.downloadPercent else -1)
     SettingRow(tr(title), hint, modifier.focusRequester(focus)) {
         when {
             downloading -> installer.cancelDownload(pkg)

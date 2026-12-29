@@ -1,12 +1,11 @@
 """Exercise real APK release policy and staging/status code without network or Android devices."""
 from pathlib import Path
+import re
 import subprocess
 import tempfile
-from kotlin_toolchain import ROOT, JAVA, COMPILER, CACHE
+from kotlin_toolchain import ROOT, JAVA, COMPILER, jar
 
-candidates = list((CACHE / "org.json/json").glob("*/*/*.jar"))
-candidates += list((Path.home() / ".gradle/caches/modules-2/files-2.1/org.json/json").glob("*/*/*.jar"))
-jsonjar = next(p for p in candidates if not p.name.endswith(("-sources.jar", "-javadoc.jar")))
+jsonjar = jar("org.json", "json", "20180813")
 base = ROOT / "native-launcher/app/src/main/java/tv/orbit/shield"
 
 
@@ -14,15 +13,53 @@ base = ROOT / "native-launcher/app/src/main/java/tv/orbit/shield"
 vlc_setting = (base / "VlcGostexInstall.kt").read_text()
 assert "permission -> installer.abandonPermission(pkg)" in vlc_setting
 installer = (base / "EmulatorInstall.kt").read_text()
-abandon = installer.split("fun abandonPermission(pkg: String)", 1)[1].split("private fun showMessage", 1)[0]
-assert "permissionAbandoned = true" in abandon
-assert "pendingPermissionPackage = null" not in abandon and "finishPermission(" not in abandon
-permission_result = installer.split("private val permissionLauncher", 1)[1].split("private val apkLauncher", 1)[0]
-assert "if (permissionAbandoned)" in permission_result and "} else finishPermission(pkg)" in permission_result
-abandoned_result = permission_result.split("} else finishPermission(pkg)", 1)[0]
-assert "pendingPermissionPackage = null" in abandoned_result and "download(" not in abandoned_result
-assert "downloadJob != null || pendingPermissionPackage != null || installingPackage != null" in installer
-print("PASS: VLC menu cancels an outstanding grant without consuming the Android result slot")
+catalog = (base / "InstallableAppCatalogUi.kt").read_text()
+catalog_cancel = catalog.split("installer.permissionPackage == pkg ->", 1)[1].split("checkingPackage !=", 1)[0].strip()
+
+
+def section(start, end):
+    offset = installer.index(start)
+    return installer[offset:installer.index(end, offset)]
+
+
+# Execute the catalog branch, request gate and result handler. Stop at the Android
+# intent and download boundaries so the fixture cannot launch an app or fetch an APK.
+permission_result = section("private val permissionLauncher", "private val apkLauncher").split(") {", 1)[1]
+permission = r'''
+private object PortableMaintenance { const val running = false }
+private fun Context.getString(id: String) = id
+private class PermissionTest(val activity: Context) {
+    private var pendingPermissionPackage: String? = null
+    private var permissionAbandoned = false
+    private val downloadJob: Job? = null
+    private val installingPackage: String? = null
+    private var returnFocusPackage: String? = null
+    private var revision = 0
+    val requests = mutableListOf<String>()
+    val downloads = mutableListOf<String>()
+    private fun showMessage(value: String) {}
+    private fun replaceMessage(previous: String, value: String) {}
+    fun catalogClick(pkg: String) {
+        val installer = this
+        var error = ""
+        when {
+            installer.permissionPackage == pkg -> ''' + catalog_cancel + r'''
+            else -> download(pkg)
+        }
+    }
+    fun result() = run registerForActivityResult@ {
+''' + permission_result + section("val permissionPackage:", "var returnFocusPackage") + section(
+    "fun abandonPermission(", "private fun showMessage") + section(
+    "private fun finishPermission(", "\n    }\n") + "\n    }\n" + section(
+    "fun download(pkg: String)", "val intent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES") + r'''
+            requests += pkg
+            return
+        }
+        downloads += pkg
+    }
+}
+'''
+permission = re.sub(r'R\.string\.(\w+)', r'"\1"', permission)
 
 packages = r'''package android.content.pm
 class Signature(private val bytes:ByteArray) { fun toByteArray()=bytes }
@@ -31,6 +68,8 @@ class ApplicationInfo(val minSdkVersion:Int=17)
 class PackageInfo(val packageName:String,val longVersionCode:Long=1,val signingInfo:SigningInfo?=null,
                   val applicationInfo:ApplicationInfo?=ApplicationInfo())
 class PackageManager {
+ var allowed = false
+ fun canRequestPackageInstalls() = allowed
  companion object { const val GET_SIGNING_CERTIFICATES=0x08000000 }
  class NameNotFoundException:Exception()
  var installed:PackageInfo?=null
@@ -66,6 +105,7 @@ import org.json.JSONObject
 import org.json.JSONArray
 import kotlinx.coroutines.*
 
+''' + permission + r'''
 private class Reply(val stall:String="", val redirect:String?=null, val body:ByteArray=byteArrayOf(1,2,3)) {
  val started=CountDownLatch(1)
  val released=CountDownLatch(1)
@@ -127,6 +167,27 @@ private class Reply(val stall:String="", val redirect:String?=null, val body:Byt
 
 fun main(args:Array<String>)=runBlocking {
  val pkg=OfficialEmulatorApk.VLC_PACKAGE
+ val other="com.brouken.player"
+ for (granted in listOf(false, true)) PermissionTest(Context(File(args[0]))).apply {
+    catalogClick(pkg)
+    check(permissionPackage == pkg)
+    catalogClick(pkg) // Home while Android settings are still open, then cancel in the catalog.
+    check(permissionPackage == null)
+    catalogClick(other)
+    check(requests == listOf(pkg) && downloads.isEmpty())
+    activity.packageManager.allowed = granted
+    result() // The outstanding result still belongs to the cancelled VLC request.
+    check(downloads.isEmpty() && permissionPackage == null)
+    catalogClick(other)
+    if (!granted) {
+        check(requests == listOf(pkg, other) && permissionPackage == other)
+        activity.packageManager.allowed = true
+        result()
+    }
+    result() // An unsolicited callback with no request cannot trigger a duplicate download.
+    check(downloads == listOf(other) && permissionPackage == null)
+ }
+ println("PASS: catalog cancellation reserves the VLC result slot across a late grant or denial and explicit retry")
  val pin=OfficialApkPolicy.sources.getValue(pkg).pin!!
  check(pkg=="tv.gostex.vlc" && pin.tag=="vlc-gostex-3.7.2-3" && pin.name=="VLC-GOSTEX-3.7.2-android.apk")
  check(pin.bytes==122063874L && pin.versionCode==13070220L)

@@ -15,5 +15,7 @@
     <string name="vlc_install_incompatible">Esta versión del reproductor no es compatible con Android o el procesador del dispositivo.</string>
     <string name="vlc_install_conflict">Este paquete procede de otra fuente. No se puede sustituir automáticamente.</string>
     <string name="app_install_busy">Se está descargando otra aplicación. Espera o cancela su descarga.</string>
+    <string name="app_install_progress">Descarga %1$d%% · OK para cancelar</string>
+    <string name="app_install_verifying">Verificando APK… · OK para cancelar</string>
     <string name="app_install_confirm">Finaliza o cancela la instalación en Android</string>
 </resources>

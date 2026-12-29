@@ -139,15 +139,18 @@ internal fun TorrDownloadMagnetUi(
     BasicTextField(magnet, { if (it.length <= 8192) magnet = it }, modifier = Modifier.fillMaxWidth().background(Color(0xFF29292B)).padding(10.dp),
         singleLine = true, textStyle = TextStyle(color = Color.White, fontSize = 14.sp))
     SettingRow(tr(R.string.torr_download_add_magnet), modifier = Modifier.focusRequester(magnetSubmitFocus), onClick = {
-        if (!busy && magnet.isNotBlank()) {
+        val submitted = magnet
+        if (!busy && submitted.isNotBlank()) {
             busy = true
             activity.torrDownloadMessage = ""
             scope.launch {
                 try {
                     val entry = withDownloadTorrServer(activity, backend) { port, authorize ->
-                        TorrServerCatalog.addMagnet(magnet.trim(), port, authorize)
+                        TorrServerCatalog.addMagnet(submitted.trim(), port, authorize)
                     }
-                    magnet = ""; activity.torrCatalogChanged(); activity.torrDownloadMessage = activity.getString(R.string.torr_download_torrent_added)
+                    if (magnet == submitted) magnet = ""
+                    activity.torrCatalogChanged()
+                    activity.torrDownloadMessage = activity.getString(R.string.torr_download_torrent_added)
                     activity.findTorrentCover(entry)
                 } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
                 catch (_: Exception) { activity.torrDownloadMessage = activity.getString(R.string.torr_download_failed) }

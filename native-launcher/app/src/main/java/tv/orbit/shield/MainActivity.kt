@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.provider.DocumentsContract
 import android.view.View
+import android.view.ViewTreeObserver
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -380,14 +381,27 @@ class MainActivity : ComponentActivity() {
         if (PortableMaintenance.running) return
         torrentPlaybackDialog?.dismiss()
         var dialog: android.app.AlertDialog? = null
+        // The growing-file dialog takes focus from this Activity while waiting for the same queue.
+        val focusListener = ViewTreeObserver.OnWindowFocusChangeListener {
+            if (torrentPlaybackDialog === dialog) updateRecoveryFocus()
+        }
         dialog = TorrPreparationDialog.showGrowing(this, job, allowAutoOpen = allowAutoOpen, onOpen = { uri ->
             videoPlayer.open(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "video/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
                 onError = { torrDownloadMessage = getString(R.string.torr_play_failed) },
                 resumeIdentity = TorrPlayback.url(job.hash, job.index),
                 askResume = true,
                 onClosed = { TorrGrowingVideo.close(this, uri) })
-        }, onDismiss = { if (torrentPlaybackDialog === dialog) torrentPlaybackDialog = null })
+        }, onDismiss = {
+            dialog?.window?.decorView?.viewTreeObserver?.takeIf { it.isAlive }
+                ?.removeOnWindowFocusChangeListener(focusListener)
+            if (torrentPlaybackDialog === dialog) {
+                torrentPlaybackDialog = null
+                updateRecoveryFocus()
+            }
+        })
         torrentPlaybackDialog = dialog
+        dialog.window?.decorView?.viewTreeObserver?.addOnWindowFocusChangeListener(focusListener)
+        updateRecoveryFocus()
     }
 
     internal fun prepareTorrPlayback(hash: String, fileId: Int, fileSize: Long, startPreload: Boolean = true) {
@@ -1041,7 +1055,10 @@ class MainActivity : ComponentActivity() {
     }
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) resumeInterruptedDownloads() else cancelRecoveredDownloadStart()
+        updateRecoveryFocus()
+    }
+    private fun updateRecoveryFocus() {
+        if (canResumeDownloads()) resumeInterruptedDownloads() else cancelRecoveredDownloadStart()
     }
     private fun cancelRecoveredDownloadStart() {
         recoveredDownloadStart?.cancel()
@@ -1061,7 +1078,8 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
-    private fun canResumeDownloads(): Boolean = !isFinishing && !isDestroyed && hasWindowFocus() &&
+    private fun canResumeDownloads(): Boolean = !isFinishing && !isDestroyed &&
+        (hasWindowFocus() || torrentPlaybackDialog?.takeIf { it.isShowing }?.window?.decorView?.hasWindowFocus() == true) &&
         PortableRestoreStartup.ready && !PortableMaintenance.running &&
         lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
     override fun onPause() {

@@ -103,7 +103,7 @@ internal class TvBrowserActivity : ComponentActivity() {
         backButton = control("‹", R.string.browser_back) { page?.goBack() }
         forwardButton = control("›", R.string.browser_forward) { page?.goForward() }
         reloadButton = control("↻", R.string.browser_reload) {
-            if (page == null) currentUrl?.let(::openPage) else page?.reload()
+            if (page == null) currentUrl?.let { openPage(it) } else page?.reload()
         }
         pointerButton = control("⌖", R.string.browser_pointer, ::togglePointer)
         tools = horizontalBar().apply {
@@ -167,9 +167,8 @@ internal class TvBrowserActivity : ComponentActivity() {
             TvBrowserHistory.lastPage(this) else null
         currentUrl = restored ?: reopened
         val draft = savedInstanceState?.getString(STATE_ADDRESS)
-        currentUrl?.let(::openPage)
-        // A page reopened without the owner's action must not start downloads by itself.
-        reopenedWithoutGesture = reopened != null
+        // Neither a restored activity nor a remembered page represents a new user gesture.
+        currentUrl?.let { openPage(it, automatic = true) }
         if (draft != null) address.setText(draft)
         if (intent.getBooleanExtra(RESELECT_DOWNLOAD, false)) showStatus(R.string.http_download_session_pick_same)
         if (page == null) {
@@ -322,10 +321,8 @@ internal class TvBrowserActivity : ComponentActivity() {
         }
     }
 
-    private fun openPage(url: String) {
-        // Every call is the owner's choice (address, bookmark, history, start panel) except the
-        // automatic reopen, which sets the flag again right after this call.
-        reopenedWithoutGesture = false
+    private fun openPage(url: String, automatic: Boolean = false) {
+        reopenedWithoutGesture = automatic
         currentUrl = url
         val web = page ?: createPage() ?: return
         showStatus(null)

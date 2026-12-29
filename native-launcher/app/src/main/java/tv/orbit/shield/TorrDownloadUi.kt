@@ -104,7 +104,7 @@ private fun TorrentDownloads(activity: MainActivity, backend: TorrBackend, initi
     val httpRebindIdState = remember { mutableStateOf<String?>(null) }
     var httpRebindId by httpRebindIdState
     var browserRebindId by rememberSaveable { mutableStateOf<String?>(null) }
-    val httpRebindReturnIdState = remember { mutableStateOf<String?>(null) }
+    val httpRebindReturnIdState = rememberSaveable { mutableStateOf<String?>(null) }
     var httpRebindReturnId by httpRebindReturnIdState
     val httpEntryFocusState = remember { mutableStateOf<FocusRequester?>(null) }
     var httpEntryFocus by httpEntryFocusState
@@ -440,10 +440,34 @@ private fun TorrentDownloads(activity: MainActivity, backend: TorrBackend, initi
         hiddenFinishedState, folderAccessReturnFocusState, folderAccessBusyState, folderAccessRequestState, showFinishedState,
         jobPageState, finishedFocusIdState, finishedTabFocus, firstJobFocus, needsSiteSession = ::needsSiteSession,
         needsFolderAccess = ::needsFolderAccess)
+    // Other downloads may have finished while the browser was open, moving this job to another page.
+    val rebindFocus = remember { FocusRequester() }
+    val returnId = httpRebindReturnId
+    if (returnId != null && !journalLoading) {
+        val index = visibleJobs.indexOfFirst { it.id == returnId }
+        val currentPage = jobPage
+        LaunchedEffect(returnId, index, currentPage, activity.resumeVersion) {
+            if (index >= 0 && currentPage != index / 20) {
+                jobPage = index / 20
+                return@LaunchedEffect
+            }
+            val target = if (index >= 0) rebindFocus else browserFocus
+            repeat(3) {
+                withFrameNanos { }
+                if (httpRebindReturnId != returnId || journalLoading ||
+                    !activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return@LaunchedEffect
+                if (runCatching { target.requestFocus() }.getOrDefault(false)) {
+                    httpRebindReturnId = null
+                    return@LaunchedEffect
+                }
+            }
+            httpRebindReturnId = null
+        }
+    }
     val recoveryHold by TorrDownloadStore.recoveryHold.collectAsStateWithLifecycle()
     visibleJobs.drop(jobPage * 20).take(20).forEachIndexed { index, job ->
         val recoveryWait = recoveryHold.reason.takeIf { job.id in recoveryHold.jobIds }
-        TorrDownloadJobRowUi(activity, job, recoveryWait, scope, liveProgressState, httpRebindReturnIdState, folderAccessReturnFocusState,
+        TorrDownloadJobRowUi(activity, job, recoveryWait, scope, liveProgressState, rebindFocus.takeIf { job.id == returnId }, folderAccessReturnFocusState,
             folderAccessFromGameState, folderAccessBusyState, folderAccessRequestState, busyState, discardErrorIdState,
             openingHttpState, if (index == 0) firstJobFocus else null,
             needsSiteSession = ::needsSiteSession, needsFolderAccess = ::needsFolderAccess,
@@ -713,7 +737,7 @@ private fun TorrDownloadJobRowUi(
     recoveryWait: TorrDownloadRecoveryWait?,
     scope: CoroutineScope,
     liveProgressState: State<TorrDownloadProgress?>,
-    httpRebindReturnIdState: MutableState<String?>,
+    rebindFocus: FocusRequester?,
     folderAccessReturnFocusState: MutableState<String?>,
     folderAccessFromGameState: MutableState<Boolean>,
     folderAccessBusyState: State<Boolean>,
@@ -730,7 +754,6 @@ private fun TorrDownloadJobRowUi(
     hideFinished: (TorrDownloadJob) -> Unit,
 ) {
     val liveProgress by liveProgressState
-    var httpRebindReturnId by httpRebindReturnIdState
     var folderAccessReturnFocus by folderAccessReturnFocusState
     var folderAccessFromGame by folderAccessFromGameState
     val folderAccessBusy by folderAccessBusyState
@@ -742,12 +765,6 @@ private fun TorrDownloadJobRowUi(
     val jobInView = remember(job.id) { BringIntoViewRequester() }
     val gameFocus = remember(job.id) { FocusRequester() }
     val gameInView = remember(job.id) { BringIntoViewRequester() }
-    LaunchedEffect(job.id, httpRebindReturnId, activity.resumeVersion) {
-        if (httpRebindReturnId == job.id && activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
-            withFrameNanos { }
-            if (runCatching { jobFocus.requestFocus() }.getOrDefault(false)) httpRebindReturnId = null
-        }
-    }
     var restartOffset by remember(job.id) { mutableStateOf<Long?>(null) }
     val restoreAccess = needsFolderAccess(job)
     fun dismissRestart() {
@@ -789,9 +806,7 @@ private fun TorrDownloadJobRowUi(
     }
     val label = when (job.state) {
         "queued" -> when {
-            recoveryWait == TorrDownloadRecoveryWait.UNMETERED_NETWORK -> R.string.torr_download_waiting_unmetered
-            recoveryWait == TorrDownloadRecoveryWait.EXTERNAL_POWER -> R.string.torr_download_waiting_external_power
-            recoveryWait == TorrDownloadRecoveryWait.NETWORK_AND_POWER -> R.string.torr_download_waiting_network_and_power
+            recoveryWait != null -> recoveryWait.messageResource()
             job.error == TORR_WAITING_SERVER -> R.string.torr_download_waiting_server
             else -> R.string.torr_download_queued
         }
@@ -858,6 +873,7 @@ private fun TorrDownloadJobRowUi(
     val summary = "${tr(label)} · $percent%" + if (action.isNotEmpty()) " · $action" else ""
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         SettingRow(job.name, summary, modifier = Modifier.weight(1f).bringIntoViewRequester(jobInView).focusRequester(jobFocus)
+            .then(if (rebindFocus != null) Modifier.focusRequester(rebindFocus) else Modifier)
             .then(if (pageFocus != null) Modifier.focusRequester(pageFocus) else Modifier),
             trailing = if (torrentVideo && !restoreAccess) "" else "›",
             leadingIcon = CompactIcon.Play.takeIf { torrentVideo && !restoreAccess }, onClick = {

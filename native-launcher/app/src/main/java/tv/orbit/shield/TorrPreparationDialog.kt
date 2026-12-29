@@ -17,6 +17,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.withContext
 
+internal fun TorrDownloadRecoveryWait.messageResource() = when (this) {
+    TorrDownloadRecoveryWait.UNMETERED_NETWORK -> R.string.torr_download_waiting_unmetered
+    TorrDownloadRecoveryWait.EXTERNAL_POWER -> R.string.torr_download_waiting_external_power
+    TorrDownloadRecoveryWait.NETWORK_AND_POWER -> R.string.torr_download_waiting_network_and_power
+}
+
 /** Shared preparation UI for the media library and direct torrent playback. */
 internal object TorrPreparationDialog {
     fun matchingDownload(
@@ -90,11 +96,14 @@ internal object TorrPreparationDialog {
                     val now = current()
                     val readable = now != null && canRead(now) && !invalid
                     val resumable = now != null && now.state in setOf("paused", "error") && now.error != "video_invalid"
+                    val hold = TorrDownloadStore.recoveryHold.value
+                    val wait = hold.reason.takeIf { now?.state == "queued" && now.id in hold.jobIds }
                     val summary = activity.getString(when {
                         invalid || now?.error == "video_invalid" -> R.string.torr_download_video_invalid
                         now == null -> R.string.movies_growing_unavailable
                         readable -> R.string.movies_growing_ready
                         resumable -> R.string.movies_growing_paused
+                        wait != null -> wait.messageResource()
                         now.state == "queued" -> R.string.movies_growing_queued
                         else -> R.string.movies_growing_waiting
                     })

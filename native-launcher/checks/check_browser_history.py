@@ -13,6 +13,15 @@ SOURCE = ROOT / 'native-launcher/app/src/main/java/tv/orbit/shield/TvBrowserHist
 source = SOURCE.read_text()
 codec = source[source.index('internal data class BrowserVisit'):source.index('/** Settings rows for the system group')]
 
+# Both sources of automatic navigation must suppress quick downloads before WebView starts.
+activity = SOURCE.with_name('TvBrowserActivity.kt').read_text()
+restore = activity[activity.index('currentUrl = restored ?: reopened'):activity.index('if (draft != null)')]
+assert 'currentUrl?.let { openPage(it, automatic = true) }' in restore
+opening = activity[activity.index('private fun openPage('):activity.index('private fun createPage(')]
+assert opening.index('reopenedWithoutGesture = automatic') < opening.index('web.loadUrl(url)')
+assert 'allowQuick = !reopenedWithoutGesture' in activity
+assert 'if (request.isForMainFrame && request.hasGesture()) reopenedWithoutGesture = false' in activity
+
 CHECKS = '''package tv.orbit.shield
 class Context {
     companion object { const val MODE_PRIVATE = 0 }

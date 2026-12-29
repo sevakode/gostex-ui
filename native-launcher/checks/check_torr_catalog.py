@@ -98,9 +98,126 @@ class Handler(BaseHTTPRequestHandler):
             payload = json.dumps(result).encode()
         else: raise AssertionError(self.path)
         self.send_response(200); self.send_header('Content-Length', str(len(payload))); self.end_headers(); self.wfile.write(payload)
+# Exercise the actual button handler and return effect. Delay execution and delivery
+# independently so both races are deterministic without sleeping or a real device.
+sources = ROOT / 'native-launcher/app/src/main/java/tv/orbit/shield'
+controls = (sources / 'TorrDownloadControlsUi.kt').read_text()
+queue = (sources / 'TorrDownloadUi.kt').read_text()
+submit = controls.split('SettingRow(tr(R.string.torr_download_add_magnet)', 1)[1].split('onClick = {', 1)[1].split('\n    })', 1)[0]
+restore = queue[queue.index('    val returnId = httpRebindReturnId'):queue.index('    val recoveryHold by')]
+assert 'rebindFocus.takeIf { job.id == returnId }' in queue and 'Modifier.focusRequester(rebindFocus)' in queue
+
 checks = '''package tv.orbit.shield
 import java.io.ByteArrayInputStream
 import kotlinx.coroutines.runBlocking
+private object R { object string {
+    const val torr_download_torrent_added = "added"
+    const val torr_download_failed = "failed"
+} }
+private class MagnetForm(val backend: Int) {
+    var magnet = ""
+    var busy = false
+    var torrDownloadMessage = ""
+    var changes = 0
+    var beforeDelivery: () -> Unit = {}
+    private var task: (() -> Unit)? = null
+    private val activity get() = this
+    private val scope get() = this
+    private fun getString(id: String) = id
+    private fun torrCatalogChanged() { changes++ }
+    private fun findTorrentCover(entry: TorrCatalogEntry) {}
+    private fun launch(action: () -> Unit) { check(task == null); task = action }
+    fun complete() { val action = checkNotNull(task); task = null; action() }
+    private fun withDownloadTorrServer(activity: MagnetForm, port: Int,
+        request: (Int, ((java.net.HttpURLConnection) -> Unit)?) -> TorrCatalogEntry
+    ) = request(port, null).also { beforeDelivery() }
+    fun press() {
+''' + submit + '''
+    }
+}
+private class Lifecycle {
+    enum class State { STARTED, RESUMED; fun isAtLeast(other: State) = this >= other }
+    var currentState = State.RESUMED
+}
+private class Focus {
+    var ready = 1
+    var attempts = 0
+    fun requestFocus() = ++attempts >= ready
+}
+private class Job(val id: String)
+private class Queue {
+    var jobPage = 1
+    var journalLoading = false
+    var httpRebindReturnId: String? = "21"
+    val rebindFocus = Focus()
+    val browserFocus = Focus()
+    val lifecycle = Lifecycle()
+    val resumeVersion = 1
+    var frame: () -> Unit = {}
+    private val activity get() = this
+    private fun LaunchedEffect(vararg keys: Any, block: () -> Unit) = block()
+    private fun withFrameNanos(block: () -> Unit) { frame(); block() }
+    fun render(visibleJobs: List<Job>) {
+''' + restore + '''
+    }
+}
+private fun checkBrowserReturn(port: Int) {
+    val first = "magnet:?xt=urn:btih:" + "b".repeat(40)
+    val second = "magnet:?xt=urn:btih:" + "c".repeat(40)
+    MagnetForm(port).apply {
+        magnet = " $first "
+        press()
+        magnet = second
+        press() // busy
+        complete()
+        check(magnet == second && !busy && changes == 1)
+        press()
+        beforeDelivery = { magnet = first }
+        complete()
+        check(magnet == first && changes == 2)
+        beforeDelivery = {}
+        press()
+        complete()
+        check(magnet.isEmpty() && changes == 3)
+        magnet = "invalid"
+        press()
+        complete()
+        check(magnet == "invalid" && !busy && changes == 3 && torrDownloadMessage == "failed")
+    }
+    val jobs = (1..22).map { Job(it.toString()) }
+    Queue().apply {
+        journalLoading = true
+        render(emptyList())
+        check(httpRebindReturnId == "21" && browserFocus.attempts == 0)
+        journalLoading = false
+        render(jobs.drop(1)) // Job 21 moved to the last row of page zero.
+        check(jobPage == 0 && rebindFocus.attempts == 0 && httpRebindReturnId == "21")
+        rebindFocus.ready = 2
+        render(jobs.drop(1))
+        check(rebindFocus.attempts == 2 && httpRebindReturnId == null)
+    }
+    Queue().apply {
+        jobPage = 0
+        render(jobs)
+        check(jobPage == 1 && rebindFocus.attempts == 0)
+        lifecycle.currentState = Lifecycle.State.STARTED
+        render(jobs)
+        check(httpRebindReturnId == "21" && rebindFocus.attempts == 0)
+        lifecycle.currentState = Lifecycle.State.RESUMED
+        render(jobs.filterNot { it.id == "21" })
+        render(jobs)
+        check(browserFocus.attempts == 1 && rebindFocus.attempts == 0 && httpRebindReturnId == null)
+    }
+    Queue().apply {
+        frame = { httpRebindReturnId = "22" }
+        render(jobs)
+        check(httpRebindReturnId == "22" && rebindFocus.attempts == 0)
+        rebindFocus.ready = 10
+        render(jobs)
+        check(httpRebindReturnId == null && rebindFocus.attempts == 3)
+    }
+    println("PASS: magnet submission during edits, queue page changes, missing and stale browser targets")
+}
 fun main(args: Array<String>) {
     val port = args[0].toInt()
     if (args.size > 1) {
@@ -109,6 +226,7 @@ fun main(args: Array<String>) {
         if (entries.isNotEmpty()) check(TorrServerCatalog.get(entries.first().hash, port).hash == entries.first().hash)
         return
     }
+    checkBrowserReturn(port)
     val hash = "a".repeat(40)
     val entry = TorrServerCatalog.list(port).single()
     check(entry.hash == hash && entry.title == "test" && entry.files.single() == TorrCatalogFile(1,"dir/game.bin",4096))
@@ -181,7 +299,7 @@ server = ThreadingHTTPServer(('127.0.0.1', 0), Handler); server.events = []; ser
 try:
     with tempfile.TemporaryDirectory(prefix='gostex-catalog-test-') as td:
         folder=Path(td); (folder/'Checks.kt').write_text(checks); cp=f'{COMPILER[1]}:{COMPILER[4]}:{json_jar}'
-        source=ROOT/'native-launcher/app/src/main/java/tv/orbit/shield/TorrServerCatalog.kt'
+        source=sources/'TorrServerCatalog.kt'
         result=subprocess.run([str(JAVA),'-cp',':'.join(map(str,COMPILER)),'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler',
             '-no-stdlib','-no-reflect','-classpath',cp,'-d',str(folder/'classes'),str(source),str(source.parent/'TorrentFileIdentity.kt'),str(folder/'Checks.kt')],capture_output=True,text=True,timeout=60)
         if result.returncode: raise SystemExit(result.stderr)
@@ -195,6 +313,7 @@ try:
         assert len(server.uploads) == 2  # ordinary upload plus matching restore; mismatch did not reach server
         assert any(e == {'action':'get', 'hash':'e'*40} and events[i+1] == {'action':'get', 'hash':'a'*40} for i,e in enumerate(events[:-1]))  # status 404 has no list fallback
         adds = [event['link'] for event in server.events if event.get('action') == 'add']
+        assert adds[:3] == ['magnet:?xt=urn:btih:' + char*40 for char in 'bcb']
         assert adds.count('magnet:?xt=urn:btih:' + 'e'*40) == 1
         assert 'magnet:?xt=urn:btih:' + '1'*40 not in adds and 'magnet:?xt=urn:btih:' + '2'*40 not in adds
         assert adds.count('magnet:?xt=urn:btih:' + 'a'*40) == 1  # explicit existing add, not restore

@@ -174,7 +174,8 @@ internal object TorrDownloadStore {
     }
 
     private fun resumableAfterRestart(job: TorrDownloadJob): Boolean {
-        if (job.total <= 0 || job.prefetchMovieId.isNotBlank()) return false
+        // A chosen episode also carries its library ID. Only speculative prefetch stays paused.
+        if (job.total <= 0 || (job.prefetchMovieId.isNotBlank() && !job.pinned)) return false
         val http = job.http
         return if (http == null) job.offset == 0L || isStrongHttpEtag(job.etag)
         else !http.sessionBound && isStrongHttpEtag(http.expectedEtag)

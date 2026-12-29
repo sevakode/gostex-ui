@@ -22,6 +22,7 @@ internal object PortableSettingsCodec {
             "apps.tabVisible", "library.tabVisible", "library.groupVersions", "status.networkVisible", "status.mediaPlayerVisible",
             "status.mediaPlayerShowPaused", "covers.onlineLandscape", "covers.automatic",
             "media.tabVisible", "downloads.tabVisible", "status.batteryVisible", "library.androidGamesVisible",
+            "media.autoCover", "downloads.autoCover",
             "movies.torrent.autoPlay", "movies.torrent.autoNext", "movies.video.restartNearEnd",
             "movies.video.softwareWhileDownloading",
             "browser.quickDownload", "browser.historyEnabled", "browser.desktopSites", "browser.reopenLast").forEach { put(it, Kind.BOOLEAN) }

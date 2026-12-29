@@ -215,12 +215,16 @@ private fun MainActivity.settingsCopySummary(review: PortableSettingsTransfer.Pr
         settingsCopy.fileName?.let { append(it).append("\n\n") }
         append(resources.getQuantityString(R.plurals.settings_copy_confirm, review.count, review.count))
         append("\n\n").append(android.icu.text.ListFormatter.getInstance(locale).format(names))
-        fun showChoice(key: String, label: Int) {
+        fun showChoice(key: String, label: Int, section: Int? = null) {
             val choice = review.changes[key] as? Boolean ?: return
-            append('\n').append(getString(label)).append(" · ")
+            append('\n')
+            if (section != null) append(getString(section)).append(" · ")
+            append(getString(label)).append(" · ")
             append(getString(if (choice) R.string.enabled else R.string.disabled))
         }
         showChoice(TvBrowserHistory.ENABLED, R.string.browser_settings_history)
         showChoice(TvBrowserHistory.REOPEN_LAST, R.string.browser_settings_reopen)
+        showChoice(MediaNavigation.AUTO_COVER_KEY, R.string.media_auto_cover)
+        showChoice(TorrentArtwork.KEY, R.string.downloads_auto_cover, R.string.torr_download_channel)
     }
 }

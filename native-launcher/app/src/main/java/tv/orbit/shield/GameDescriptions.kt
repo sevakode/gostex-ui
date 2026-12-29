@@ -20,7 +20,9 @@ import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.Text
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
+import java.net.URI
 
 internal data class GameDescription(
     val text: String, val url: String, val licenseUrl: String, val language: String,
@@ -28,10 +30,45 @@ internal data class GameDescription(
 )
 internal data class GameMediaSource(val sourceName: String, val url: String)
 private data class GameSources(val description: GameDescription? = null, val media: GameMediaSource? = null)
+
+// The release check binds each pinned revision to its reviewed text, game and locale.
+private fun descriptionUrl(item: JSONObject): String {
+    val article = item.getString("url")
+    val revision = item.opt("revisionUrl") as? String ?: return article
+    val origin = item.optString("sourceLanguage")
+    if (!item.optBoolean("modified") || item.optString("sourceName") != "Wikipedia" ||
+        origin !in setOf("en", "ru", "es", "ja")) return article
+    val host = "$origin.wikipedia.org"
+    val pinned = runCatching { URI(revision) }.getOrNull() ?: return article
+    return if (article.startsWith("https://$host/wiki/") && pinned.scheme == "https" &&
+        pinned.rawAuthority == host && pinned.rawPath == "/w/index.php" &&
+        pinned.rawQuery.orEmpty().matches(Regex("oldid=[1-9][0-9]*")) &&
+        pinned.rawFragment.orEmpty() == article.substringAfter('#', "")) revision else article
+}
+
 internal object GameDescriptions {
     private var data: JSONObject? = null
     private var media: JSONObject? = null
     private var bundled: List<Game>? = null
+    private var fallbackCredits: List<JSONObject>? = null
+
+    @Synchronized fun fallback(context: Context, game: Game): GameDescription? {
+        if (game.description.isBlank()) return null
+        val credits = fallbackCredits ?: run {
+            val rows = JSONArray(context.assets.open("catalog.json").bufferedReader().use { it.readText() })
+            (0 until rows.length()).map { rows.getJSONObject(it) }
+                .filter { it.has("descriptionSource") }.also { fallbackCredits = it }
+        }
+        val entry = credits.singleOrNull {
+            it.optString("platform") == game.platform && it.optString("title") == game.title &&
+                it.optString("description") == game.description
+        } ?: return null
+        val url = entry.getString("descriptionSource")
+        val source = runCatching { URI(url) }.getOrNull() ?: return null
+        if (source.scheme != "https" || source.rawAuthority !in setOf("www.nintendo.com", "www.square-enix-games.com") ||
+            source.rawPath.isNullOrBlank() || source.rawQuery != null || source.rawFragment != null) return null
+        return GameDescription(game.description, url, "", "", source.host.removePrefix("www."), "GOSTEX", "", false)
+    }
     @Synchronized fun find(context: Context, game: Game, language: String): GameDescription? {
         val root = data ?: JSONObject(context.assets.open("descriptions.json").bufferedReader().use { it.readText() }).also { data = it }
         val descriptions = root.optJSONObject(game.platform + "|" + game.title) ?: run {
@@ -40,7 +77,7 @@ internal object GameDescriptions {
             root.optJSONObject(match.platform + "|" + match.title) ?: return null
         }
         val item = descriptions.optJSONObject(language) ?: descriptions.optJSONObject("en") ?: return null
-        return GameDescription(item.getString("text"), item.getString("url"), item.optString("licenseUrl"), item.getString("language"), item.optString("sourceName", "Wikipedia"), item.optString("authors", "Wikipedia contributors"), item.optString("license", "CC BY-SA 4.0"), item.optBoolean("modified"))
+        return GameDescription(item.getString("text"), descriptionUrl(item), item.optString("licenseUrl"), item.getString("language"), item.optString("sourceName", "Wikipedia"), item.optString("authors", "Wikipedia contributors"), item.optString("license", "CC BY-SA 4.0"), item.optBoolean("modified"))
     }
     @Synchronized fun mediaSource(context: Context, game: Game): GameMediaSource? {
         val root = media ?: JSONObject(context.assets.open("media-sources.json").bufferedReader().use { it.readText() }).also { media = it }
@@ -52,12 +89,14 @@ internal object GameDescriptions {
 @Composable internal fun GameDescriptionPanel(game: Game) {
     val context = LocalContext.current
     val language = LocalConfiguration.current.locales[0].language
-    val sources by produceState(GameSources(), game.id, game.title, game.cover, language) {
-        value = GameSources()
-        value = withContext(Dispatchers.IO) { GameSources(
-            runCatching { GameDescriptions.find(context, game, language) }.getOrNull(),
-            runCatching { GameDescriptions.mediaSource(context, game) }.getOrNull()
-        ) }
+    val sources by key(game.id, game.platform, game.title, game.description, game.cover, game.scene, language) {
+        produceState(GameSources()) {
+            value = withContext(Dispatchers.IO) { GameSources(
+                runCatching { GameDescriptions.find(context, game, language) }.getOrNull()
+                    ?: runCatching { GameDescriptions.fallback(context, game) }.getOrNull(),
+                runCatching { GameDescriptions.mediaSource(context, game) }.getOrNull()
+            ) }
+        }
     }
     val loaded = sources.description
     val text = loaded?.text ?: description(game)

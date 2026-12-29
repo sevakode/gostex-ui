@@ -52,6 +52,9 @@ object RemoteStartup {
             })
             Log.i("OrbitRemote", "Requested Shield Remote startup")
             true
-        } catch (e: Exception) { Log.w("OrbitRemote", "Remote startup failed", e); false }
+        } catch (e: Exception) {
+            Log.w("OrbitRemote", "Remote startup failed: ${e.javaClass.simpleName}")
+            false
+        }
     }
 }

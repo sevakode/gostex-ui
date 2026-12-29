@@ -21,7 +21,8 @@ sources = ROOT / 'native-launcher/app/src/main/java/tv/orbit/shield'
 
 # Keep the wire names explicit and check them against the Android preference owners.
 boolean_keys = {
-    'MediaScreen.kt': ['media.tabVisible'],
+    'MediaScreen.kt': ['media.tabVisible', 'media.autoCover'],
+    'TorrentArtwork.kt': ['downloads.autoCover'],
     'DownloadsNavigation.kt': ['downloads.tabVisible'],
     'BatteryStatus.kt': ['status.batteryVisible'],
     'LibraryOptions.kt': ['library.androidGamesVisible'],
@@ -59,6 +60,13 @@ fun main() {
     val toggles = listOf(@BOOLEAN_KEYS@)
     val old = PortableSettingsCodec.decode("""{"version":1,"values":{"clock.visible":false,"art.speed":"future-choice"}}""")
     ok(old == mapOf("clock.visible" to false, "art.speed" to "future-choice"), "old backups supply no new defaults")
+    val coverKeys = setOf("downloads.autoCover", "media.autoCover")
+    ok(PortableSettingsCodec.capture(emptyMap<String, Any>()).keys.none { it in coverKeys }, "do not invent explicit cover defaults")
+    for (key in coverKeys) {
+        val choice = mapOf(key to false)
+        val restored = PortableSettingsCodec.decode(PortableSettingsCodec.encode(PortableSettingsCodec.capture(choice)))
+        ok(restored == choice && (restored + old)[key] == false, "independent opt-out survives an older import: $key")
+    }
     for (enabled in listOf(false, true)) {
         val selected = toggles.associateWith { enabled } + ("browser.searchProvider" to "bing")
         val snapshot = PortableSettingsCodec.capture(selected)

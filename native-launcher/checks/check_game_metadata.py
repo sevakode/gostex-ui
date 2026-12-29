@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[2]
 ASSETS = ROOT / "native-launcher/app/src/main/assets"
+CURATED = ROOT / "native-launcher/tools/curated-descriptions.json"
 LANGUAGES = ("en", "ru", "es")
 ART_FOLDERS = {
     "box-art scan": "Named_Boxarts",
@@ -85,6 +86,7 @@ def check_description(language, row):
         if "revisionUrl" in row:
             revision = https(row["revisionUrl"])
             require(revision.netloc == url.netloc and revision.path == "/w/index.php"
+                    and revision.fragment == url.fragment
                     and re.fullmatch(r"oldid=[1-9][0-9]*", revision.query), "Invalid Wikipedia revision")
     else:
         require(row["sourceName"] == "GameFAQs" and url.netloc == "gamefaqs.gamespot.com"
@@ -159,13 +161,19 @@ def _validate(directory):
             real.append(game)
         if "description" in game or "descriptionSource" in game:
             text(game["description"])
-            https(game["descriptionSource"])
+            source = https(game["descriptionSource"])
+            require(source.netloc in {"www.nintendo.com", "www.square-enix-games.com"}
+                    and not source.query and not source.fragment, "Invalid fallback source")
     keys = {game_key(game) for game in real}
     require(len(keys) == len(real) and descriptions.keys() <= keys, "Invalid description target")
-    for locales in descriptions.values():
+    reviewed = load(CURATED.parent, CURATED.name, dict)
+    for key, locales in descriptions.items():
         require(isinstance(locales, dict) and locales.keys() == set(LANGUAGES), "Missing or unexpected language")
         for language, row in locales.items():
             check_description(language, row)
+            expected = reviewed.get(key, {}).get(language, {})
+            if "revisionUrl" in row or "revisionUrl" in expected:
+                require(row == expected, "Revision does not match reviewed description")
 
     verified = {path for path, item in media.items() if check_media(directory, path, item, real)}
     for game in real:

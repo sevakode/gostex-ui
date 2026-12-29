@@ -5,7 +5,15 @@ From the repository root, run these checks on the exact APK intended for release
 ```sh
 python3 native-launcher/checks/test_public_release.py
 python3 native-launcher/checks/check_public_release.py --apk "$APK"
+python3 native-launcher/checks/check_release_info.py --apk "$APK"
 ```
+
+The last check uses the Kotlin compiler cached by the Android build. It runs
+the TV document reader on the supplied APK and checks that the original text of
+each notice is reachable, including AndroidX module credits and the optional
+TorrServer files. On the TV, open **Settings → System → About GOSTEX**. Open
+**Your data** for the local privacy overview. Use Up and Down to scroll a
+document and OK or Back to return to its row. These pages work offline.
 
 The release workflow repeats the package check after downloading the build artifact.
 It compares the APK's static `assets/` files with this checkout. Changes to those
@@ -18,6 +26,8 @@ matching source archive. The presence of two text files alone cannot verify it.
   [Description credits](../app/src/main/assets/DESCRIPTION-LICENSE.txt) distinguish
   original material, excerpts, translations and adaptations. Run
   `python3 native-launcher/checks/check_game_metadata.py` for a coverage report.
+  A pinned Wikipedia revision must match the reviewed record for the same
+  game and language in `tools/curated-descriptions.json`.
 - The Libretro index contains filenames for online lookup. The build checks each
   index against the byte count and digest in its manifest. Historical image
   credits in `media-sources.json` support old libraries.

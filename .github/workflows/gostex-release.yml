@@ -158,6 +158,8 @@ jobs:
             native-launcher/checks/check_pi_agent.py \
             native-launcher/checks/check_pi_access.py \
             native-launcher/checks/check_translations.py \
+            native-launcher/checks/check_release_info.py \
+            native-launcher/checks/test_game_metadata.py \
             native-launcher/checks/check_archive_admission.py \
             native-launcher/checks/check_library_snapshot.py \
             native-launcher/checks/check_library_scan_lifecycle.py \
@@ -172,6 +174,7 @@ jobs:
             native-launcher/checks/check_game_rar.py \
             native-launcher/checks/check_apps_options.py \
             native-launcher/checks/check_portable_settings.py \
+            native-launcher/checks/check_torrent_artwork_privacy.py \
             native-launcher/checks/check_portable_restore_transaction.py \
             native-launcher/checks/check_settings_copy_lifecycle.py \
             native-launcher/checks/check_remote_install_policy.py \

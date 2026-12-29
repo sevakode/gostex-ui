@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="about_title">About GOSTEX</string>
+    <string name="about_summary">Data and licenses</string>
+    <string name="about_privacy">Your data</string>
+    <string name="about_licenses">Licenses and credits</string>
+    <string name="about_game_descriptions">Game descriptions and sources</string>
+    <string name="about_torrserver_source">TorrServer source code</string>
+    <string name="about_torrserver_license">TorrServer license</string>
+    <string name="about_read_hint">↑ ↓ Scroll · OK or Back to close</string>
+    <string name="about_read_error">Could not open this text. Press Back to return.</string>
+    <string name="about_loading">Loading…</string>
+    <string name="about_network_title">Online searches and covers</string>
+    <string name="about_network_body">Automatic covers are on by default. GOSTEX requests posters for saved movies and searches Cinemeta for torrent titles. SteamGridDB can also receive titles if enabled with a key. Turn off each option under Media &amp; library. Torrent peers may see your IP address.</string>
+    <string name="about_browser_title">Browser history and sessions</string>
+    <string name="about_browser_body">Your search engine receives your queries. Turning off history keeps earlier visits. Clearing history leaves bookmarks and site logins intact. Reopen last page applies to new sessions. Android can still restore an open window.</string>
+    <string name="about_assistant_title">Assistant and accounts</string>
+    <string name="about_assistant_body">The provider receives your messages and any TV data you allow. Choose Chat only to disable TV tools. Anyone with the remote can use your account and incur charges. Clearing chat removes the local copy only. Pi stores accounts separately in Termux. Sign out of each provider in Pi setup.</string>
+    <string name="about_local_title">Backups and shared files</string>
+    <string name="about_local_body">Settings JSON can identify hidden apps. It excludes passwords, cookies and browsing history. A portable copy also contains games and favorites. Others with access to Downloads may read your files. Delete exported copies where you saved them.</string>
+    <string name="about_updates_title">Updates and diagnostics</string>
+    <string name="about_updates_body">Automatic checks, downloads and local debug logs are on by default. You approve installation. You can disable these options and clear the logs. Diagnostic ZIPs include the device model. GOSTEX does not send reports automatically. Check the ZIP before sharing it.</string>
+</resources>

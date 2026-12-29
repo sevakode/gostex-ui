@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="about_title">Acerca de GOSTEX</string>
+    <string name="about_summary">Datos y licencias</string>
+    <string name="about_privacy">Tus datos</string>
+    <string name="about_licenses">Licencias y créditos</string>
+    <string name="about_game_descriptions">Descripciones de juegos y fuentes</string>
+    <string name="about_torrserver_source">Código fuente de TorrServer</string>
+    <string name="about_torrserver_license">Licencia de TorrServer</string>
+    <string name="about_read_hint">↑ ↓ Desplazarse · OK o Atrás para salir</string>
+    <string name="about_read_error">No se pudo abrir el texto. Pulsa Atrás para volver.</string>
+    <string name="about_loading">Cargando…</string>
+    <string name="about_network_title">Búsquedas y carátulas en línea</string>
+    <string name="about_network_body">Las carátulas automáticas están activadas de forma predeterminada. GOSTEX solicita pósteres de películas guardadas y busca títulos de torrents en Cinemeta. SteamGridDB también puede recibir títulos si lo activas con una clave. Puedes desactivar ambas opciones en Multimedia y biblioteca. Otros usuarios del torrent pueden ver tu IP.</string>
+    <string name="about_browser_title">Historial y sesiones del navegador</string>
+    <string name="about_browser_body">El buscador recibe tus consultas. Desactivar el historial conserva las visitas anteriores. Borrarlo mantiene los marcadores y las sesiones abiertas en sitios web. Reabrir la última página se aplica a sesiones nuevas. Android puede restaurar una ventana abierta.</string>
+    <string name="about_assistant_title">Asistente y cuentas</string>
+    <string name="about_assistant_body">El proveedor recibe tus mensajes y los datos del televisor que autorices. Elige Solo chat para desactivar las herramientas. Quien tenga el mando puede usar tu cuenta y generar gastos. Borrar el chat solo elimina la copia local. Pi guarda las cuentas aparte en Termux. Cierra la sesión de cada proveedor en los ajustes de Pi.</string>
+    <string name="about_local_title">Copias y archivos compartidos</string>
+    <string name="about_local_body">El JSON de ajustes puede identificar aplicaciones ocultas. Excluye contraseñas, cookies e historial. La copia portátil también incluye juegos y favoritos. Quien tenga acceso a Descargas podría leer los archivos. Elimina las copias donde las guardaste.</string>
+    <string name="about_updates_title">Actualizaciones y diagnóstico</string>
+    <string name="about_updates_body">La búsqueda y descarga de actualizaciones y los registros locales están activados de forma predeterminada. Tú confirmas la instalación. Puedes desactivar estas opciones y borrar los registros. El ZIP incluye el modelo del dispositivo. GOSTEX no envía informes automáticamente. Revisa el ZIP antes de compartirlo.</string>
+</resources>

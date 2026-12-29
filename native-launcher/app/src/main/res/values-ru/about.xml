@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="about_title">О GOSTEX</string>
+    <string name="about_summary">Данные и лицензии</string>
+    <string name="about_privacy">Ваши данные</string>
+    <string name="about_licenses">Лицензии и авторы</string>
+    <string name="about_game_descriptions">Описания игр и источники</string>
+    <string name="about_torrserver_source">Исходный код TorrServer</string>
+    <string name="about_torrserver_license">Лицензия TorrServer</string>
+    <string name="about_read_hint">↑ ↓ Прокрутка · ОК или Назад для выхода</string>
+    <string name="about_read_error">Не удалось открыть текст. Нажмите Назад.</string>
+    <string name="about_loading">Загрузка…</string>
+    <string name="about_network_title">Поиск в сети и обложки</string>
+    <string name="about_network_body">По умолчанию GOSTEX загружает постеры сохранённых фильмов и ищет обложки по названию торрента в Cinemeta. Если подключить SteamGridDB с ключом, он тоже может получить название. Обе опции можно отключить в разделе «Медиа и библиотека». Участники раздачи могут видеть ваш IP-адрес.</string>
+    <string name="about_browser_title">История и сеансы браузера</string>
+    <string name="about_browser_body">Поисковик получает ваши запросы. После отключения истории прежние записи останутся. Если очистить историю, закладки и сеансы на сайтах сохранятся. Возврат к последней странице действует для новых сеансов. Android может восстановить уже открытое окно.</string>
+    <string name="about_assistant_title">Помощник и аккаунты</string>
+    <string name="about_assistant_body">Провайдер получает сообщения и разрешённые вами данные ТВ. Режим «Только чат» отключает инструменты. Любой, у кого есть пульт, может отправлять платные запросы. Очистка чата удаляет сообщения только с ТВ. Pi хранит аккаунты отдельно в Termux. Выход для каждого провайдера доступен в настройках Pi.</string>
+    <string name="about_local_title">Копии и общие файлы</string>
+    <string name="about_local_body">В JSON настроек могут быть видны скрытые приложения. Пароли, файлы cookie и история браузера в него не входят. Переносимая копия также содержит игры и избранное. Файлы могут прочитать другие люди с доступом к папке загрузок. Удаляйте копии там, где сохранили их.</string>
+    <string name="about_updates_title">Обновления и диагностика</string>
+    <string name="about_updates_body">По умолчанию включены проверка и загрузка обновлений, а также локальный журнал отладки. Установку подтверждаете вы. Эти функции можно отключить, а журнал очистить. ZIP содержит модель устройства. GOSTEX не отправляет отчёты автоматически. Проверьте архив перед отправкой.</string>
+</resources>

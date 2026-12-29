@@ -1957,7 +1957,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-@Composable private fun Action(
+@Composable internal fun Action(
     label: String, modifier: Modifier = Modifier, active: Boolean = false, primary: Boolean = false, compact: Boolean = false, icon: Boolean = false,
     onFocus: () -> Unit = {}, onClick: () -> Unit
 ) {
@@ -2382,7 +2382,7 @@ private fun settingsParent(section: String): String = when {
     section == "portablePreview" -> "portableCopy"
     section in setOf("covers", "portableCopy") -> "libraryGroup"
     section in setOf("libraryGroup", "nowPlaying", "downloads", "playback") -> "mediaGroup"
-    section in setOf("firstSetup", "services", "settingsCopy", "gostexAgent") -> "systemGroup"
+    section in setOf("firstSetup", "services", "settingsCopy", "gostexAgent", "about") -> "systemGroup"
     else -> "root"
 }
 
@@ -2400,6 +2400,7 @@ private fun settingsTitle(section: String): Int = when {
         "appCatalog", "setupApps" -> R.string.app_catalog_title
         "appCatalogOptions", "setupAppOptions" -> R.string.app_catalog_options_title
         "settingsCopy" -> R.string.settings_copy_title
+        "about" -> R.string.about_title
         "downloads" -> R.string.torr_download_channel
         "appearanceGroup" -> R.string.settings_appearance_group
         "mediaGroup" -> R.string.settings_media_group
@@ -2421,7 +2422,7 @@ private fun settingsTitle(section: String): Int = when {
     var savedSection by rememberSaveable { mutableStateOf(initialSection) }
     val section = when {
         savedSection == "videoOptions" -> "homeOptions"
-        savedSection.startsWith("clock/") || savedSection in setOf("root", "appearanceGroup", "mediaGroup", "libraryGroup", "controller", "localeGroup", "systemGroup", "gostexAgent", "language", "art", "grafana", "homeOptions", "appearance", "clock", "covers", "nowPlaying", "playback", "firstSetup", "setupApps", "setupAppOptions", "services", "appCatalog", "appCatalogOptions", "settingsCopy", "updates", "portableCopy", "portablePreview", "downloads") -> savedSection
+        savedSection.startsWith("clock/") || savedSection in setOf("root", "appearanceGroup", "mediaGroup", "libraryGroup", "controller", "localeGroup", "systemGroup", "gostexAgent", "language", "art", "grafana", "homeOptions", "appearance", "clock", "covers", "nowPlaying", "playback", "firstSetup", "setupApps", "setupAppOptions", "services", "appCatalog", "appCatalogOptions", "settingsCopy", "updates", "portableCopy", "portablePreview", "downloads", "about") -> savedSection
         else -> "root"
     }
     // The route we leave identifies the exact parent row to restore on Back.
@@ -2481,7 +2482,7 @@ private fun settingsTitle(section: String): Int = when {
         "libraryGroup" -> (if (activity.legacyRecoveryPending) listOf("legacyRecovery") else emptyList()) +
             listOf("addGames", "rescanGames", "folders", "portableCopy", "covers", "ndsEmulator", "androidGames", "groupVersions", "libraryTab", "appsTab")
         "localeGroup" -> listOf("language", "clock")
-        "systemGroup" -> listOf("firstSetup", "gostexAgent", "network", "browserSearch", "browserQuickDownload", "defaultHome", "shield", "services", "settingsCopy", "remote")
+        "systemGroup" -> listOf("firstSetup", "gostexAgent", "network", "browserSearch", "browserQuickDownload", "defaultHome", "shield", "services", "settingsCopy", "remote", "about")
         "firstSetup" -> listOf("setupStorage", "setupApps", "setupTorrBackend", "setupTorrServe", "setupTorrServer", "setupMediaAccess", "setupHome")
         "services" -> listOf("appCatalog", "vlcGostex", "torrBackend", "torrServer", "torrServeInstall", "revancedManager")
         "portableCopy" -> listOf("copyAction", "portablePreview")
@@ -2566,6 +2567,8 @@ private fun settingsTitle(section: String): Int = when {
                 UpdateSettings(activity, initialFocus)
             } else if (section == "settingsCopy") {
                 SettingsCopySettings(activity, rowFocus("export"), rowFocus("import"))
+            } else if (section == "about") {
+                AboutSettings(initialFocus)
             } else if (section == "downloads") {
                 TorrDownloadUi(activity, initialFocus)
             } else if (section == "nowPlaying") {
@@ -3636,6 +3639,7 @@ private fun SettingsSystemGroupRows(
         prefs.edit().putBoolean("remoteAutostart", remoteAuto).apply()
         if (remoteAuto) RemoteStartup.start(activity)
     })
+    SettingRow(tr(R.string.about_title), tr(R.string.about_summary), rowFocus("about"), onClick = { onSection("about") })
 }
 
 @Composable @NonRestartableComposable

@@ -28,6 +28,8 @@
     <string name="gostex_agent_clear">Borrar chat</string>
     <string name="gostex_agent_waiting">Esperando respuesta…</string>
     <string name="gostex_agent_stopped">Solicitud detenida</string>
+    <string name="gostex_agent_launch_requested">Se ha solicitado la apertura.</string>
+    <string name="gostex_agent_pi_new_context">La cuenta de Pi puede cambiar mientras GOSTEX está en segundo plano. La próxima pregunta se enviará sin los mensajes anteriores.</string>
     <string name="gostex_agent_approve">Permitir una vez</string>
     <string name="gostex_agent_open_screen">¿Abrir sección?</string>
     <string name="gostex_agent_android">Ajustes de Android</string>

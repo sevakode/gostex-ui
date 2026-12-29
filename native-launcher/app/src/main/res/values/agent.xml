@@ -28,6 +28,8 @@
     <string name="gostex_agent_clear">Clear chat</string>
     <string name="gostex_agent_waiting">Waiting for a reply…</string>
     <string name="gostex_agent_stopped">Request stopped</string>
+    <string name="gostex_agent_launch_requested">Launch requested.</string>
+    <string name="gostex_agent_pi_new_context">Pi accounts can change while GOSTEX is in the background. Your next question will be sent without earlier messages.</string>
     <string name="gostex_agent_approve">Allow once</string>
     <string name="gostex_agent_open_screen">Open screen?</string>
     <string name="gostex_agent_android">Android settings</string>

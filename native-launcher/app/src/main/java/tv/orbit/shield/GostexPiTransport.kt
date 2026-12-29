@@ -168,6 +168,7 @@ internal object GostexPiTransport {
                     val arguments = frame.optJSONObject("arguments") ?: fail()
                     currentCoroutineContext().ensureActive()
                     val result = execute(name, arguments)
+                    finishAgentNavigation(name, result)
                     outgoing = JSONObject().put("type", "output").put("output", result)
                 }
                 else -> fail()

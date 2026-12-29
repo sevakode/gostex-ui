@@ -20,6 +20,10 @@ The rows below identify the environment and scenario tested. A result applies to
 
 The following checks used builds outside the 0.33.282 release. The public 282 APK does not include the assistant.
 
+- **Android TV on rc.16** — A clean offline API 31 ARM64 emulator at 1280×720 without Termux passed 45 [remote checks](../checks/check_launcher_remote.py), including keyboard dismissal, the Pi installation guide and focus after switching between English, Russian and Spanish.
+- **Assistant on rc.15 → rc.16** — On ARM64 AOSP API 31 at 1280×720, the update retained the UID, Termux permission and selected model. The test used Termux 0.118.3, Node 26.15.1 and Pi SDK 1.12.0 with a synthetic profile. A test adapter returned local streaming responses with networking disabled. Selecting the current model again kept the chat. Changing the model cleared it and the selection survived a cold start.
+- **Opening Android Settings** — After confirmation, rc.15 made a second model request and reported cancellation on return. On rc.16 the same action took one model request. Back restored the assistant with a local acknowledgement. The previous exchange remained readable and the next Pi question omitted it. Declining the launch kept the assistant open. A download status request still sent the tool result back for a reply. The [direct API](../checks/check_gostex_agent.py) and [Pi](../checks/check_pi_agent.py) host checks cover launch requests, errors and playback controls.
+
 - **Built-in TorrServer on rc.14 → rc.15** — On ARM64 AOSP API 31, disconnecting the only local peer for 46 seconds caused rc.14 to restart the server during a short retry. After an in-place update, rc.15 kept the same process through that interruption. Pausing the download released the server. A 124-second interruption exercised both short retries, a queued wait with the engine stopped and an automatic restart. All three runs shared one download and one file. The completed 367,717,314-byte MKV matched the source SHA-256. This exercise measured transfer recovery only. The [retry check](../checks/check_torr_retry.py) also covers a dead process and a second active client.
 - **Assistant on rc.15** — The [installation check](../checks/check_pi_access.py) now tests the Pi SDK modules and methods used by the worker before sign-in. It passed on Node 24 and 26 with local fixtures. The [assistant check](../checks/check_gostex_agent.py) verifies that hiding completed downloads removes them from the assistant’s results before pagination. These host checks used no personal accounts.
 
@@ -48,6 +52,15 @@ The following checks used builds outside the 0.33.282 release. The public 282 AP
 - **0.33.282-rc.1** — On an Android 12 / API 31 ARM64 AOSP emulator, the signed APK installed over public 282 and preserved the app UID and a favorite. The [D-pad test](../checks/check_launcher_remote.py) covered 20 checkpoints, including focus after dismissing a notice in an empty library and Back from both assistant setup paths. Separate checks covered hiding the active Media tab, changing the language and retaining the built-in torrent engine selection across a restart.
 - **Direct OpenAI API** — Android 12 / API 31 ARM64 emulator. The local build was installed over 282. Synthetic responses exercised key storage, replacement, cancellation, confirmation and rejection, D-pad focus, app opening and playback controls with a test media session.
 - **Pi through Termux** — With a fresh Termux 0.118.3 on the API 31 emulator, the tester enabled external commands in Termux and granted GOSTEX permission in Android. The rc.1 menu launched both installation steps for Node.js 26.15.1 with npm and Pi 1.12.0. Termux prompted for package confirmation. Offline, the catalog went from empty to showing models after entry of a synthetic API key in Pi. An earlier candidate also retained the selection across restart, switched providers and removed one while preserving another. See [Pi setup](../tools/pi/README.md) and the [local transport check](../checks/check_pi_agent.py).
+
+### Checking the assistant with a remote
+
+Use an isolated provider fixture and count requests and prior turns without recording credentials or chat text.
+
+1. Ask a question. Reopen the provider and model list and select the checked model. The answer should remain visible and the next question should include the previous exchange.
+2. Request Android Settings. Decline once, then repeat and approve. Check the focused button before pressing OK. Only approval should open Settings. After approval the provider should receive no further request for that turn.
+3. Press Back. Check the acknowledgement, focus on **Ask the assistant** and the notice about previous messages. The next Pi request should contain just the new question. Ask for download progress and verify the result still reaches the model.
+4. Change to another model, check that the conversation clears and restart GOSTEX. The new selection should persist.
 
 ### Checking playback during a server outage
 

@@ -1,4 +1,4 @@
-"""Exercise the production Responses client and download_status paging on a host JVM."""
+"""Exercise the production Responses client, download_status paging and live progress on a host JVM."""
 import hashlib
 import os
 from pathlib import Path
@@ -36,9 +36,9 @@ private object TorrDownloadHistory {
     var hidden = emptySet<String>()
     fun read(activity: Unit) = hidden
 }
-private data class Http(val sessionBound: Boolean, val expectedEtag: String)
+internal data class Http(val sessionBound: Boolean, val expectedEtag: String)
 private fun isStrongHttpEtag(value: String) = value.isNotEmpty()
-private data class TorrDownloadJob(
+internal data class TorrDownloadJob(
     val id: String, val state: String = "done", val name: String = id,
     val prefetchMovieId: String = "", val offset: Long = 0, val total: Long = 100,
     val requiresHttpSession: Boolean = false, val requiresHttpRestart: Boolean = false,
@@ -84,6 +84,25 @@ fun main() = runBlocking {
     TorrDownloadHistory.hidden = emptySet()
     expect(0, jobs.value)
     println("PASS: hidden completed downloads, page boundaries, state changes and visible actions")
+
+    val running = TorrDownloadJob("live", state = "running")
+    suspend fun expectBytes(job: TorrDownloadJob, bytes: Long) {
+        jobs.value = listOf(job)
+        val row = expect(0, jobs.value).getJSONObject(0)
+        check(row.getLong("bytes") == bytes) { "Expected $bytes bytes, got $row" }
+        check(row.getLong("total_bytes") == job.total)
+        check(jobs.value.single() == job)
+    }
+    TorrDownloadLiveProgress.report(running.id, 65)
+    expectBytes(running, 65)
+    expectBytes(running.copy(id = "other", offset = 10), 10)
+    expectBytes(running.copy(state = "paused", offset = 20), 20)
+    expectBytes(running.copy(offset = 80), 80)
+    TorrDownloadLiveProgress.report(running.id, 110)
+    expectBytes(running, 100)
+    TorrDownloadLiveProgress.clear(running.id)
+    expectBytes(running, 0)
+    println("PASS: live bytes, unrelated transfer, paused state, newer checkpoint, total bound and cleared progress")
 }
 '''
 
@@ -110,7 +129,8 @@ def main():
         paging.write_text(download_check(src))
         subprocess.run([JAVA, '-cp', classpath(COMPILER), 'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler',
                         '-no-stdlib', '-no-reflect', '-classpath', classpath(dependencies), '-d', classes,
-                        src / 'GostexAgentConnection.kt', src / 'GostexAgentRuntime.kt', paging,
+                        src / 'GostexAgentConnection.kt', src / 'GostexAgentRuntime.kt',
+                        src / 'TorrDownloadLiveProgress.kt', paging,
                         project / 'hostchecks/GostexAgentRuntimeCheck.kt'], check=True)
         subprocess.run([JAVA, '-cp', classpath([classes, *dependencies]),
                         'tv.orbit.shield.DownloadStatusCheckKt'], check=True, timeout=30)

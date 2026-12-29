@@ -61,6 +61,43 @@ private const val ANSWER = """{"type":"message","role":"assistant","content":[{"
 private val tools = listOf(GostexAgentTool("status", "Queries status", JSONObject().put("type", "object")))
 private val messages = listOf(GostexAgentMessage("user", "Status?"))
 
+private suspend fun navigation() {
+    suspend fun action(name: String, result: JSONObject, terminal: Boolean) {
+        val first = Reply(200, output(CALL.replace("status", name)))
+        val followUp = Reply(200, output(ANSWER))
+        var calls = 0
+        val response = runCatching {
+            GostexAgentRuntime.respond(credentials, messages, listOf(tools.single().copy(name = name))) { tool, _ ->
+                check(tool == name)
+                calls++
+                result
+            }
+        }
+        check(calls == 1 && first.closed.isCompleted)
+        if (terminal) {
+            check(response.exceptionOrNull() is GostexAgentNavigation)
+            check(replies.poll() === followUp && !followUp.started.isCompleted)
+        } else {
+            check(response.getOrThrow() == "Ready" && followUp.closed.isCompleted)
+            val input = JSONObject(followUp.payload.toString("UTF-8")).getJSONArray("input")
+            check(input.getJSONObject(input.length() - 1).getString("output") == result.toString())
+        }
+        check(replies.isEmpty())
+    }
+    val requested = JSONObject().put("status", "requested")
+    for (name in listOf("open_screen", "open_app", "launch_game", "open_movie")) {
+        action(name, requested, true)
+        action(name, JSONObject().put("error", "unavailable"), false)
+    }
+    action("open_app", JSONObject().put("status", "requested").put("error", "stale_target"), false)
+    action("open_app", JSONObject().put("status", "requested").put("other", true), false)
+    action("open_app", JSONObject().put("status", "pending"), false)
+    for (name in listOf("pause_media", "play_media", "next_media", "previous_media", "pause_download", "resume_download")) {
+        action(name, requested, false)
+    }
+    println("PASS: OpenAI navigation stops before a second POST, errors and controls continue")
+}
+
 fun main() = runBlocking {
     URL.setURLStreamHandlerFactory { scheme ->
         if (scheme != "https") null else object : URLStreamHandler() {
@@ -131,5 +168,6 @@ fun main() = runBlocking {
         blocked.closed.await()
     }
     check(executions == 6 && replies.isEmpty())
+    navigation()
     println("PASS: credentials, model GET, safe errors, response bounds, tool replay, rejected calls, cancellation")
 }

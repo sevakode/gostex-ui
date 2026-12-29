@@ -180,9 +180,11 @@ internal class GostexAgentActions(
                 .filterNot { it.state == "done" && it.id in hidden }
                 .drop(offset).take(pageSize + 1).toList()
         }
+        val liveProgress = TorrDownloadLiveProgress.current.value
         val items = JSONArray()
         jobs.take(pageSize).forEach { job ->
-            val row = JSONObject().put("state", job.state).put("bytes", job.offset).put("total_bytes", job.total)
+            val row = JSONObject().put("state", job.state)
+                .put("bytes", downloadDisplayOffset(job, liveProgress)).put("total_bytes", job.total)
             title(job.name)?.let { label ->
                 row.put("title", label)
                 allowed(job)?.let { action ->

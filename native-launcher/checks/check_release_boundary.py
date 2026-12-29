@@ -33,6 +33,19 @@ if any(p.get(android + "name") in {"android.permission.QUERY_ALL_PACKAGES",
        for p in root.findall("uses-permission")):
     raise SystemExit("Document imports must use scoped visibility and user-selected URI grants")
 print("Release declares document providers without global package or storage access")
+
+# The Pi setup guide can open even if the release cannot discover or call Termux.
+if not any(p.get(android + "name") == "com.termux" for p in root.findall("./queries/package")):
+    raise SystemExit("Pi setup requires visibility of the Termux package")
+if not any(p.get(android + "name") == "com.termux.permission.RUN_COMMAND" and
+           p.get(android + "maxSdkVersion") is None for p in root.findall("uses-permission")):
+    raise SystemExit("Pi setup requires the Termux command permission on all supported SDKs")
+callbacks = [r for r in root.findall("./application/receiver")
+             if r.get(android + "name") == "tv.orbit.shield.GostexPiAccessReceiver"]
+if len(callbacks) != 1 or callbacks[0].get(android + "exported") != "false":
+    raise SystemExit("Pi setup requires one non-exported result receiver")
+print("Release declares Termux visibility, command permission and a private Pi callback")
+
 providers = root.findall("./application/provider")
 if any("AgentStateProvider" in provider.get(android + "name", "") for provider in providers):
     raise SystemExit("Experimental agent provider is present in the release manifest")

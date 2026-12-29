@@ -28,6 +28,8 @@
     <string name="gostex_agent_clear">Очистить чат</string>
     <string name="gostex_agent_waiting">Жду ответ…</string>
     <string name="gostex_agent_stopped">Запрос остановлен</string>
+    <string name="gostex_agent_launch_requested">Запрос на открытие отправлен.</string>
+    <string name="gostex_agent_pi_new_context">Пока GOSTEX был в фоне, аккаунт Pi мог измениться. Следующий вопрос отправится без предыдущих сообщений.</string>
     <string name="gostex_agent_approve">Разрешить один раз</string>
     <string name="gostex_agent_open_screen">Открыть раздел?</string>
     <string name="gostex_agent_android">Настройки Android</string>

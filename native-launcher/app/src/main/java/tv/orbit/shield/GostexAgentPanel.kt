@@ -101,6 +101,8 @@ private class AgentSession(
     var catalog by mutableStateOf(emptyList<GostexPiModel>())
     var route by mutableStateOf<PiRoute?>(null)
     var history by mutableStateOf(emptyList<GostexAgentMessage>())
+    var newPiContext by mutableStateOf(false)
+        private set
     var status by mutableIntStateOf(0)
     var directSetup by mutableStateOf(false)
     var editor by mutableStateOf<Editor?>(null)
@@ -131,6 +133,13 @@ private class AgentSession(
     fun stop() {
         editor = null
         if (cancellable) request?.cancel()
+    }
+
+    fun background() {
+        stop()
+        // Termux can switch accounts independently while the drawer is off screen.
+        // Keep the last reply readable without resending it to a different account.
+        if (pi != null && history.isNotEmpty()) newPiContext = true
     }
 
     private fun runTask(progress: Int, task: suspend () -> Unit) {
@@ -178,7 +187,8 @@ private class AgentSession(
     fun verify(candidate: GostexAgentCredentials, save: Boolean) = runTask(R.string.gostex_agent_checking) {
         GostexAgentRuntime.verify(candidate)
         currentCoroutineContext().ensureActive()
-        if (save) {
+        val current = credentials
+        if (save && (current == null || candidate.model != current.model || candidate.apiKey != current.apiKey)) {
             commit { GostexAgentConnection.save(activity, candidate.apiKey, candidate.model) }
         }
         status = R.string.gostex_agent_ok
@@ -199,7 +209,7 @@ private class AgentSession(
     fun verifyPi(item: GostexPiModel, save: Boolean) = runTask(R.string.gostex_agent_checking) {
         GostexAgentPi.verify(activity, item)
         currentCoroutineContext().ensureActive()
-        if (save) commit { GostexAgentPi.select(activity, item) }
+        if (save && item != pi) commit { GostexAgentPi.select(activity, item) }
         status = R.string.pi_configured
     }
 
@@ -215,7 +225,8 @@ private class AgentSession(
         val item = pi
         val owner = selection.directIfAllowed(credentials)
         val actions = GostexAgentActions(activity, playback)
-        val messages = history.takeLast(6) + GostexAgentMessage("user", text)
+        val context = if (item != null && newPiContext) emptyList() else history.takeLast(6)
+        val messages = context + GostexAgentMessage("user", text)
         val execute: suspend (String, JSONObject) -> JSONObject = { name, args ->
             withContext(Dispatchers.Main.immediate) {
                 if (actions.needsConfirmation(name)) {
@@ -232,14 +243,19 @@ private class AgentSession(
                 actions.execute(name, args)
             }
         }
-        val answer = when {
-            item != null -> GostexAgentPi.respond(activity, item, messages, actions.tools, execute)
-            owner != null -> GostexAgentRuntime.respond(owner, messages, actions.tools, execute)
-            else -> throw GostexAgentException(GostexAgentError.AUTH)
+        val answer = try {
+            when {
+                item != null -> GostexAgentPi.respond(activity, item, messages, actions.tools, execute)
+                owner != null -> GostexAgentRuntime.respond(owner, messages, actions.tools, execute)
+                else -> throw GostexAgentException(GostexAgentError.AUTH)
+            }
+        } catch (_: GostexAgentNavigation) {
+            activity.getString(R.string.gostex_agent_launch_requested)
         }
         currentCoroutineContext().ensureActive()
         val safeAnswer = credentials?.let { answer.replace(it.apiKey, "•••") } ?: answer
         history = messages + GostexAgentMessage("assistant", boundedReply(safeAnswer))
+        newPiContext = false
         status = 0
     }
 }
@@ -257,7 +273,7 @@ internal fun GostexAgentPanel(
     LaunchedEffect(session) { session.load() }
     DisposableEffect(session) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP) session.stop()
+            if (event == Lifecycle.Event.ON_STOP) session.background()
             if (event == Lifecycle.Event.ON_RESUME) session.refreshTermux()
         }
         activity.lifecycle.addObserver(observer)
@@ -302,6 +318,7 @@ internal fun GostexAgentPanel(
                 AgentNote(tr(R.string.gostex_agent_reads))
                 AgentNote(tr(R.string.gostex_agent_hint))
             } else {
+                if (pi != null && session.newPiContext) AgentNote(tr(R.string.gostex_agent_pi_new_context))
                 for ((question, reply) in session.history.chunked(2).asReversed()) {
                     AgentMessage(question.text, agentAccent)
                     AgentMessage(reply.text, Color.White)

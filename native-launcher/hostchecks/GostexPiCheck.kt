@@ -157,6 +157,44 @@ private suspend fun normal(script: String) {
     }
 }
 
+private suspend fun navigation(script: String) {
+    suspend fun action(name: String, result: JSONObject, terminal: Boolean) {
+        exchange(script, reply = {
+            send(TOOL.replace("browse", name))
+            // The exchange fixture expects immediate EOF after a terminal tool.
+            if (!terminal) {
+                val frame = receive()
+                check(frame.getString("type") == "output" && frame.getJSONObject("output").similar(result))
+                send("""{"type":"result","text":"Ready"}""")
+            }
+        }) { context ->
+            var calls = 0
+            val response = runCatching {
+                GostexAgentPi.respond(context, model, messages, listOf(tools.single().copy(name = name))) { tool, _ ->
+                    check(tool == name)
+                    calls++
+                    result
+                }
+            }
+            check(calls == 1)
+            if (terminal) check(response.exceptionOrNull() is GostexAgentNavigation)
+            else check(response.getOrThrow() == "Ready")
+        }
+    }
+    val requested = JSONObject().put("status", "requested")
+    for (name in listOf("open_screen", "open_app", "launch_game", "open_movie")) {
+        action(name, requested, true)
+        action(name, JSONObject().put("error", "unavailable"), false)
+    }
+    action("open_app", JSONObject().put("status", "requested").put("error", "stale_target"), false)
+    action("open_app", JSONObject().put("status", "requested").put("other", true), false)
+    action("open_app", JSONObject().put("status", "pending"), false)
+    for (name in listOf("pause_media", "play_media", "next_media", "previous_media", "pause_download", "resume_download")) {
+        action(name, requested, false)
+    }
+    println("PASS: Pi navigation closes the socket without output, errors and controls continue")
+}
+
 private suspend fun failures(script: String) {
     suspend fun reject(
         reason: GostexAgentError = GostexAgentError.RESPONSE,
@@ -221,6 +259,7 @@ fun main(args: Array<String>) = runBlocking {
     val script = File(args.single()).readText()
     selectionAndSetup(script)
     normal(script)
+    navigation(script)
     failures(script)
     cancellation(script)
     println("PASS Pi selection, catalog, verify, chat, fixed stdin, loopback auth, frames, errors, tools, cancellation")

@@ -17,6 +17,16 @@ import kotlin.coroutines.EmptyCoroutineContext
 internal data class GostexAgentMessage(val role: String, val text: String)
 internal data class GostexAgentTool(val name: String, val description: String, val parameters: JSONObject)
 
+/** The panel acknowledges the handoff locally before leaving the foreground. */
+internal class GostexAgentNavigation : CancellationException()
+
+internal fun finishAgentNavigation(name: String, result: JSONObject) {
+    if (result.length() != 1 || result.opt("status") != "requested") return
+    when (name) {
+        "open_screen", "open_app", "launch_game", "open_movie" -> throw GostexAgentNavigation()
+    }
+}
+
 internal object GostexAgentRuntime {
     private const val BASE = "https://api.openai.com/v1/"
     private const val MAX_BYTES = 256 * 1024
@@ -109,6 +119,7 @@ internal object GostexAgentRuntime {
             if (parser.nextClean() != '\u0000') fail()
             currentCoroutineContext().ensureActive()
             val result = execute(name, parameters)
+            finishAgentNavigation(name, result)
             input.put(JSONObject().put("type", "function_call_output").put("call_id", id)
                 .put("output", result.toString()))
         }

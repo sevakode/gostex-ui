@@ -53,13 +53,17 @@ Choose **Check installation**. The launcher checks command access, the Node.js v
 
 Pi checks the selected model locally. With a direct OpenAI connection, saving a key, changing the model with a saved key or checking the connection sends OpenAI the API key and model ID, even before the first question. This check excludes chat messages.
 
-Anyone with the remote can use a connected account. Charges may apply. One question can trigger up to four tool calls and five model requests. GOSTEX can send up to six earlier messages and resend the conversation with tool results, including the outcome of confirmed actions.
+Anyone with the remote can use a connected account. Charges may apply. One question can trigger up to four tool calls and five model requests. GOSTEX can send up to six earlier messages and resend the conversation with tool results, including playback and download control requests.
+
+When you approve opening a screen, app, game or movie, GOSTEX ends the current exchange as soon as it submits the launch request. The confirmation is generated locally. You may still need to choose a player, an emulator or a permission in Android.
 
 Without another prompt, the provider can receive app, game, movie and download names, download sizes and progress, and the active player and playback state. Even a search for one title can return up to 12 matches per page, including game platforms or Android game labels. Opening a screen, launching a game or app, and controlling transfers or playback require confirmation on the TV. Declining a launch leaves any search results already sent with the provider.
 
 Keep credentials out of chat. Clearing the chat removes local conversation history only. To switch from Pi to a saved direct OpenAI key, confirm the switch on the TV. That key is billed separately from a ChatGPT subscription. Disconnecting a local account does not revoke a provider key or cancel a subscription. To remove command access, revoke the Termux permission for GOSTEX in Android.
 
-GOSTEX keeps the last four questions and answers in memory. Leaving the assistant section or switching connections or models in the panel clears them. Settings exports and portable library copies exclude assistant credentials, chat history and the selected model. Sign in again on a new device.
+GOSTEX keeps the last four questions and answers in memory. Selecting the same model again keeps the chat. Leaving the assistant section or switching connections or models clears it. If you return to an open Pi chat after GOSTEX was in the background, you can still read the previous replies. Your next question starts a new conversation because the Pi account may have changed in Termux.
+
+Settings exports and portable library copies exclude assistant credentials, chat history and the selected model. Sign in again on a new device.
 
 Before handing over a TV, sign out of each Pi provider and check the result in Termux. Removing GOSTEX leaves the separate Termux profile intact. Disconnect any direct OpenAI key in GOSTEX and revoke command access in Android. Clearing Termux data also removes files for other Termux projects.
 

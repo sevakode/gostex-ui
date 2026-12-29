@@ -4,6 +4,12 @@
     <string name="settings_copy_hint">Solo ajustes del lanzador. Las cuentas, los archivos y el historial se quedan en el dispositivo.</string>
     <string name="settings_copy_export">Exportar JSON</string>
     <string name="settings_copy_import">Importar JSON</string>
+    <string name="settings_copy_save_download">Guardar en Descargas</string>
+    <string name="settings_copy_download_folder">Un archivo nuevo en la carpeta compartida Download/GOSTEX</string>
+    <string name="settings_copy_latest">Restaurar la última copia</string>
+    <string name="settings_copy_latest_hint">Revisa los cambios antes de aplicarlos</string>
+    <string name="settings_copy_not_found">No hay copias de este lanzador en Descargas.</string>
+    <string name="settings_copy_saved_download">Copia guardada en Download/GOSTEX</string>
     <string name="settings_copy_exported">Archivo de ajustes guardado.</string>
     <string name="settings_copy_import_failed">No se pudo leer la copia. Revisa el archivo y las zonas horarias. No se cambió ningún ajuste.</string>
     <string name="settings_copy_export_failed">No se pudo guardar el archivo de ajustes.</string>
@@ -15,6 +21,7 @@
     <string name="settings_copy_apply">Aplicar</string>
     <plurals name="settings_copy_confirm">
         <item quantity="one">¿Aplicar %1$d ajuste de este archivo?</item>
+        <item quantity="many">¿Aplicar %1$d ajustes de este archivo?</item>
         <item quantity="other">¿Aplicar %1$d ajustes de este archivo?</item>
     </plurals>
 </resources>

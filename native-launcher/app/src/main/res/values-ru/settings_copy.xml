@@ -4,6 +4,12 @@
     <string name="settings_copy_hint">Только настройки лаунчера. Аккаунты, файлы и история браузера остаются на устройстве.</string>
     <string name="settings_copy_export">Экспорт в JSON</string>
     <string name="settings_copy_import">Импорт из JSON</string>
+    <string name="settings_copy_save_download">Сохранить в «Загрузки»</string>
+    <string name="settings_copy_download_folder">Новый файл в общей папке Download/GOSTEX</string>
+    <string name="settings_copy_latest">Восстановить последнюю копию</string>
+    <string name="settings_copy_latest_hint">Проверить изменения перед применением</string>
+    <string name="settings_copy_not_found">В «Загрузках» нет копий, созданных этим лаунчером.</string>
+    <string name="settings_copy_saved_download">Копия сохранена в Download/GOSTEX</string>
     <string name="settings_copy_exported">Файл настроек сохранён.</string>
     <string name="settings_copy_import_failed">Не удалось прочитать копию. Проверьте файл и часовые пояса. Настройки не изменены.</string>
     <string name="settings_copy_export_failed">Не удалось сохранить файл настроек.</string>

@@ -59,7 +59,8 @@ class MainActivity {
         return Launcher { launches += index; onLaunch(index) }
     }
     fun result(index: Int, uri: String?) = results[index](uri)
-    fun recreate() = Unit
+    var recreations = 0
+    fun recreate() { recreations++ }
 }
 object PortableMaintenance { const val running = false }
 object PortableSettingsTransfer {
@@ -72,7 +73,24 @@ object PortableSettingsTransfer {
         sources += uri
         return result?.await() ?: Preview()
     }
-    suspend fun apply(activity: MainActivity, preview: Preview) = true
+    var saves = 0
+    var reads = 0
+    var saving = CompletableDeferred<String>()
+    var reading = CompletableDeferred<Pair<String, Preview>?>()
+    val applications = mutableListOf<Preview>()
+    var fresh = true
+    suspend fun saveToDownloads(activity: MainActivity): String {
+        saves++
+        return saving.await()
+    }
+    suspend fun previewLatest(activity: MainActivity): Pair<String, Preview>? {
+        reads++
+        return reading.await()
+    }
+    suspend fun apply(activity: MainActivity, preview: Preview): Boolean {
+        applications += preview
+        return fresh
+    }
 }
 object R { object string {
     const val settings_copy_busy = 1
@@ -83,6 +101,8 @@ object R { object string {
     const val settings_copy_apply_failed = 6
     const val settings_copy_applied = 7
     const val settings_copy_stale = 8
+    const val settings_copy_saved_download = 9
+    const val settings_copy_not_found = 10
 } }
 
 private class Fixture {
@@ -92,6 +112,93 @@ private class Fixture {
         if (pickerAvailable) launch()
         pickerAvailable
     }
+}
+
+private fun checkDownloads() {
+    val transfer = PortableSettingsTransfer
+    val fixture = Fixture()
+    val activity = fixture.activity
+    val controller = fixture.controller
+    val name = "gostex-settings-1.json"
+    val latest = "gostex-settings-2.json"
+    val candidate = PortableSettingsTransfer.Preview(needsRecreation = true)
+
+    // A pending picker, transfer or confirmation owns the slot, even during a synchronous launch.
+    fun checkBlocked() {
+        val before = Triple(transfer.saves, transfer.reads, activity.launches.size)
+        controller.saveToDownloads()
+        controller.restoreLatest()
+        controller.chooseImport()
+        controller.chooseExport()
+        check(before == Triple(transfer.saves, transfer.reads, activity.launches.size))
+    }
+    controller.saveToDownloads()
+    check(transfer.saves == 1 && controller.status == R.string.settings_copy_busy)
+    checkBlocked()
+    transfer.saving.complete(name)
+    check(controller.status == R.string.settings_copy_saved_download && controller.fileName == name)
+    transfer.saving = CompletableDeferred()
+    controller.saveToDownloads()
+    controller.leave()
+    transfer.saving.complete(name)
+    check(controller.status == null && controller.fileName == null)
+    controller.saveToDownloads()
+    check(controller.fileName == name)
+    activity.onLaunch = {
+        check(controller.fileName == null)
+        activity.onLaunch = {}
+        checkBlocked()
+    }
+    controller.chooseImport()
+    check(activity.launches == listOf(IMPORT))
+    activity.result(IMPORT, null)
+    controller.saveToDownloads()
+    check(controller.fileName == name)
+    controller.restoreLatest()
+    check(transfer.reads == 1 && controller.status == R.string.settings_copy_busy && controller.fileName == null)
+    checkBlocked()
+    transfer.reading.complete(null)
+    check(controller.status == R.string.settings_copy_not_found && controller.preview == null && controller.fileName == null)
+
+    transfer.reading = CompletableDeferred()
+    controller.restoreLatest()
+    transfer.reading.cancel()
+    check(controller.status == null && controller.preview == null)
+    transfer.reading = CompletableDeferred()
+    controller.restoreLatest()
+    transfer.reading.complete(latest to PortableSettingsTransfer.Preview(count = 0))
+    check(controller.status == R.string.settings_copy_no_changes && controller.preview == null && controller.fileName == latest)
+
+    transfer.reading = CompletableDeferred()
+    controller.restoreLatest()
+    controller.leave()
+    transfer.reading.complete(latest to candidate)
+    check(controller.preview == null && controller.fileName == null)
+    controller.restoreLatest()
+    check(controller.preview === candidate && controller.fileName == latest)
+    checkBlocked()
+    check(controller.preview === candidate && controller.fileName == latest)
+    controller.dismiss(candidate)
+    controller.apply(candidate)
+    check(controller.preview == null && transfer.applications.isEmpty())
+    controller.restoreLatest()
+    controller.leave()
+    controller.apply(candidate)
+    check(controller.fileName == null && controller.preview == null && transfer.applications.isEmpty())
+
+    controller.restoreLatest()
+    transfer.fresh = false
+    controller.apply(candidate)
+    check(controller.status == R.string.settings_copy_stale && activity.recreations == 0)
+    transfer.fresh = true
+    controller.restoreLatest()
+    controller.apply(candidate.copy())
+    check(controller.preview === candidate && transfer.applications.size == 1)
+    controller.apply(candidate)
+    check(controller.status == R.string.settings_copy_applied && controller.fileName == null)
+    check(controller.preview == null && activity.recreations == 1 && transfer.applications.size == 2)
+    activity.scope.cancel()
+    println("PASS settings-copy Downloads, exclusive slots, cancellation, missing and unchanged copies, stale and confirmed imports")
 }
 
 fun main() {
@@ -146,6 +253,7 @@ fun main() {
     check(transfer.sources.last() == "stale-during-read" && reading.controller.preview == null)
     listOf(stale, recreated, normal, reading).forEach { it.activity.scope.cancel() }
     println("PASS settings-copy picker slots, cancellation, stale import and restored export")
+    checkDownloads()
 }
 ''',
 }

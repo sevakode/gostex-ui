@@ -27,6 +27,8 @@ internal class SettingsCopyController(
         private set
     private var busy by mutableStateOf(false)
     private var message by mutableStateOf<Int?>(null)
+    var fileName by mutableStateOf<String?>(null)
+        private set
     val status: Int? get() = if (busy) R.string.settings_copy_busy else message
     private var pageRevision = 0
     private var pendingPicker: PickerRequest? = null
@@ -62,8 +64,37 @@ internal class SettingsCopyController(
         }
     }
 
+    fun saveToDownloads() {
+        val revision = pageRevision
+        start(R.string.settings_copy_export_failed) {
+            val name = PortableSettingsTransfer.saveToDownloads(activity)
+            if (revision == pageRevision) {
+                fileName = name
+                message = R.string.settings_copy_saved_download
+            }
+        }
+    }
+
+    fun restoreLatest() {
+        val revision = pageRevision
+        start(R.string.settings_copy_import_failed) {
+            val copy = PortableSettingsTransfer.previewLatest(activity)
+            if (revision != pageRevision) return@start
+            if (copy == null) {
+                message = R.string.settings_copy_not_found
+            } else {
+                val (name, candidate) = copy
+                fileName = name
+                if (candidate.count == 0) message = R.string.settings_copy_no_changes
+                else preview = candidate
+            }
+        }
+    }
+
     private fun choose(picker: Picker, action: String, mime: String, launch: () -> Unit) {
         if (busy || preview != null || pendingPicker != null) return
+        fileName = null
+        message = null
         val request = PickerRequest(picker, pageRevision)
         pendingPicker = request
         if (!launchPicker(action, mime, launch) && pendingPicker === request) pendingPicker = null
@@ -92,11 +123,14 @@ internal class SettingsCopyController(
     fun leave() {
         pageRevision++
         preview = null
+        fileName = null
+        message = null
     }
 
     private fun start(failure: Int, operation: suspend () -> Unit) {
-        if (busy || PortableMaintenance.running) return
+        if (busy || preview != null || pendingPicker != null || PortableMaintenance.running) return
         busy = true
+        fileName = null
         message = null
         activity.lifecycleScope.launch {
             try {
@@ -113,12 +147,32 @@ internal class SettingsCopyController(
 }
 
 @Composable
-internal fun SettingsCopySettings(activity: MainActivity, exportFocus: Modifier, importFocus: Modifier) {
+internal fun SettingsCopySettings(activity: MainActivity, modifier: Modifier, importFocus: Modifier) {
     val controller = activity.settingsCopy
     DisposableEffect(controller) { onDispose { controller.leave() } }
-    SettingRow(tr(R.string.settings_copy_export), modifier = exportFocus, onClick = controller::chooseExport)
-    SettingRow(tr(R.string.settings_copy_import), modifier = importFocus, onClick = controller::chooseImport)
-    controller.status?.let { Text(tr(it), color = Color(0xFFADADB0), fontSize = 13.sp) }
+    val downloads = android.os.Build.VERSION.SDK_INT >= 29
+    val exportPicker = androidx.compose.runtime.remember(activity) {
+        activity.hasDocumentPicker(Intent.ACTION_CREATE_DOCUMENT, "application/json")
+    }
+    val importPicker = androidx.compose.runtime.remember(activity) {
+        activity.hasDocumentPicker(Intent.ACTION_OPEN_DOCUMENT, "*/*")
+    }
+    if (exportPicker || !downloads) {
+        SettingRow(tr(R.string.settings_copy_export), modifier = modifier, onClick = controller::chooseExport)
+    }
+    if (downloads) {
+        SettingRow(tr(R.string.settings_copy_save_download), tr(R.string.settings_copy_download_folder),
+            modifier = if (exportPicker) Modifier else modifier, onClick = controller::saveToDownloads)
+        SettingRow(tr(R.string.settings_copy_latest), tr(R.string.settings_copy_latest_hint),
+            onClick = controller::restoreLatest)
+    }
+    if (importPicker || !downloads) {
+        SettingRow(tr(R.string.settings_copy_import), modifier = importFocus, onClick = controller::chooseImport)
+    }
+    controller.status?.let {
+        val label = tr(it)
+        Text(controller.fileName?.let { name -> "$label\n$name" } ?: label, color = Color(0xFFADADB0), fontSize = 13.sp)
+    }
     controller.preview?.let { review ->
         DisposableEffect(activity, review) {
             val dialog = AlertDialog.Builder(activity)
@@ -158,6 +212,7 @@ private fun MainActivity.settingsCopySummary(review: PortableSettingsTransfer.Pr
     val locale = resources.configuration.locales[0]
     val names = groups.map { getString(it) }.sortedWith(java.text.Collator.getInstance(locale))
     return buildString {
+        settingsCopy.fileName?.let { append(it).append("\n\n") }
         append(resources.getQuantityString(R.plurals.settings_copy_confirm, review.count, review.count))
         append("\n\n").append(android.icu.text.ListFormatter.getInstance(locale).format(names))
         fun showChoice(key: String, label: Int) {

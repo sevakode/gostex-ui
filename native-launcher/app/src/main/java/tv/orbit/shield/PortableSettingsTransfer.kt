@@ -4,6 +4,7 @@ import android.content.ContentResolver
 import android.content.Context
 import android.content.SharedPreferences
 import android.net.Uri
+import android.os.Build
 import android.util.JsonReader
 import android.util.JsonToken
 import kotlinx.coroutines.Dispatchers
@@ -24,20 +25,46 @@ internal object PortableSettingsTransfer {
         val needsRecreation: Boolean get() = "language" in changes
     }
 
-    suspend fun export(context: Context, destination: Uri) {
-        require(destination.scheme == ContentResolver.SCHEME_CONTENT)
-        val prefs = preferences(context)
+    private suspend fun document(context: Context): String {
         val snapshot = withContext(Dispatchers.Main.immediate) {
             checkAvailable()
-            prefs.all
+            preferences(context).all
         }
+        return withContext(Dispatchers.IO) {
+            PortableSettingsCodec.encode(PortableSettingsCodec.capture(snapshot))
+        }
+    }
+
+    private fun write(resolver: ContentResolver, destination: Uri, document: String) {
+        val bytes = document.encodeToByteArray(throwOnInvalidSequence = true)
+        val output = resolver.openOutputStream(destination, "wt") ?: error("Cannot open settings destination")
+        output.use { it.write(bytes) }
+    }
+
+    suspend fun export(context: Context, destination: Uri) {
+        require(destination.scheme == ContentResolver.SCHEME_CONTENT)
+        val document = document(context)
         runInterruptible(Dispatchers.IO) {
-            val document = PortableSettingsCodec.encode(PortableSettingsCodec.capture(snapshot))
-            val bytes = document.encodeToByteArray(throwOnInvalidSequence = true)
-            val output = context.contentResolver.openOutputStream(destination, "wt")
-                ?: error("Cannot open settings destination")
-            output.use { it.write(bytes) }
+            write(context.contentResolver, destination, document)
         }
+    }
+
+    suspend fun saveToDownloads(context: Context): String {
+        val document = document(context)
+        return runInterruptible(Dispatchers.IO) {
+            if (Build.VERSION.SDK_INT < 29) throw UnsupportedOperationException("Downloads require Android 10")
+            SettingsDownloads.save(context) { uri ->
+                write(context.contentResolver, uri, document)
+                check(readDocument(context.contentResolver, uri) == document)
+            }
+        }
+    }
+
+    suspend fun previewLatest(context: Context): Pair<String, Preview>? {
+        val (name, uri) = runInterruptible(Dispatchers.IO) {
+            if (Build.VERSION.SDK_INT >= 29) SettingsDownloads.latest(context) else null
+        } ?: return null
+        return name to preview(context, uri)
     }
 
     suspend fun preview(context: Context, source: Uri): Preview {

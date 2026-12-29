@@ -4,6 +4,12 @@
     <string name="settings_copy_hint">Launcher settings only. Accounts, files and browsing history stay on this device.</string>
     <string name="settings_copy_export">Export JSON</string>
     <string name="settings_copy_import">Import JSON</string>
+    <string name="settings_copy_save_download">Save to Downloads</string>
+    <string name="settings_copy_download_folder">New file in the shared Download/GOSTEX folder</string>
+    <string name="settings_copy_latest">Restore latest backup</string>
+    <string name="settings_copy_latest_hint">Review changes before applying</string>
+    <string name="settings_copy_not_found">No backups from this launcher in Downloads.</string>
+    <string name="settings_copy_saved_download">Backup saved in Download/GOSTEX</string>
     <string name="settings_copy_exported">Settings file saved.</string>
     <string name="settings_copy_import_failed">Could not read the backup. Check the file and time zones. No settings changed.</string>
     <string name="settings_copy_export_failed">Could not save the settings file.</string>

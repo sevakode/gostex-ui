@@ -1,5 +1,6 @@
 package tv.orbit.shield
 
+import android.app.AlertDialog
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -10,6 +11,7 @@ import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
 import android.os.SystemClock
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.Job
@@ -70,7 +72,8 @@ internal class VideoPlayerChooser(private val activity: ComponentActivity, priva
     private val pendingUriKey = "$pendingKey.uri"
     private val pendingPlayerKey = "$pendingKey.player"
     private var request by mutableStateOf<Request?>(null)
-    val isOpen: Boolean get() = request != null
+    private var resumePrompt by mutableStateOf<Pair<AlertDialog, Request>?>(null)
+    val isOpen: Boolean get() = request != null || resumePrompt != null
     private var onPlayerReturned: (() -> Unit)? = null
     private var onPlayerClosed: (() -> Unit)? = null
     private var onPlayerCompleted: (() -> Unit)? = null
@@ -139,6 +142,13 @@ internal class VideoPlayerChooser(private val activity: ComponentActivity, priva
             } else callback?.invoke()
         }
     }
+    init {
+        activity.lifecycle.addObserver(LifecycleEventObserver { _, event ->
+            // The system installer can pause or stop us without cancelling the choice.
+            if (event == Lifecycle.Event.ON_DESTROY) clearPending()
+        })
+    }
+
     private data class Player(val component: ComponentName, val label: String)
     private data class Choices(val players: List<Player>, val vlcStatus: OfficialEmulatorApk.InstallStatus?)
     private data class Request(
@@ -172,6 +182,14 @@ internal class VideoPlayerChooser(private val activity: ComponentActivity, priva
             OfficialEmulatorApk.installStatus(activity, OfficialEmulatorApk.VLC_PACKAGE)
         else null
 
+    private fun clearPending() {
+        request.also { request = null }?.onClosed?.invoke()
+        resumePrompt.also { resumePrompt = null }?.let { (dialog, req) ->
+            dialog.dismiss()
+            req.onClosed()
+        }
+    }
+
     fun open(
         intent: Intent,
         force: Boolean = false,
@@ -193,8 +211,7 @@ internal class VideoPlayerChooser(private val activity: ComponentActivity, priva
             else players.firstOrNull { it.component.flattenToString() == preferred }
         val status = if (force || selected == null) vlcStatus(intent) else null
         if (players.isEmpty() && vlcInstallTitle(status) == null) { onClosed(); onError(); return }
-        request?.onClosed?.invoke()
-        request = null
+        clearPending()
         val next = Request(Intent(intent), Choices(players, status), onStarted, onError, onReturned, onCompleted,
             episodeOrderUnknown, resumeIdentity, fromStart, askResume, onNavigate, onClosed)
         if (!force && selected != null) launch(next, selected, null) else request = next
@@ -214,20 +231,27 @@ internal class VideoPlayerChooser(private val activity: ComponentActivity, priva
         val knownDuration = key?.let { prefs.getLong("video.duration.$it", 0L) } ?: 0L
         if (req.askResume && !req.fromStart && isVlc(player.component.packageName) &&
             savedPosition >= 10_000L && videoResumePosition(savedPosition, knownDuration, TorrPlaybackPreferences.restartNearEnd(activity)) > 0L) {
-            android.app.AlertDialog.Builder(activity)
+            fun decide(choice: Request?) {
+                if (resumePrompt?.second !== req) return
+                resumePrompt = null
+                if (choice == null) req.onClosed() else launch(choice, player, rememberDefault)
+            }
+            val dialog = AlertDialog.Builder(activity)
                 .setTitle(R.string.prefetch_resume_question)
-                .setPositiveButton(R.string.prefetch_resume) { _, _ -> launch(req.copy(askResume = false), player, rememberDefault) }
-                .setNeutralButton(R.string.prefetch_from_start) { _, _ -> launch(req.copy(fromStart = true, askResume = false), player, rememberDefault) }
-                .setNegativeButton(R.string.cancel) { _, _ -> req.onClosed() }
-                .setOnCancelListener { req.onClosed() }
-                .show()
+                .setPositiveButton(R.string.prefetch_resume) { _, _ -> decide(req.copy(askResume = false)) }
+                .setNeutralButton(R.string.prefetch_from_start) { _, _ -> decide(req.copy(fromStart = true, askResume = false)) }
+                .setNegativeButton(R.string.cancel) { _, _ -> decide(null) }
+                .setOnCancelListener { decide(null) }
+                .create()
+            resumePrompt = dialog to req
+            dialog.show()
             return
         }
-        // The grant can expire while the player picker or resume dialog is open.
+        // Activate only after choosing the player and answering the resume prompt.
         req.intent.data?.let { source ->
-            if (!TorrGrowingVideo.canLaunch(activity, source)) {
+            if (!TorrGrowingVideo.activateForLaunch(activity, source)) {
                 req.onClosed()
-                req.onError()
+                unavailableDownload()
                 return
             }
         }
@@ -284,6 +308,10 @@ internal class VideoPlayerChooser(private val activity: ComponentActivity, priva
             req.onClosed()
             req.onError()
         }
+    }
+
+    private fun unavailableDownload() {
+        android.widget.Toast.makeText(activity, R.string.movies_growing_retry_open, android.widget.Toast.LENGTH_LONG).show()
     }
 
     /** Keep only the selected paused VLC stream alive, with a bounded idle budget. */

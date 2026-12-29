@@ -64,7 +64,7 @@ internal object TorrPreparationDialog {
                         invalid = current() == now
                         null
                     } else if (current() == now) Uri.parse(now.document) else null
-                } else TorrGrowingVideo.open(activity, now.id)
+                } else TorrGrowingVideo.reserve(activity, now.id)
                 if (uri == null) return@launch
                 if (!visible()) { TorrGrowingVideo.close(activity, uri); return@launch }
                 dialog.dismiss()

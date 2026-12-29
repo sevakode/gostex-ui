@@ -37,6 +37,10 @@ def part(start, end):
 policy = part("private fun vlcInstallTitle(", "internal class VideoPlayerChooser(")
 models = part("    private data class Player(", "    fun takeCompletedPlayerPackage(")
 opening = part("    private fun vlcStatus(", "    private fun launch(")
+resume = part("            fun decide(choice:", "            return\n        }")
+assert "if (event == Lifecycle.Event.ON_DESTROY) clearPending()" in source
+for locale in ("values", "values-en", "values-es", "values-ru"):
+    assert ET.parse(main / "res" / locale / "movies.xml").findtext("string[@name='movies_growing_retry_open']")
 dismiss = part("        fun dismiss(cancelled:", "        Dialog(onDismissRequest")
 click = part("                        if (request !== current) return@SettingRow", "\n                    }")
 refresh = part("                if (request !== current || (busy", "\n            }\n        }\n    }")
@@ -59,7 +63,28 @@ private object R { object string {
     const val vlc_install_conflict = 10
     const val app_install_progress = 11
     const val app_install_verifying = 12
+    const val prefetch_resume_question = 13
+    const val prefetch_resume = 14
+    const val prefetch_from_start = 15
+    const val cancel = 16
 } }
+private class AlertDialog {
+    lateinit var resume: () -> Unit
+    lateinit var start: () -> Unit
+    lateinit var cancel: () -> Unit
+    var dismissed = false
+    fun dismiss() { dismissed = true }
+    fun show() {}
+    class Builder(device: Device) {
+        val prompt = AlertDialog()
+        fun setTitle(id: Int) = this
+        fun setPositiveButton(id: Int, action: (Any, Int) -> Unit) = apply { prompt.resume = { action(prompt, id) } }
+        fun setNeutralButton(id: Int, action: (Any, Int) -> Unit) = apply { prompt.start = { action(prompt, id) } }
+        fun setNegativeButton(id: Int, action: (Any, Int) -> Unit) = this
+        fun setOnCancelListener(action: (Any) -> Unit) = apply { prompt.cancel = { action(prompt) } }
+        fun create() = prompt
+    }
+}
 private annotation class Composable
 private fun tr(id: Int, vararg args: Any) = listOf(id, *args).joinToString("|")
 private object OfficialApkPolicy {
@@ -103,16 +128,24 @@ private class Fixture(status: Status = Status.UPDATE_AVAILABLE) {
     var preferred: String? = pkg
     private val prefs = object { fun getString(key: String, fallback: String?) = preferred }
     private var request: Request? = null
+    private var resumePrompt: Pair<AlertDialog, Request>? = null
+    fun prompt() = checkNotNull(resumePrompt).first
+    fun destroy() = clearPending()
     private var players = listOf(Player(ComponentName("other"), "Other"), Player(ComponentName(pkg), "VLC"))
     private fun resolvePlayers(intent: Intent, fromStart: Boolean) = players
     val events = mutableListOf<String>()
     private fun launch(req: Request, player: Player, rememberDefault: Boolean?) {
+        if (req.askResume) {
+''' + resume + r'''
+            return
+        }
+        if (req.fromStart) events += "from-start"
         events += "launch:" + player.label
         req.onStarted()
     }
 ''' + opening + r'''
-    fun begin(force: Boolean = true, type: String = "video/*") {
-        open(Intent(type), force, onStarted = { events += "started" }, onClosed = { events += "closed" },
+    fun begin(force: Boolean = true, type: String = "video/*", resume: Boolean = false) {
+        open(Intent(type), force, askResume = resume, onStarted = { events += "started" }, onClosed = { events += "closed" },
             onError = { events += "error" })
     }
     fun withoutPlayers() { players = emptyList() }
@@ -181,6 +214,44 @@ fun main() {
     check(Hints.vlcInstallHint(Status.CURRENT, false, false, false) == tr(R.string.vlc_install_installed))
     check(Hints.vlcInstallHint(Status.UNTRUSTED, false, false, false) == tr(R.string.vlc_install_conflict))
     println("PASS: VLC offer version, recovery threshold, installer status and translations")
+    Fixture().apply {
+        begin(resume = true)
+        dialog().play()
+        val old = prompt()
+        check(events.isEmpty())
+        begin(resume = true, force = false)
+        check(old.dismissed)
+        old.resume()
+        old.cancel()
+        val replaced = prompt()
+        check(events == listOf("closed"))
+        replaced.start()
+        replaced.resume()
+        destroy()
+        check(events == listOf("closed", "from-start", "launch:VLC", "started"))
+    }
+    Fixture().apply {
+        begin(resume = true, force = false)
+        val first = prompt()
+        first.cancel()
+        first.resume()
+        begin(resume = true, force = false)
+        val last = prompt()
+        destroy()
+        last.start()
+        check(last.dismissed && events == listOf("closed", "closed"))
+        begin(resume = true, force = false)
+        prompt().resume()
+        check(events.takeLast(2) == listOf("launch:VLC", "started"))
+    }
+    Fixture().apply {
+        begin()
+        val old = dialog()
+        destroy()
+        old.play()
+        check(events == listOf("closed"))
+    }
+    println("PASS: resume choice, cancellation, replacement, destruction and stale confirmation")
     Fixture().apply {
         begin(force = false)
         check(events == listOf("launch:VLC", "started") && activity.lookups == 0 && install.requests == 0)

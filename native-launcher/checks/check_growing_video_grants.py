@@ -1,4 +1,4 @@
-"""Run the actual grant registry and proxy callbacks on the JVM with a controlled clock."""
+"""Exercise chooser reservations, read grants and proxy callbacks with a controlled JVM clock."""
 import os
 from pathlib import Path
 import subprocess
@@ -93,7 +93,11 @@ object Os {
     fun fstat(fd: FileDescriptor) = Stat(st_mode, st_dev, if (fd === replacement) 2 else st_ino)
     var replacement: FileDescriptor? = null
     var read: () -> Int = { 1 }
-    fun pread(fd: FileDescriptor, data: ByteArray, start: Int, count: Int, offset: Long) = read()
+    var lastRead: FileDescriptor? = null
+    fun pread(fd: FileDescriptor, data: ByteArray, start: Int, count: Int, offset: Long): Int {
+        lastRead = fd
+        return read()
+    }
 }
 ''',
 }
@@ -103,7 +107,9 @@ import android.content.Context
 import android.net.Uri
 import android.os.*
 import android.system.*
+import java.io.File
 import java.io.FileInputStream
+import java.io.FileNotFoundException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
@@ -116,17 +122,109 @@ fun main() = FileInputStream("video").use { writer ->
     val context = Context()
     val registry = TorrGrowingVideo
     val job = TorrDownloadJob("test")
-    fun grant(): Uri {
+    fun reserve(): Uri {
         check(registry.bind(job, writer.fd))
         registry.update(job, 100000L, 400000L)
-        return checkNotNull(registry.open(context, job.id))
+        return checkNotNull(registry.reserve(context, job.id))
     }
+    fun activate(uri: Uri) = registry.activateForLaunch(context, uri)
+    fun grant(): Uri = reserve().also { check(activate(it)) }
     fun can(uri: Uri) = registry.canLaunch(context, uri)
     fun reader(uri: Uri): ProxyFileDescriptorCallback {
         registry.openProxy(context, uri)
         return context.storage.callback
     }
-    check(can(Uri("https", "example.org")) && can(Uri("content", "other")))
+    fun denied(uri: Uri) {
+        check(runCatching { registry.openProxy(context, uri) }.exceptionOrNull() is FileNotFoundException)
+    }
+    fun privateChoice(uri: Uri) {
+        check(!can(uri) && registry.metadata(uri) == null)
+        check(!registry.playbackSourceComplete(context, uri))
+        denied(uri)
+    }
+    for (other in listOf(Uri("https", "example.org"), Uri("content", "other"))) {
+        check(activate(other) && can(other))
+    }
+
+    val choosing = reserve()
+    val oldChoiceTimer = Handler.tasks.keys.single()
+    check(Handler.tasks[oldChoiceTimer] == SystemClock.now + 1_800_000L)
+    privateChoice(choosing)
+    check(!activate(choosing.copy(path = "/lost")))
+    SystemClock.now += 1_799_999L
+    privateChoice(choosing)
+    check(activate(choosing) && can(choosing))
+    check(!activate(choosing) && registry.metadata(choosing)?.total == job.total)
+    check(Handler.tasks.values.single() == SystemClock.now + 300_000L)
+    SystemClock.now++
+    oldChoiceTimer.run()
+    check(can(choosing) && !registry.playbackSourceComplete(context, choosing))
+    val growing = reader(choosing)
+    check(growing.onRead(0, 1, ByteArray(1)) == 1)
+    growing.onRelease()
+    registry.close(context, choosing)
+    check(!activate(choosing))
+    registry.finish(job.id, false)
+    println("PASS private chooser, single activation after a long wait, stale timer and active download")
+
+    // The worker finishes while the installer is open. Reuse the path and job ID
+    // for another transfer to prove the reserved URI still reads the first FD.
+    val pending = reserve()
+    val original = ParcelFileDescriptor.lastDup.fileDescriptor
+    SystemClock.now += 300_001L
+    check(File("video").renameTo(File("finished.mp4")))
+    registry.finish(job.id, true)
+    privateChoice(pending)
+    File("video").writeText("replacement")
+    FileInputStream("video").use { replacement ->
+        check(registry.bind(job, replacement.fd))
+        check(original.valid() && original !== ParcelFileDescriptor.lastDup.fileDescriptor)
+        check(activate(pending) && !activate(pending))
+        check(can(pending) && registry.playbackSourceComplete(context, pending))
+        val complete = reader(pending)
+        check(complete.onRead(250_000L, 1, ByteArray(1)) == 1 && Os.lastRead === original)
+        complete.onRelease()
+        registry.close(context, pending)
+        check(!original.valid())
+        registry.finish(job.id, false)
+    }
+    check(File("video").delete() && File("finished.mp4").renameTo(File("video")))
+    check(Handler.tasks.isEmpty())
+    println("PASS rename during player setup keeps the original descriptor across ID and path reuse")
+
+    val expired = reserve()
+    val selectionTimeout = Handler.tasks.keys.single()
+    registry.finish(job.id, true)
+    SystemClock.now += 1_800_000L
+    privateChoice(expired)
+    check(!activate(expired))
+    selectionTimeout.run()
+    check(!activate(expired) && Handler.tasks.isEmpty())
+    denied(expired)
+
+    val cancelled = reserve()
+    val otherChoice = reserve()
+    check(registry.reserve(context, job.id) == null)
+    registry.close(context, cancelled)
+    check(!activate(cancelled))
+    denied(cancelled)
+    val reusedSlot = reserve()
+    check(reusedSlot != cancelled && activate(reusedSlot))
+    check(registry.reserve(context, job.id) == null)
+    registry.close(context, reusedSlot)
+    registry.finish(job.id, false)
+    check(!activate(otherChoice))
+    denied(otherChoice)
+    registry.close(context, otherChoice)
+    val invalidFd = reserve()
+    ParcelFileDescriptor.lastDup.close()
+    check(!activate(invalidFd))
+    denied(invalidFd)
+    registry.close(context, invalidFd)
+    registry.finish(job.id, false)
+    check(Handler.tasks.isEmpty())
+    println("PASS chooser deadline, cancellation, reservation limit, failed transfer and closed FD")
+
     val first = grant()
     check(can(first) && !can(first.copy(path = "/lost")))
     registry.defer(job.id)
@@ -149,11 +247,21 @@ fun main() = FileInputStream("video").use { writer ->
     staleTimer.run()
     check(can(fresh))
     open.onRelease()
+    val beforeReopen = Handler.tasks.keys.single()
+    SystemClock.now += 299_999L
+    check(can(fresh))
+    val reopened = reader(fresh)
+    SystemClock.now++
+    beforeReopen.run()
+    check(can(fresh))
+    reopened.onRelease()
     val timer = Handler.tasks.keys.single()
-    SystemClock.now += 299999
+    SystemClock.now += 299_999L
     check(can(fresh))
     SystemClock.now++
     check(!can(fresh)) // Main queue has not yet run the expiry callback.
+    denied(fresh)
+    check(!activate(fresh))
     timer.run()
     check(!can(fresh) && registry.metadata(fresh) == null)
     println("PASS producer failure, fresh grant, active reader and idle timeout")
@@ -189,8 +297,13 @@ fun main() = FileInputStream("video").use { writer ->
     println("PASS replacement inode and unexpected end of file")
 
     val live = grant()
+    val waiting = reserve()
     val callbacks = List(4) { reader(live) }
     check(!can(live))
+    check(!activate(waiting))
+    denied(waiting)
+    denied(live)
+    registry.close(context, waiting)
     callbacks.drop(1).forEach { it.onRelease() }
     val entered = CountDownLatch(1)
     val resume = CountDownLatch(1)

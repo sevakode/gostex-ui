@@ -111,6 +111,7 @@
     <string name="movies_growing_queued">Waiting for this episode in the download queue.</string>
     <string name="movies_growing_paused">This download has stopped. Resume it to watch from the saved file.</string>
     <string name="movies_growing_unavailable">This download is no longer available.</string>
+    <string name="movies_growing_retry_open">Could not open this video. Select it again in Downloads.</string>
     <string name="movies_growing_resume">Resume download</string>
     <string name="movies_buffer_open">Open player now</string>
     <string name="movies_buffer_unknown">Unknown</string>

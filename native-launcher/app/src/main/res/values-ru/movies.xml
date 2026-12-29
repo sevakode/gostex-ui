@@ -111,6 +111,7 @@
     <string name="movies_growing_queued">Эта серия ожидает своей очереди на загрузку.</string>
     <string name="movies_growing_paused">Загрузка остановилась. Продолжи её, чтобы смотреть сохранённый файл.</string>
     <string name="movies_growing_unavailable">Эта загрузка больше недоступна.</string>
+    <string name="movies_growing_retry_open">Не удалось открыть видео. Выбери его снова в «Загрузках».</string>
     <string name="movies_growing_resume">Продолжить загрузку</string>
     <string name="movies_buffer_open">Открыть плеер сейчас</string>
     <string name="movies_buffer_unknown">Неизвестно</string>

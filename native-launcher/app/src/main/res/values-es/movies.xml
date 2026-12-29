@@ -111,6 +111,7 @@
     <string name="movies_growing_queued">El episodio está esperando en la cola de descargas.</string>
     <string name="movies_growing_paused">La descarga se ha detenido. Reanúdala para ver el archivo guardado.</string>
     <string name="movies_growing_unavailable">Esta descarga ya no está disponible.</string>
+    <string name="movies_growing_retry_open">No se pudo abrir el vídeo. Vuelve a seleccionarlo en Descargas.</string>
     <string name="movies_growing_resume">Reanudar descarga</string>
     <string name="movies_buffer_open">Abrir reproductor ahora</string>
     <string name="movies_buffer_unknown">Desconocido</string>

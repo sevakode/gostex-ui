@@ -13,12 +13,13 @@ assert 'else if (ended && completed != null)' in chooser
 launch = chooser[chooser.index('private fun launch('):chooser.index('result.launch(intent)')]
 guard = launch[launch.index('        req.intent.data?.let { source ->'):launch.index('        val position = if (req.fromStart)')]
 assert launch.index('req.copy(askResume = false)') < launch.index(guard) < launch.index('putString(pendingKey')
+assert 'TorrGrowingVideo.reserve(activity, now.id)' in source.with_name('TorrPreparationDialog.kt').read_text()
 checks = r'''package tv.orbit.shield
 
 private object Uri { fun parse(value: String) = value }
 private object TorrGrowingVideo {
     fun playbackSourceComplete(activity: Boolean, uri: String) = activity
-    fun canLaunch(activity: Boolean, source: String) = activity
+    fun activateForLaunch(activity: Boolean, source: String) = activity
 }
 private class Data(val position: Long?, val duration: Long?, val end: Boolean) {
     fun getBooleanExtra(key: String, default: Boolean) = if (key == "tv.gostex.extra.PLAYBACK_FINISHED") end else default
@@ -74,8 +75,8 @@ private fun checkLaunch(activity: Boolean, uri: String?): List<String> {
     val req = object {
         val intent = object { val data = uri }
         fun onClosed() { events += "closed" }
-        fun onError() { events += "error" }
     }
+    fun unavailableDownload() { events += "retry-download" }
     fun launch() {
 ''' + guard + r'''
         events += "launch"
@@ -86,7 +87,7 @@ private fun checkLaunch(activity: Boolean, uri: String?): List<String> {
 
 fun main() {
     checkReturn()
-    check(checkLaunch(false, "expired") == listOf("closed", "error"))
+    check(checkLaunch(false, "expired") == listOf("closed", "retry-download"))
     check(checkLaunch(true, "active") == listOf("launch"))
     check(checkLaunch(false, null) == listOf("launch"))
     println("PASS: player return persistence and launch guard after resume prompt")

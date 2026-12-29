@@ -44,6 +44,12 @@ def extract_policy(patch: str) -> str:
 
 def natural_end_fixture(patch: str) -> str:
     playlist = patch_section(patch, PLAYLIST_PATH)
+    # A direct VIEW already owns the surface on TV. Retain the PiP and playlist path.
+    tv = playlist.split("if (!isBenchmark && AndroidDevices.isTv && isVideoPlaying)", 1)[1]
+    assert "AppContextProvider.currentActivity as? VideoPlayerActivity" in tv
+    assert re.search(r"if \(!gostexOwnsVideoSurface\(foreground\?\.action == Intent\.ACTION_VIEW, "
+                     r"foreground\?\.data, mw\.uri, isInCustomPiP\)\) \{\n"
+                     r"\+ +VideoPlayerActivity\.startOpened\(ctx, mw\.uri, currentIndex\)", tv)
     assert ("stopWithExit(false, false, naturalExit ?: Intent(EXIT_PLAYER))" in playlist
             and "sendBroadcast(exit)" in playlist)
     assert playlist.count("next(false, naturalExit)") == 1

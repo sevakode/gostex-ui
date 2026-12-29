@@ -46,10 +46,10 @@ index 622f418..14a3575 100644
      <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
 diff --git a/application/vlc-android/src/org/videolan/vlc/gui/video/GostexTrackPolicy.kt b/application/vlc-android/src/org/videolan/vlc/gui/video/GostexTrackPolicy.kt
 new file mode 100644
-index 0000000..b1887d8
+index 0000000..6d343e9
 --- /dev/null
 +++ b/application/vlc-android/src/org/videolan/vlc/gui/video/GostexTrackPolicy.kt
-@@ -0,0 +1,38 @@
+@@ -0,0 +1,42 @@
 +/* Copyright (C) 2026 GOSTEX contributors. GPL-2.0-or-later. */
 +package org.videolan.vlc.gui.video
 +
@@ -88,6 +88,10 @@ index 0000000..b1887d8
 +/** Only an explicit request for a different URI replaces a paused video. */
 +internal fun <T> gostexNewViewRequest(isView: Boolean, current: T?, requested: T?): Boolean =
 +    isView && requested != null && requested != current
++
++/** A foreground VIEW has already attached the video surface for this URI. */
++internal fun <T> gostexOwnsVideoSurface(isView: Boolean, requested: T?, playing: T, inPip: Boolean): Boolean =
++    isView && !inPip && requested != null && requested == playing
 diff --git a/application/vlc-android/src/org/videolan/vlc/gui/video/VideoPlayerActivity.kt b/application/vlc-android/src/org/videolan/vlc/gui/video/VideoPlayerActivity.kt
 index 79293d8..e81e829 100644
 --- a/application/vlc-android/src/org/videolan/vlc/gui/video/VideoPlayerActivity.kt
@@ -549,10 +553,18 @@ index 8de5429..02b751b 100644
 \ No newline at end of file
 +}
 diff --git a/application/vlc-android/src/org/videolan/vlc/media/PlaylistManager.kt b/application/vlc-android/src/org/videolan/vlc/media/PlaylistManager.kt
-index b65ff7f..99cc325 100644
+index b65ff7f..36ed970 100644
 --- a/application/vlc-android/src/org/videolan/vlc/media/PlaylistManager.kt
 +++ b/application/vlc-android/src/org/videolan/vlc/media/PlaylistManager.kt
-@@ -113,6 +113,9 @@ class PlaylistManager(val service: PlaybackService) : MediaWrapperList.EventList
+@@ -88,6 +88,7 @@ import org.videolan.vlc.PlaybackService
+ import org.videolan.vlc.R
+ import org.videolan.vlc.gui.browser.BaseBrowserFragment
+ import org.videolan.vlc.gui.video.VideoPlayerActivity
++import org.videolan.vlc.gui.video.gostexOwnsVideoSurface
+ import org.videolan.vlc.util.FileUtils
+ import org.videolan.vlc.util.FontCache
+ import org.videolan.vlc.util.awaitMedialibraryStarted
+@@ -113,6 +114,9 @@ class PlaylistManager(val service: PlaybackService) : MediaWrapperList.EventList
      override val coroutineContext = Dispatchers.Main.immediate + SupervisorJob()
  
      companion object {
@@ -562,7 +574,7 @@ index b65ff7f..99cc325 100644
          val showAudioPlayer = MutableLiveData<Boolean>().apply { value = false }
          val currentPlayedMedia = MutableLiveData<MediaWrapper?>().apply { value = null }
          val playingState = MutableLiveData<Boolean>().apply { value = false }
-@@ -365,7 +368,9 @@ class PlaylistManager(val service: PlaybackService) : MediaWrapperList.EventList
+@@ -365,7 +369,9 @@ class PlaylistManager(val service: PlaybackService) : MediaWrapperList.EventList
      }
  
      @MainThread
@@ -573,7 +585,7 @@ index b65ff7f..99cc325 100644
          mediaList.getMedia(currentIndex)?.let {
              if (it.type == MediaWrapper.TYPE_VIDEO || it.isPodcast) saveMediaMeta()
          }
-@@ -375,7 +380,7 @@ class PlaylistManager(val service: PlaybackService) : MediaWrapperList.EventList
+@@ -375,7 +381,7 @@ class PlaylistManager(val service: PlaybackService) : MediaWrapperList.EventList
              currentIndex = nextIndex
              if (size == 0 || currentIndex < 0 || currentIndex >= size) {
                  Log.w(TAG, "Warning: invalid next index, aborted !")
@@ -582,7 +594,7 @@ index b65ff7f..99cc325 100644
                  return
              }
              videoBackground = videoBackground || (!player.isVideoPlaying() && player.canSwitchToVideo())
-@@ -389,7 +394,10 @@ class PlaylistManager(val service: PlaybackService) : MediaWrapperList.EventList
+@@ -389,7 +395,10 @@ class PlaylistManager(val service: PlaybackService) : MediaWrapperList.EventList
          if (isPlaying) PlaybackService.loadLastAudio(service)
      }
  
@@ -594,7 +606,7 @@ index b65ff7f..99cc325 100644
          clearABRepeat()
          if (stopAfter != -1) Settings.getInstance(AppContextProvider.appContext).putSingle(AUDIO_STOP_AFTER, stopAfter)
          stopAfter = -1
-@@ -414,7 +422,7 @@ class PlaylistManager(val service: PlaybackService) : MediaWrapperList.EventList
+@@ -414,7 +423,7 @@ class PlaylistManager(val service: PlaybackService) : MediaWrapperList.EventList
          showAudioPlayer.value = false
          service.onPlaybackStopped(systemExit)
          //Close video player if started
@@ -603,7 +615,24 @@ index b65ff7f..99cc325 100644
          if (systemExit) launch(start = CoroutineStart.UNDISPATCHED) {
              job?.join()
              cancel()
-@@ -879,15 +887,17 @@ class PlaylistManager(val service: PlaybackService) : MediaWrapperList.EventList
+@@ -524,9 +533,14 @@ class PlaylistManager(val service: PlaybackService) : MediaWrapperList.EventList
+                 skipMedia()
+                 return
+             }
+-            //PiP TV
++            // PiP TV. Reopening an external VIEW in a new task detaches its surface
++            // and can stop both players as soon as the first activity is stopped.
+             if (!isBenchmark && AndroidDevices.isTv && isVideoPlaying) {
+-                VideoPlayerActivity.startOpened(ctx, mw.uri, currentIndex)
++                val foreground = (AppContextProvider.currentActivity as? VideoPlayerActivity)
++                    ?.takeUnless { it.isFinishing || it.isDestroyed }?.intent
++                if (!gostexOwnsVideoSurface(foreground?.action == Intent.ACTION_VIEW, foreground?.data, mw.uri, isInCustomPiP)) {
++                    VideoPlayerActivity.startOpened(ctx, mw.uri, currentIndex)
++                }
+             }
+             val title = mw.getMetaLong(MediaWrapper.META_TITLE)
+             if (title > 0) uri = "$uri#$title".toUri()
+@@ -879,15 +893,17 @@ class PlaylistManager(val service: PlaybackService) : MediaWrapperList.EventList
          addUpdateActor.trySend(Unit)
      }
  
@@ -628,7 +657,7 @@ index b65ff7f..99cc325 100644
          prevIndex = -1
  
          if (nextIndex == -1) {
-@@ -912,7 +922,7 @@ class PlaylistManager(val service: PlaybackService) : MediaWrapperList.EventList
+@@ -912,7 +928,7 @@ class PlaylistManager(val service: PlaybackService) : MediaWrapperList.EventList
                  if (previous.size + 1 == size) {
                      if (repeating.value == PlaybackStateCompat.REPEAT_MODE_NONE) {
                          nextIndex = -1
@@ -637,7 +666,7 @@ index b65ff7f..99cc325 100644
                      } else {
                          previous.clear()
                      }
-@@ -931,6 +941,7 @@ class PlaylistManager(val service: PlaybackService) : MediaWrapperList.EventList
+@@ -931,6 +947,7 @@ class PlaylistManager(val service: PlaybackService) : MediaWrapperList.EventList
                  }
              }
          }
@@ -645,7 +674,7 @@ index b65ff7f..99cc325 100644
      }
  
      fun previousTotalTime(): Long {
-@@ -957,16 +968,20 @@ class PlaylistManager(val service: PlaybackService) : MediaWrapperList.EventList
+@@ -957,16 +974,20 @@ class PlaylistManager(val service: PlaybackService) : MediaWrapperList.EventList
  
      /**
       * Expand the current media.
@@ -669,7 +698,7 @@ index b65ff7f..99cc325 100644
          var ret = -1
  
          if (ml != null && ml.count > 0) {
-@@ -1231,10 +1246,20 @@ class PlaylistManager(val service: PlaybackService) : MediaWrapperList.EventList
+@@ -1231,10 +1252,20 @@ class PlaylistManager(val service: PlaybackService) : MediaWrapperList.EventList
                      playingState.value = true
                  }
                  MediaPlayer.Event.EndReached -> {
@@ -692,7 +721,7 @@ index b65ff7f..99cc325 100644
                          saveMediaMeta(true)
                          if (isBenchmark) player.setPreviousStats()
                          if (nextIndex == -1) savePosition(reset = true)
-@@ -1245,14 +1270,21 @@ class PlaylistManager(val service: PlaybackService) : MediaWrapperList.EventList
+@@ -1245,14 +1276,21 @@ class PlaylistManager(val service: PlaybackService) : MediaWrapperList.EventList
                          stop()
                      } else {
                          if (isBenchmark) player.setCurrentStats()
@@ -722,7 +751,7 @@ index b65ff7f..99cc325 100644
                  }
                  MediaPlayer.Event.EncounteredError -> {
 diff --git a/build.gradle b/build.gradle
-index f0add6a..4bfecb1 100644
+index f0add6a..27a569d 100644
 --- a/build.gradle
 +++ b/build.gradle
 @@ -60,10 +60,10 @@ allprojects {
@@ -732,10 +761,10 @@ index f0add6a..4bfecb1 100644
 -    appId = "org.videolan.vlc"
 -    versionCode = 3070200
 +    appId = "tv.gostex.vlc"
-+    versionCode = 3070220
++    versionCode = 3070230
      vlcMajorVersion = project.hasProperty('forceVlc4') && project.getProperty('forceVlc4') ? 4 : 3
 -    versionName = vlcMajorVersion == 3 ? '3.7.2' : '4.0.0-preview - ' + versionCode
-+    versionName = vlcMajorVersion == 3 ? '3.7.2-gostex.3' : '4.0.0-preview - ' + versionCode
++    versionName = vlcMajorVersion == 3 ? '3.7.2-gostex.4' : '4.0.0-preview - ' + versionCode
      remoteAccessVersion = '0.24.0'
      libvlcVersion = vlcMajorVersion == 3 ? '3.7.7' :'4.0.0-eap29'
      medialibraryVersion = (vlcMajorVersion == 3 ? '0.13.24' : '0.13.22-vlc4')

@@ -23,6 +23,11 @@ private class PlaybackHarness(var uri: String?, var paused: Boolean, var active:
 }
 
 fun main() {
+    check(gostexOwnsVideoSurface(true, "A", "A", false))
+    check(!gostexOwnsVideoSurface(false, "A", "A", false))
+    check(!gostexOwnsVideoSurface(true, "A", "B", false))
+    check(!gostexOwnsVideoSurface(true, null, "A", false))
+    check(!gostexOwnsVideoSurface(true, "A", "A", true))
     check(!gostexNewViewRequest(true, "A", "A"))
     check(!gostexNewViewRequest(true, "A", null))
     check(!gostexNewViewRequest(false, "A", "B"))

@@ -21,6 +21,8 @@ assert "if (downloading) appInstallProgress(installer.downloadPercent, statusTex
 assert "if (statusText == R.string.app_catalog_not_installed) add(vlcReleaseHint())" in catalog
 assert 'value = if (isVlc) vlcReleaseHint() else ""' in catalog
 for locale in ("values", "values-en", "values-es", "values-ru"):
+    labels = ET.parse(main / "res" / locale / "app_catalog.xml")
+    assert labels.findtext("string[@name='app_catalog_disabled']"), locale
     xml = ET.parse(main / "res" / locale / "vlc_install.xml")
     assert xml.findtext("string[@name='app_install_progress']").count("%1$d%%") == 1, locale
     assert xml.findtext("string[@name='app_install_verifying']"), locale
@@ -47,6 +49,9 @@ click = part("                        if (request !== current) return@SettingRow
 cancel = part("                    SettingRow(tr(R.string.cancel), modifier = Modifier.focusRequester(closeFocus)) {",
               "\n                    }").split("{", 1)[1]
 settings_click = settings.split("SettingRow(tr(title), hint, modifier.focusRequester(focus)) {", 1)[1].split("\n    }", 1)[0]
+package_state = catalog[catalog.index("internal data class CatalogPackageState"):catalog.index("/** A bounded, on-demand catalog")]
+package_state = (package_state.replace("internal ", "private ").replace("MainActivity", "Device")
+                 .replace("Intent?", "Launch?").replace("CancellationException", "java.util.concurrent.CancellationException"))
 settings_focus = settings.split("LaunchedEffect(returnFocus, revision, resultRevision) {", 1)[1].split("\n    }", 1)[0]
 refresh = part("                if (request !== current || (busy", "\n            }\n        }\n    }")
 assert "val returning = waitingForInstall && !busy" in source
@@ -73,7 +78,10 @@ private object R { object string {
     const val prefetch_from_start = 15
     const val cancel = 16
     const val app_catalog_changed = 17
-    const val vlc_install_failed = 18
+    const val app_catalog_no_screen = 18
+    const val app_catalog_disabled = 19
+    const val app_catalog_open_failed = 20
+    const val vlc_install_name = 21
 } }
 private class AlertDialog {
     lateinit var resume: () -> Unit
@@ -116,7 +124,13 @@ private class Launch(val component: ComponentName?, val `package`: String? = nul
 private class Device(var status: Status) {
     var lookups = 0
     var notice = 0
-    fun getString(id: Int) = id
+    fun getString(id: Int, vararg values: Int): Int {
+        if (id == R.string.app_catalog_open_failed) check(values.single() == R.string.vlc_install_name)
+        return id
+    }
+    var enabled = true
+    var launchFails = false
+    fun getApplicationInfo(pkg: String, flags: Int) = this
     val packageManager get() = this
     var leanback: Launch? = Launch(ComponentName(OfficialEmulatorApk.VLC_PACKAGE))
     var fallback: Launch? = null
@@ -124,8 +138,9 @@ private class Device(var status: Status) {
     fun getLeanbackLaunchIntentForPackage(pkg: String): Launch? { resolve(); return leanback }
     fun getLaunchIntentForPackage(pkg: String) = fallback
     val opened = mutableListOf<Launch>()
-    fun startActivity(intent: Launch) { opened += intent }
+    fun startActivity(intent: Launch) { check(!launchFails); opened += intent }
 }
+''' + package_state + r'''
 private class Intent(val type: String?) { constructor(other: Intent) : this(other.type) }
 private class ComponentName(val packageName: String) { fun flattenToString() = packageName }
 private class Installer {
@@ -149,6 +164,7 @@ private class Settings(val status: Status = Status.CURRENT) {
     val activity = Device(status)
     val installer = Installer()
     val pkg = OfficialEmulatorApk.VLC_PACKAGE
+    var snapshot = catalogPackageState(activity, pkg)
     var revision = 0
     fun click() {
         val downloading = installer.downloading
@@ -305,8 +321,28 @@ fun main() {
         Settings().apply {
             activity.leanback = target
             click()
-            check(activity.opened.isEmpty() && activity.notice == R.string.vlc_install_failed)
+            check(activity.opened.isEmpty() && activity.notice == R.string.app_catalog_no_screen)
+            check(installer.requests == 0)
         }
+    }
+    Settings().apply {
+        activity.leanback = null
+        activity.enabled = false
+        snapshot = catalogPackageState(activity, pkg)
+        click()
+        check(activity.notice == R.string.app_catalog_disabled && activity.opened.isEmpty())
+        activity.enabled = true
+        activity.leanback = Launch(ComponentName(pkg))
+        click()
+        check(activity.notice == R.string.app_catalog_changed && activity.opened.isEmpty())
+        snapshot = catalogPackageState(activity, pkg)
+        activity.launchFails = true
+        click()
+        check(activity.notice == R.string.app_catalog_open_failed && activity.opened.isEmpty())
+        check(installer.requests == 0)
+        activity.launchFails = false
+        click()
+        check(activity.opened.single() == activity.leanback)
     }
     Settings().apply {
         click()

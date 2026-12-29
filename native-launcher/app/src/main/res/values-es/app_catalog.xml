@@ -20,6 +20,7 @@
     <string name="app_catalog_update">Instalada · actualización disponible</string>
     <string name="app_catalog_untrusted">No se pudo verificar el paquete instalado. La instalación no está disponible.</string>
     <string name="app_catalog_no_screen">Instalada · sin pantalla de inicio disponible</string>
+    <string name="app_catalog_disabled">Desactivada en Android</string>
     <string name="app_catalog_installed">Instalada · selecciona para abrir</string>
     <string name="app_catalog_source">Fuente: %1$s</string>
     <string name="app_catalog_release">Versión del catálogo: %1$s</string>

@@ -52,7 +52,8 @@ private val vlcReleaseTag = Regex("""vlc-gostex-(\d+\.\d+\.\d+)-(\d+)""")
         onDispose { owner.lifecycle.removeObserver(observer) }
     }
     val resultRevision = installer.revision
-    val status = remember(activity, revision, resultRevision) { OfficialEmulatorApk.installStatus(activity, pkg) }
+    val snapshot = remember(activity, revision, resultRevision) { catalogPackageState(activity, pkg) }
+    val status = snapshot.status
     val downloading = installer.downloadingPackage == pkg
     val installing = installer.installingPackage == pkg
     val permission = installer.permissionPackage == pkg
@@ -72,11 +73,14 @@ private val vlcReleaseTag = Regex("""vlc-gostex-(\d+\.\d+\.\d+)-(\d+)""")
     val title = when {
         downloading || installing || permission -> R.string.vlc_install_name
         status == OfficialEmulatorApk.InstallStatus.MISSING -> R.string.vlc_install_title
-        status == OfficialEmulatorApk.InstallStatus.CURRENT -> R.string.vlc_install_open
+        status == OfficialEmulatorApk.InstallStatus.CURRENT && snapshot.launch != null -> R.string.vlc_install_open
         status == OfficialEmulatorApk.InstallStatus.UPDATE_AVAILABLE -> R.string.vlc_install_update
         else -> R.string.vlc_install_name
     }
-    val hint = vlcInstallHint(status, downloading, installing, permission, if (downloading) installer.downloadPercent else -1)
+    val hint = if (!downloading && !installing && !permission &&
+        status == OfficialEmulatorApk.InstallStatus.CURRENT && snapshot.launch == null
+    ) tr(snapshot.unavailableRes)
+    else vlcInstallHint(status, downloading, installing, permission, if (downloading) installer.downloadPercent else -1)
     SettingRow(tr(title), hint, modifier.focusRequester(focus)) {
         when {
             downloading -> installer.cancelDownload(pkg)
@@ -84,22 +88,20 @@ private val vlcReleaseTag = Regex("""vlc-gostex-(\d+\.\d+\.\d+)-(\d+)""")
             permission -> installer.abandonPermission(pkg)
             status == OfficialEmulatorApk.InstallStatus.UNTRUSTED -> { activity.notice = activity.getString(R.string.vlc_install_conflict) }
             status == OfficialEmulatorApk.InstallStatus.CURRENT -> {
-                val intent = runCatching {
-                    activity.packageManager.getLeanbackLaunchIntentForPackage(pkg)
-                        ?: activity.packageManager.getLaunchIntentForPackage(pkg)
-                }.getOrNull()
-                val current = OfficialEmulatorApk.installStatus(activity, pkg)
+                val current = catalogPackageState(activity, pkg)
                 val error = when {
-                    current == OfficialEmulatorApk.InstallStatus.UNTRUSTED -> R.string.vlc_install_conflict
-                    current != status -> R.string.app_catalog_changed
-                    intent == null || intent.component?.packageName != pkg ||
-                        (intent.`package` != null && intent.`package` != pkg) -> R.string.vlc_install_failed
-                    runCatching { activity.startActivity(intent) }.isFailure -> R.string.vlc_install_failed
+                    current.status == OfficialEmulatorApk.InstallStatus.UNTRUSTED -> R.string.vlc_install_conflict
+                    current.status != status -> R.string.app_catalog_changed
+                    current.launch == null -> current.unavailableRes
+                    snapshot.launch == null -> R.string.app_catalog_changed
+                    runCatching { activity.startActivity(current.launch) }.isFailure -> R.string.app_catalog_open_failed
                     else -> null
                 }
                 if (error != null) {
                     revision++
-                    activity.notice = activity.getString(error)
+                    activity.notice = if (error == R.string.app_catalog_open_failed)
+                        activity.getString(error, activity.getString(R.string.vlc_install_name))
+                    else activity.getString(error)
                 }
             }
             else -> installer.download(pkg, status)

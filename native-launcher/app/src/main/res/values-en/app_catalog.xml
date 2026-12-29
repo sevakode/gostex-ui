@@ -20,6 +20,7 @@
     <string name="app_catalog_update">Installed · update available</string>
     <string name="app_catalog_untrusted">The installed package could not be verified. Installation is unavailable.</string>
     <string name="app_catalog_no_screen">Installed · no launch screen available</string>
+    <string name="app_catalog_disabled">Disabled in Android</string>
     <string name="app_catalog_installed">Installed · select to open</string>
     <string name="app_catalog_source">Source: %1$s</string>
     <string name="app_catalog_release">Catalog release: %1$s</string>

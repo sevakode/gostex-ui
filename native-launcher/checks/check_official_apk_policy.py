@@ -7,7 +7,7 @@ import tempfile
 from kotlin_toolchain import ROOT, JAVA, COMPILER, jar
 
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument("--vlc-kit", type=Path, help="Also rehearse a signed companion update from the current pin")
+parser.add_argument("--vlc-kit", type=Path, help="Also rehearse the signed VLC .3 to .8 update")
 parser.add_argument("--build-tools", type=Path, help="Android build-tools directory containing aapt2 and apksigner")
 args = parser.parse_args()
 candidate = []
@@ -62,7 +62,8 @@ private class Bundle {
     fun putBoolean(key: String, value: Boolean) { data[key] = value }
 }
 private fun Context.getString(id: String, vararg values: String) = id
-private data class Snapshot(val status: OfficialEmulatorApk.InstallStatus, val launch: String? = "open")
+private data class Snapshot(val status: OfficialEmulatorApk.InstallStatus, val launch: String? = "open",
+                            val unavailableRes: String = "app_catalog_no_screen")
 private class PermissionTest(val activity: Context) {
     private var pendingPermissionPackage: String? = null
     private var pendingUpdate = false
@@ -226,13 +227,16 @@ fun main(args:Array<String>)=runBlocking {
     for ((display, actual) in listOf(missing to current, current to missing, missing to update, update to missing)) {
         check(click(pkg,display,Snapshot(actual),display==update)=="app_catalog_changed")
     }
+    for (unavailable in listOf(Snapshot(current,null),Snapshot(current,null,"app_catalog_disabled"))) {
+        check(click(other,current,unavailable)==unavailable.unavailableRes)
+    }
     check(requests.isEmpty() && downloads.isEmpty() && started.isEmpty())
     check(click(pkg,update,Snapshot(update),true)=="")
     check(requests.isEmpty() && downloads.isEmpty() && notice=="app_catalog_changed")
     check(click(other,current,Snapshot(current))=="" && started==listOf("open"))
     check(click(pkg,missing,Snapshot(missing))=="" && requests==listOf(pkg))
  }
- println("PASS: catalog actions retain their displayed intent across refresh and a second package change")
+ println("PASS: catalog retains action across refresh, reports disabled or unavailable apps without launching")
  for (evict in listOf(false,true)) {
     val ctx=Context(File(args[0]))
     val saved=Bundle()
@@ -291,11 +295,17 @@ fun main(args:Array<String>)=runBlocking {
     catalogClick(other)
     check(downloads == listOf(other))
  }
- val pin=OfficialApkPolicy.sources.getValue(pkg).pin!!
- check(pkg=="tv.gostex.vlc" && pin.tag=="vlc-gostex-3.7.2-3" && pin.name=="VLC-GOSTEX-3.7.2-android.apk")
- check(pin.bytes==122063874L && pin.versionCode==13070220L)
- check(pin.sha256=="d7e1f309ba1c0230a5483eef8fb82696500d5b599d06907560f3353bc4c294f1")
- check(pin.certificateSha256=="9340af47ef933a86522ef340fd33045a874deafe6ddbd02049d3d42a2f6e74c8")
+ // Keep the installed baseline independent of which release the launcher currently offers.
+ val baseline=OfficialApkPolicy.Pin(
+    tag="vlc-gostex-3.7.2-3", name="VLC-GOSTEX-3.7.2-android.apk", bytes=122063874L, versionCode=13070220L,
+    sha256="d7e1f309ba1c0230a5483eef8fb82696500d5b599d06907560f3353bc4c294f1",
+    certificateSha256="9340af47ef933a86522ef340fd33045a874deafe6ddbd02049d3d42a2f6e74c8")
+ val next=baseline.copy(tag="vlc-gostex-3.7.2-8", bytes=122067970L, versionCode=13070270L,
+    sha256="65c9264bd7d901ab34c659043f29f1fa74f57a26b7720680f2fc3afe299a7527")
+ val sources=OfficialApkPolicy.sources as MutableMap<String,OfficialApkPolicy.Source>
+ val original=sources.getValue(pkg)
+ val pin=original.pin!!
+ check(pkg=="tv.gostex.vlc" && (pin==baseline || pin==next))
  check(OfficialApkPolicy.MAX_BYTES==160L*1024*1024)
  check(OfficialApkPolicy.releaseUrl(pkg)=="https://api.github.com/repos/sevakode/gostex-ui/releases/tags/${pin.tag}")
  val latest=mapOf("com.brouken.player" to ("moneytoo/Player" to "Just.Player.v0.200.apk"),
@@ -340,13 +350,18 @@ fun main(args:Array<String>)=runBlocking {
   rejected(release(asset().put("browser_download_url",url)))
  check(runCatching { OfficialApkPolicy.artifact("unknown",release(asset())) }.isFailure)
  check(OfficialApkPolicy.installedState(pkg,null)==OfficialApkPolicy.InstalledState.MISSING)
- check(OfficialApkPolicy.installedState(pkg,pin.versionCode,listOf(pin.certificateSha256))==OfficialApkPolicy.InstalledState.CURRENT)
- check(OfficialApkPolicy.installedState(pkg,pin.versionCode+1,listOf(pin.certificateSha256))==OfficialApkPolicy.InstalledState.CURRENT)
- check(OfficialApkPolicy.installedState(pkg,13070210L,listOf(pin.certificateSha256))==OfficialApkPolicy.InstalledState.UPDATE_AVAILABLE)
- for (version in listOf(13070210L, pin.versionCode, 13070270L)) {
-    val status=OfficialApkPolicy.installedState(pkg,version,listOf(pin.certificateSha256))
-    check(OfficialEmulatorApk.mayInstall(pkg,OfficialEmulatorApk.InstallStatus.valueOf(status.name))==(version==13070210L))
- }
+ // Exercise both sides of the catalog switch even on CI without the local APK.
+ try {
+    for (offered in listOf(baseline,next)) {
+        sources[pkg]=original.copy(pin=offered)
+        for (version in listOf(13070210L,baseline.versionCode,next.versionCode,next.versionCode+1)) {
+            val status=OfficialApkPolicy.installedState(pkg,version,listOf(offered.certificateSha256))
+            val expected=if(version<offered.versionCode) update else current
+            check(status.name==expected.name)
+            check(OfficialEmulatorApk.mayInstall(pkg,OfficialEmulatorApk.InstallStatus.valueOf(status.name))==(expected==update))
+        }
+    }
+ } finally { sources[pkg]=original }
  for (app in latest.keys + OfficialApkPolicy.TERMUX_PACKAGE)
     check(!OfficialEmulatorApk.mayInstall(app,OfficialEmulatorApk.InstallStatus.UPDATE_AVAILABLE))
  println("PASS: late grant never reinstalls an existing app, only an older trusted VLC can be updated")
@@ -515,8 +530,8 @@ fun main(args:Array<String>)=runBlocking {
  // Keep the production certificate, package, GitHub repository, URL and byte policies.
  if(args.size>1) {
     val path=File(args[1])
-    val next=pin.copy(tag=args[2],versionCode=args[3].toLong(),bytes=path.length(),sha256=args[4])
-    check(path.name==pin.name && next.versionCode>pin.versionCode)
+    check(path.name==next.name && path.length()==next.bytes && args[2]==next.tag &&
+        args[3].toLong()==next.versionCode && args[4]==next.sha256 && next.versionCode>baseline.versionCode)
     val cert=java.util.zip.ZipFile(path).use { zip ->
         val entry=zip.entries().asSequence().single{ it.name.startsWith("META-INF/") && it.name.endsWith(".RSA") }
         zip.getInputStream(entry).use {
@@ -524,13 +539,11 @@ fun main(args:Array<String>)=runBlocking {
         }
     }
     val signed=SigningInfo(arrayOf(Signature(cert)))
-    val old=PackageInfo(pkg,pin.versionCode,signed)
+    val old=PackageInfo(pkg,baseline.versionCode,signed)
     val newer=PackageInfo(pkg,next.versionCode,signed)
     val manager=activity.packageManager
     manager.installed=old
-    check(OfficialEmulatorApk.installStatus(activity,pkg)==current)
-    val sources=OfficialApkPolicy.sources as MutableMap<String,OfficialApkPolicy.Source>
-    val original=sources.getValue(pkg)
+    check(OfficialEmulatorApk.installStatus(activity,pkg)==if(pin==baseline) current else update)
     sources[pkg]=original.copy(pin=next)
     check(OfficialApkPolicy.releaseUrl(pkg).endsWith("/tags/"+next.tag))
     check(OfficialEmulatorApk.installStatus(activity,pkg)==update)
@@ -563,10 +576,13 @@ fun main(args:Array<String>)=runBlocking {
     replies.addAll(listOf(Reply(body=proposed),Reply(body=bytes)))
     check(runCatching { OfficialEmulatorApk.download(activity,pkg,bad,update) }.isFailure)
     check(!bad.exists() && replies.isEmpty())
-    sources[pkg]=original
+    // An older launcher opening the updated player must never offer a downgrade.
+    sources[pkg]=original.copy(pin=baseline)
     manager.installed=newer
     check(OfficialEmulatorApk.installStatus(activity,pkg)==current)
-    println("PASS: signed VLC ${pin.versionCode} -> ${next.versionCode}, offline transport, exact staged bytes, corrupt file rejected, no downgrade")
+    check(runCatching { OfficialEmulatorApk.checkRequest(activity,pkg,update) }.exceptionOrNull() is EmulatorApkChanged)
+    sources[pkg]=original
+    println("PASS: signed VLC ${baseline.versionCode} -> ${next.versionCode}, offline transport, exact staged bytes, corrupt file rejected, no downgrade")
  }
 }
 '''

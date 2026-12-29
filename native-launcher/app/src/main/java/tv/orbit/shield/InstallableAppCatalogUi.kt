@@ -24,18 +24,30 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private data class CatalogPackageState(
+internal data class CatalogPackageState(
     val status: OfficialEmulatorApk.InstallStatus,
     val launch: Intent?,
+    val unavailableRes: Int = R.string.app_catalog_no_screen,
 )
 
-private fun catalogPackageState(activity: MainActivity, pkg: String): CatalogPackageState = try {
-    val status = OfficialEmulatorApk.installStatus(activity, pkg)
-    val launch = if (status == OfficialEmulatorApk.InstallStatus.MISSING) null else runCatching {
+internal fun catalogPackageState(activity: MainActivity, pkg: String): CatalogPackageState = try {
+    val launch = runCatching {
         activity.packageManager.getLeanbackLaunchIntentForPackage(pkg)
             ?: activity.packageManager.getLaunchIntentForPackage(pkg)
-    }.getOrNull()
-    CatalogPackageState(status, launch)
+    }.getOrNull()?.takeIf {
+        it.component?.packageName == pkg && (it.`package` == null || it.`package` == pkg)
+    }
+    val disabled = launch == null && runCatching {
+        !activity.packageManager.getApplicationInfo(pkg, 0).enabled
+    }.getOrDefault(false)
+    // Check package identity after resolving the target, including on each press.
+    val status = OfficialEmulatorApk.installStatus(activity, pkg)
+    when (status) {
+        OfficialEmulatorApk.InstallStatus.UNTRUSTED, OfficialEmulatorApk.InstallStatus.MISSING ->
+            CatalogPackageState(status, null)
+        else -> CatalogPackageState(status, launch,
+            if (disabled) R.string.app_catalog_disabled else R.string.app_catalog_no_screen)
+    }
 } catch (cancelled: CancellationException) { throw cancelled }
 catch (_: Exception) { CatalogPackageState(OfficialEmulatorApk.InstallStatus.UNTRUSTED, null) }
 
@@ -108,8 +120,9 @@ internal fun InstallableAppCatalogSettings(
                                 installer.download(pkg, displayed)
                             updateOnly -> error = activity.getString(R.string.app_catalog_changed)
                             current.status == OfficialEmulatorApk.InstallStatus.MISSING -> installer.download(pkg, displayed)
+                            current.launch == null -> error = activity.getString(current.unavailableRes)
                             else -> {
-                                if (current.launch == null || runCatching { activity.startActivity(current.launch) }.isFailure)
+                                if (runCatching { activity.startActivity(current.launch) }.isFailure)
                                     error = activity.getString(R.string.app_catalog_open_failed, activity.getString(entry.titleRes))
                             }
                         }
@@ -147,7 +160,7 @@ internal fun InstallableAppCatalogSettings(
             snapshot.status == OfficialEmulatorApk.InstallStatus.MISSING -> R.string.app_catalog_not_installed
             snapshot.status == OfficialEmulatorApk.InstallStatus.UPDATE_AVAILABLE -> R.string.app_catalog_update
             snapshot.status == OfficialEmulatorApk.InstallStatus.UNTRUSTED -> R.string.app_catalog_untrusted
-            snapshot.launch == null -> R.string.app_catalog_no_screen
+            snapshot.launch == null -> snapshot.unavailableRes
             else -> R.string.app_catalog_installed
         }
         val source = OfficialApkPolicy.sources[pkg]

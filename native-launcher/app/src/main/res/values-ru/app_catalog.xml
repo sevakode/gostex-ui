@@ -20,6 +20,7 @@
     <string name="app_catalog_update">Установлено · доступно обновление</string>
     <string name="app_catalog_untrusted">Не удалось подтвердить установленный пакет. Установка недоступна.</string>
     <string name="app_catalog_no_screen">Установлено · нет доступного экрана запуска</string>
+    <string name="app_catalog_disabled">Приложение отключено в Android</string>
     <string name="app_catalog_installed">Установлено · выберите для открытия</string>
     <string name="app_catalog_source">Источник: %1$s</string>
     <string name="app_catalog_release">Выпуск каталога: %1$s</string>

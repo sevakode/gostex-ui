@@ -45,6 +45,11 @@ for locale in ('values', 'values-en', 'values-es', 'values-ru'):
     movies = ET.parse(ROOT / 'native-launcher/app/src/main/res' / locale / 'movies.xml')
     hints = movies.findall("string[@name='movies_recover_video_required']")
     assert len(hints) == 1 and 'VLC · GOSTEX 3.7.2-gostex.5' in hints[0].text, locale
+    enabled = movies.findall("string[@name='movies_recover_video_on']")
+    assert len(enabled) == 1 and 'VLC · GOSTEX' in enabled[0].text, locale
+    assert not re.search(r'\.\d+', enabled[0].text), locale  # Applies to every supported version.
+    once = {'values-ru': 'один раз', 'values-es': 'una vez'}.get(locale, 'once')
+    assert once in enabled[0].text, locale
 
 # Run the actual Downloads navigation code with a synthetic player and dialogs.
 # The next episode can enter the queue while VLC still owns its direct HTTP stream.
@@ -173,9 +178,9 @@ private fun checkPlayerReturn() {
 checks = r'''
 fun main() {
     checkPlayerReturn()
-    // Absent, published .3, .4, first supported .5, later, then removed on return.
+    // Absent, published .3, .4, first supported .5, .6, local .8, then removed on return.
     for ((version, supported) in listOf(0L to false, 13070220L to false, 13070230L to false,
-            13070240L to true, 13070250L to true, 0L to false)) {
+            13070240L to true, 13070250L to true, 13070270L to true, 0L to false)) {
         check(videoRecoveryHint(true, false, version) ==
             if (supported) R.string.movies_recover_video_on else R.string.movies_recover_video_required)
         check(videoRecoveryHint(true, true, version) == R.string.movies_recover_video_forced)

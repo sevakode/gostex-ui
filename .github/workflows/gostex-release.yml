@@ -138,6 +138,7 @@ jobs:
           # Two workers fit the hosted runner; xargs fails the build if any check fails.
           printf '%s\n' \
             native-launcher/checks/check_release_boundary.py \
+            native-launcher/checks/check_gostex_agent.py \
             native-launcher/checks/check_translations.py \
             native-launcher/checks/check_archive_admission.py \
             native-launcher/checks/check_library_snapshot.py \

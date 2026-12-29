@@ -1,0 +1,135 @@
+package tv.orbit.shield
+
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.net.URL
+import java.net.URLStreamHandler
+import java.security.cert.Certificate
+import java.util.concurrent.LinkedBlockingQueue
+import javax.net.ssl.HttpsURLConnection
+
+// Run in an isolated JVM. Install the synthetic HTTPS handler before any runtime call.
+private const val TOKEN = "synthetic-credential"
+private val credentials = GostexAgentCredentials(TOKEN, "test-model")
+private val replies = LinkedBlockingQueue<Reply>()
+
+private class Reply(val code: Int, val content: String, val stall: Boolean = false) {
+    val started = CompletableDeferred<Unit>()
+    val closed = CompletableDeferred<Unit>()
+    val payload = ByteArrayOutputStream()
+    var path = ""
+    var method = ""
+    init { replies.add(this) }
+}
+
+private class Transport(url: URL, val reply: Reply) : HttpsURLConnection(url) {
+    override fun connect() = Unit
+    override fun usingProxy() = false
+    override fun getCipherSuite() = "fixture"
+    override fun getLocalCertificates(): Array<Certificate>? = null
+    override fun getServerCertificates() = emptyArray<Certificate>()
+    override fun disconnect() { reply.closed.complete(Unit) }
+    override fun getOutputStream() = reply.payload
+    override fun getInputStream() = reply.content.byteInputStream()
+    override fun getContentLengthLong() = -1L
+    override fun getResponseCode(): Int {
+        check(!instanceFollowRedirects && !useCaches && connectTimeout > 0 && readTimeout > 0)
+        check(getRequestProperty("Authorization") == "Bearer $TOKEN")
+        check(url.host == "api.openai.com" && url.port == -1 && url.query == null && url.ref == null)
+        reply.path = url.path
+        reply.method = requestMethod
+        reply.started.complete(Unit)
+        if (reply.stall) runBlocking { withTimeout(5_000) { reply.closed.await() } }
+        return reply.code
+    }
+}
+
+private suspend fun expect(reason: GostexAgentError, action: suspend () -> Unit) {
+    val failure = runCatching { action() }.exceptionOrNull()
+    check(failure is GostexAgentException && failure.reason == reason)
+    check(failure.cause == null && TOKEN !in failure.toString())
+}
+
+private fun output(items: String) = """{"status":"completed","output":[$items]}"""
+private const val CALL = """{"type":"function_call","name":"status","call_id":"turn1","arguments":"{}"}"""
+private const val ANSWER = """{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Ready"}]}"""
+private val tools = listOf(GostexAgentTool("status", "Queries status", JSONObject().put("type", "object")))
+private val messages = listOf(GostexAgentMessage("user", "Status?"))
+
+fun main() = runBlocking {
+    URL.setURLStreamHandlerFactory { scheme ->
+        if (scheme != "https") null else object : URLStreamHandler() {
+            override fun openConnection(url: URL) = Transport(url, replies.remove())
+        }
+    }
+    check(TOKEN !in credentials.toString())
+    for (model in listOf("sk-private", "../responses", "bad?x", TOKEN, "")) {
+        expect(GostexAgentError.INPUT) { GostexAgentRuntime.verify(GostexAgentCredentials(TOKEN, model)) }
+    }
+    expect(GostexAgentError.INPUT) { GostexAgentRuntime.verify(GostexAgentCredentials("key\nx", "model")) }
+    val verify = Reply(200, """{"object":"model","id":"test-model"}""")
+    GostexAgentRuntime.verify(credentials)
+    check(verify.path == "/v1/models/test-model" && verify.method == "GET" && verify.payload.size() == 0)
+    for ((code, reason) in mapOf(301 to GostexAgentError.RESPONSE, 401 to GostexAgentError.AUTH,
+        403 to GostexAgentError.AUTH, 404 to GostexAgentError.MODEL, 429 to GostexAgentError.RATE_LIMIT,
+        500 to GostexAgentError.NETWORK, 200 to GostexAgentError.RESPONSE)) {
+        val error = Reply(code, TOKEN)
+        expect(reason) { GostexAgentRuntime.verify(credentials) }
+        check(error.closed.isCompleted)
+    }
+    Reply(200, "x".repeat(262145))
+    expect(GostexAgentError.LIMIT) { GostexAgentRuntime.verify(credentials) }
+
+    var executions = 0
+    suspend fun chat() = GostexAgentRuntime.respond(credentials, messages, tools) { name, arguments ->
+        check(name == "status" && arguments.length() == 0)
+        executions++
+        JSONObject().put("ok", true)
+    }
+    val first = Reply(200, output("""{"type":"reasoning","encrypted_content":"opaque"},$CALL"""))
+    val second = Reply(200, output(ANSWER))
+    check(chat() == "Ready" && executions == 1)
+    for (reply in listOf(first, second)) {
+        check(reply.path == "/v1/responses" && reply.method == "POST" && reply.closed.isCompleted)
+        val payload = reply.payload.toString("UTF-8")
+        check(TOKEN !in payload)
+        val request = JSONObject(payload)
+        check(!request.getBoolean("store") && !request.getBoolean("parallel_tool_calls"))
+        check(request.getJSONArray("tools").getJSONObject(0).getBoolean("strict"))
+    }
+    val input = JSONObject(second.payload.toString("UTF-8")).getJSONArray("input")
+    check(input.length() == 4 && input.getJSONObject(1).getString("encrypted_content") == "opaque")
+    check(input.getJSONObject(2).getString("call_id") == "turn1")
+    val result = input.getJSONObject(3)
+    check(result.getString("type") == "function_call_output" && result.getString("call_id") == "turn1")
+    check(JSONObject(result.getString("output")).getBoolean("ok"))
+    for (bad in listOf(output(CALL.replace("status", "shell")), output(CALL.replace("{}", "[]")),
+        output(CALL.replace("{}", "{} garbage")), output(CALL).replace("completed", "incomplete"),
+        output("""{"type":"unknown"}"""), output(""))) {
+        Reply(200, bad)
+        expect(GostexAgentError.RESPONSE) { chat() }
+    }
+    Reply(200, output("$CALL,$CALL"))
+    expect(GostexAgentError.LIMIT) { chat() }
+    check(executions == 1)
+    repeat(2) { Reply(200, output(CALL)) }
+    expect(GostexAgentError.RESPONSE) { chat() }
+    check(executions == 2)
+    repeat(5) { Reply(200, output(CALL.replace("turn1", "turn$it"))) }
+    expect(GostexAgentError.LIMIT) { chat() }
+    check(executions == 6)
+    val blocked = Reply(200, output(CALL), stall = true)
+    withTimeout(2_000) {
+        val job = launch { chat() }
+        blocked.started.await()
+        job.cancelAndJoin()
+        blocked.closed.await()
+    }
+    check(executions == 6 && replies.isEmpty())
+    println("PASS: credentials, model GET, safe errors, response bounds, tool replay, rejected calls, cancellation")
+}

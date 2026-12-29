@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="gostex_agent_title">Помощник GOSTEX</string>
+    <string name="gostex_agent_summary">Подключить OpenAI, общаться и управлять приставкой</string>
+    <string name="gostex_agent_url">https://platform.openai.com/api-keys</string>
+    <string name="gostex_agent_intro">Создайте ключ по QR-коду. Вставьте его на ТВ с клавиатуры подключённого телефона.</string>
+    <string name="gostex_agent_billing">API оплачивается отдельно от подписки ChatGPT.</string>
+    <string name="gostex_agent_play_media">Начать воспроизведение?</string>
+    <string name="gostex_agent_pause_media">Поставить на паузу?</string>
+    <string name="gostex_agent_next_media">Перейти к следующей записи?</string>
+    <string name="gostex_agent_previous_media">Перейти к предыдущей записи?</string>
+    <string name="gostex_agent_privacy">OpenAI получает переписку и нужные для запроса данные, например названия приложений и фильмов. Подключение доступно всем, у кого есть пульт.</string>
+    <string name="gostex_agent_connect">Подключить OpenAI</string>
+    <string name="gostex_agent_replace">Заменить ключ API</string>
+    <string name="gostex_agent_key">Ключ API OpenAI</string>
+    <string name="gostex_agent_paste">Введите ключ или вставьте его с клавиатуры подключённого телефона. Ключ сохранится только после проверки.</string>
+    <string name="gostex_agent_model">Модель</string>
+    <string name="gostex_agent_verify">Проверить и сохранить</string>
+    <string name="gostex_agent_apply">Выбрать модель</string>
+    <string name="gostex_agent_check">Проверить подключение</string>
+    <string name="gostex_agent_checking">Проверяю подключение…</string>
+    <string name="gostex_agent_ok">Подключение проверено</string>
+    <string name="gostex_agent_disconnect">Отключить</string>
+    <string name="gostex_agent_forget">Удалить ключ с этой приставки и очистить чат?</string>
+    <string name="gostex_agent_chat">Спросить помощника</string>
+    <string name="gostex_agent_hint">Например, «Открой мою библиотеку». Действия подтверждаются пультом. При выходе из панели чат очищается.</string>
+    <string name="gostex_agent_send">Отправить</string>
+    <string name="gostex_agent_clear">Очистить чат</string>
+    <string name="gostex_agent_waiting">Жду ответ…</string>
+    <string name="gostex_agent_stopped">Запрос остановлен</string>
+    <string name="gostex_agent_approve">Разрешить один раз</string>
+    <string name="gostex_agent_open_screen">Открыть раздел?</string>
+    <string name="gostex_agent_android">Настройки Android</string>
+    <string name="gostex_agent_open_app">Открыть приложение?</string>
+    <string name="gostex_agent_launch_game">Запустить игру?</string>
+    <string name="gostex_agent_open_movie">Открыть видео?</string>
+    <string name="gostex_agent_pause_download">Приостановить загрузку?</string>
+    <string name="gostex_agent_resume_download">Продолжить загрузку?</string>
+    <string name="gostex_agent_invalid">Проверьте ввод. Ключ API вводите только в поле ключа.</string>
+    <string name="gostex_agent_auth">Нет доступа. Проверьте ключ и его разрешения.</string>
+    <string name="gostex_agent_bad_model">Модель недоступна. Проверьте её идентификатор и права доступа.</string>
+    <string name="gostex_agent_rate">Проверьте лимит API или повторите позже.</string>
+    <string name="gostex_agent_network">Не удалось связаться с OpenAI. Проверьте сеть.</string>
+    <string name="gostex_agent_storage">Нет доступа к сохранённому подключению. Попробуйте подключиться заново.</string>
+    <string name="gostex_agent_limit">Достигнут предел запроса. Попробуйте более короткую задачу.</string>
+    <string name="gostex_agent_error">Не удалось выполнить запрос. Попробуйте ещё раз.</string>
+</resources>

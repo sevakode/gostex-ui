@@ -799,6 +799,25 @@ class MainActivity : ComponentActivity() {
     var resumeVersion by mutableIntStateOf(0)
     var homeVersion by mutableIntStateOf(0)
     internal var openDownloadsRequested by mutableStateOf(false)
+    internal var agentTabRequested by mutableStateOf<String?>(null)
+        private set
+
+    internal fun openAgentTab(tab: String): Boolean {
+        val visible = when (tab) {
+            "home" -> true
+            "library" -> LibraryPreferences.read(this).tabVisible
+            "apps" -> AppsPreferences.read(this).tabVisible
+            "movies" -> MediaNavigation.visible(this)
+            "downloads" -> DownloadsNavigation.visible(this)
+            else -> false
+        }
+        if (!visible) return false
+        if (tab == "downloads") openDownloadsRequested = true else agentTabRequested = tab
+        return true
+    }
+
+    internal fun consumeAgentTab() = agentTabRequested.also { agentTabRequested = null }
+
     var library by mutableStateOf<List<Game>>(emptyList())
     var scanning by mutableStateOf(false)
     internal var gameImportSummary by mutableStateOf<GameImportSummary?>(null)
@@ -2277,7 +2296,7 @@ private fun settingsParent(section: String): String = when {
     section == "portablePreview" -> "portableCopy"
     section in setOf("covers", "portableCopy") -> "libraryGroup"
     section in setOf("libraryGroup", "nowPlaying", "downloads", "playback") -> "mediaGroup"
-    section in setOf("firstSetup", "services", "settingsCopy") -> "systemGroup"
+    section in setOf("firstSetup", "services", "settingsCopy", "gostexAgent") -> "systemGroup"
     else -> "root"
 }
 
@@ -2301,6 +2320,7 @@ private fun settingsTitle(section: String): Int = when {
         "controller" -> R.string.settings_controls_group
         "localeGroup" -> R.string.settings_locale_group
         "systemGroup" -> R.string.settings_system_group
+        "gostexAgent" -> R.string.gostex_agent_title
         "updates" -> R.string.updates_title
         "language" -> R.string.language_heading
         "art" -> R.string.art_title
@@ -2315,7 +2335,7 @@ private fun settingsTitle(section: String): Int = when {
     var savedSection by rememberSaveable { mutableStateOf(initialSection) }
     val section = when {
         savedSection == "videoOptions" -> "homeOptions"
-        savedSection.startsWith("clock/") || savedSection in setOf("root", "appearanceGroup", "mediaGroup", "libraryGroup", "controller", "localeGroup", "systemGroup", "language", "art", "grafana", "homeOptions", "appearance", "clock", "covers", "nowPlaying", "playback", "firstSetup", "setupApps", "setupAppOptions", "services", "appCatalog", "appCatalogOptions", "settingsCopy", "updates", "portableCopy", "portablePreview", "downloads") -> savedSection
+        savedSection.startsWith("clock/") || savedSection in setOf("root", "appearanceGroup", "mediaGroup", "libraryGroup", "controller", "localeGroup", "systemGroup", "gostexAgent", "language", "art", "grafana", "homeOptions", "appearance", "clock", "covers", "nowPlaying", "playback", "firstSetup", "setupApps", "setupAppOptions", "services", "appCatalog", "appCatalogOptions", "settingsCopy", "updates", "portableCopy", "portablePreview", "downloads") -> savedSection
         else -> "root"
     }
     // The route we leave identifies the exact parent row to restore on Back.
@@ -2375,7 +2395,7 @@ private fun settingsTitle(section: String): Int = when {
         "libraryGroup" -> (if (activity.legacyRecoveryPending) listOf("legacyRecovery") else emptyList()) +
             listOf("addGames", "rescanGames", "folders", "portableCopy", "covers", "ndsEmulator", "androidGames", "groupVersions", "libraryTab", "appsTab")
         "localeGroup" -> listOf("language", "clock")
-        "systemGroup" -> listOf("firstSetup", "network", "browserSearch", "browserQuickDownload", "defaultHome", "shield", "services", "settingsCopy", "remote")
+        "systemGroup" -> listOf("firstSetup", "gostexAgent", "network", "browserSearch", "browserQuickDownload", "defaultHome", "shield", "services", "settingsCopy", "remote")
         "firstSetup" -> listOf("setupStorage", "setupApps", "setupTorrServer", "setupTorrServe", "setupMediaAccess", "setupHome")
         "services" -> listOf("appCatalog", "vlcGostex", "torrServer", "torrServeInstall", "revancedManager")
         "portableCopy" -> listOf("copyAction", "portablePreview")
@@ -2439,6 +2459,8 @@ private fun settingsTitle(section: String): Int = when {
                 SettingRow(tr(R.string.clock_title), modifier = rowFocus("clock"), onClick = { onSection("clock") })
             } else if (section == "systemGroup") {
                 SettingsSystemGroupRows(activity, prefs, remoteAutoState, ::rowFocus, onSection)
+            } else if (section == "gostexAgent") {
+                GostexAgentPanel(activity, initialFocus, mediaPlayback)
             } else if (section == "firstSetup") {
                 InitialSetupSettings(activity, ::rowFocus, onCatalog = { onSection("setupApps") })
             } else if (section == "services") {
@@ -2822,6 +2844,9 @@ private fun OrbitRootNavigation(
     }
     LaunchedEffect(activity.openDownloadsRequested) {
         if (activity.openDownloadsRequested) showRootTab("downloads")
+    }
+    LaunchedEffect(activity.agentTabRequested) {
+        activity.consumeAgentTab()?.let(showRootTab)
     }
     BackHandler {
         if (detail != null) returnFromGameDetail() else { tab = "home"; platform = "all" }
@@ -3449,6 +3474,8 @@ private fun SettingsSystemGroupRows(
     var remoteAuto by remoteAutoState
     SettingRow(tr(R.string.initial_setup_title), tr(R.string.initial_setup_summary), rowFocus("firstSetup"),
         onClick = { onSection("firstSetup") })
+    SettingRow(tr(R.string.gostex_agent_title), tr(R.string.gostex_agent_summary), rowFocus("gostexAgent"),
+        onClick = { onSection("gostexAgent") })
     SettingRow(tr(R.string.network_settings), modifier = rowFocus("network"), onClick = { activity.openNetworkSettings() })
     var browserSearch by remember(activity) { mutableStateOf(TvBrowserOptions.searchProvider(activity)) }
     SettingRow(tr(R.string.browser_settings_search_engine), browserSearch.displayName, rowFocus("browserSearch"), onClick = {

@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="gostex_agent_title">GOSTEX assistant</string>
+    <string name="gostex_agent_summary">Connect OpenAI, chat and control this device</string>
+    <string name="gostex_agent_url">https://platform.openai.com/api-keys</string>
+    <string name="gostex_agent_intro">Scan to create a key. Paste it on the TV with your paired phone keyboard.</string>
+    <string name="gostex_agent_billing">API usage is billed separately from ChatGPT.</string>
+    <string name="gostex_agent_play_media">Start playback?</string>
+    <string name="gostex_agent_pause_media">Pause playback?</string>
+    <string name="gostex_agent_next_media">Skip to the next item?</string>
+    <string name="gostex_agent_previous_media">Go to the previous item?</string>
+    <string name="gostex_agent_privacy">OpenAI receives this chat and device data needed for requests, such as app and media titles. Anyone with the remote can use this connection.</string>
+    <string name="gostex_agent_connect">Connect OpenAI</string>
+    <string name="gostex_agent_replace">Replace API key</string>
+    <string name="gostex_agent_key">OpenAI API key</string>
+    <string name="gostex_agent_paste">Enter the key or paste it using a paired phone keyboard. It will be saved only after verification.</string>
+    <string name="gostex_agent_model">Model</string>
+    <string name="gostex_agent_verify">Verify and save</string>
+    <string name="gostex_agent_apply">Use this model</string>
+    <string name="gostex_agent_check">Check connection</string>
+    <string name="gostex_agent_checking">Checking connection…</string>
+    <string name="gostex_agent_ok">Connection verified</string>
+    <string name="gostex_agent_disconnect">Disconnect</string>
+    <string name="gostex_agent_forget">Remove the key from this device and clear the chat?</string>
+    <string name="gostex_agent_chat">Ask the assistant</string>
+    <string name="gostex_agent_hint">Try “Open my library”. Approve each action with the remote. Closing this panel clears the chat.</string>
+    <string name="gostex_agent_send">Send</string>
+    <string name="gostex_agent_clear">Clear chat</string>
+    <string name="gostex_agent_waiting">Waiting for a reply…</string>
+    <string name="gostex_agent_stopped">Request stopped</string>
+    <string name="gostex_agent_approve">Allow once</string>
+    <string name="gostex_agent_open_screen">Open screen?</string>
+    <string name="gostex_agent_android">Android settings</string>
+    <string name="gostex_agent_open_app">Open app?</string>
+    <string name="gostex_agent_launch_game">Start game?</string>
+    <string name="gostex_agent_open_movie">Open video?</string>
+    <string name="gostex_agent_pause_download">Pause download?</string>
+    <string name="gostex_agent_resume_download">Resume download?</string>
+    <string name="gostex_agent_invalid">Check your entry. Use the API key only in the key field.</string>
+    <string name="gostex_agent_auth">Access denied. Check the key and its permissions.</string>
+    <string name="gostex_agent_bad_model">Model unavailable. Check the model ID and access.</string>
+    <string name="gostex_agent_rate">Check your API quota or try later.</string>
+    <string name="gostex_agent_network">Could not reach OpenAI. Check your network.</string>
+    <string name="gostex_agent_storage">Could not access the saved connection. Try reconnecting.</string>
+    <string name="gostex_agent_limit">Request limit reached. Try a shorter task.</string>
+    <string name="gostex_agent_error">Could not complete the request. Try again.</string>
+</resources>

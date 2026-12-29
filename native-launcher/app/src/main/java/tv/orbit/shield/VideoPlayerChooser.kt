@@ -434,29 +434,31 @@ internal class VideoPlayerChooser(private val activity: ComponentActivity, priva
                         isSelected = rememberDefault, trailing = if (rememberDefault) "☑" else "☐") { rememberDefault = !rememberDefault }
                     Spacer(Modifier.height(8.dp))
                 }
-                val actionTitle = vlcInstallTitle(choices.vlcStatus)
+                val offeredStatus = choices.vlcStatus
+                val actionTitle = vlcInstallTitle(offeredStatus)
                 if (actionTitle != null || (waitingForInstall && busy)) {
-                    val hint = vlcInstallHint(choices.vlcStatus, downloading, installing, permission,
+                    val hint = vlcInstallHint(offeredStatus, downloading, installing, permission,
                         if (downloading) install.downloadPercent else -1)
                     val title = if (busy || actionTitle == null) R.string.vlc_install_name else actionTitle
                     SettingRow(tr(title), hint, Modifier.focusRequester(installFocus)) {
                         if (request !== current) return@SettingRow
-                        installRequested = true
-                        waitingForInstall = true
                         when {
                             downloading -> install.cancelDownload(pkg)
                             installing -> Unit
                             permission -> install.abandonPermission(pkg)
-                            else -> {
+                            offeredStatus != null && actionTitle != null -> {
                                 install.clearReturnFocus(pkg)
-                                install.download(pkg)
+                                install.download(pkg, offeredStatus)
                             }
+                            else -> return@SettingRow
                         }
+                        installRequested = true
+                        waitingForInstall = true
                     }
                     Spacer(Modifier.height(8.dp))
                 } else if (choices.players.isEmpty()) {
                     SettingRow(tr(R.string.cancel), modifier = Modifier.focusRequester(closeFocus)) {
-                        if (dismiss()) current.onError()
+                        dismiss()
                     }
                 }
                 if (installRequested && !busy && install.message.isNotEmpty()) {

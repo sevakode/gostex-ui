@@ -42,12 +42,17 @@ assert "if (event == Lifecycle.Event.ON_DESTROY) clearPending()" in source
 for locale in ("values", "values-en", "values-es", "values-ru"):
     assert ET.parse(main / "res" / locale / "movies.xml").findtext("string[@name='movies_growing_retry_open']")
 dismiss = part("        fun dismiss(cancelled:", "        Dialog(onDismissRequest")
+offer = part("                val offeredStatus = choices.vlcStatus", "                if (actionTitle != null")
 click = part("                        if (request !== current) return@SettingRow", "\n                    }")
+cancel = part("                    SettingRow(tr(R.string.cancel), modifier = Modifier.focusRequester(closeFocus)) {",
+              "\n                    }").split("{", 1)[1]
+settings_click = settings.split("SettingRow(tr(title), hint, modifier.focusRequester(focus)) {", 1)[1].split("\n    }", 1)[0]
+settings_focus = settings.split("LaunchedEffect(returnFocus, revision, resultRevision) {", 1)[1].split("\n    }", 1)[0]
 refresh = part("                if (request !== current || (busy", "\n            }\n        }\n    }")
 assert "val returning = waitingForInstall && !busy" in source
 assert "LaunchedEffect(current, revision, busy, returning)" in source
 assert "if (dismiss(cancelled = false)) launch(current, player, rememberDefault)" in source
-assert "if (dismiss()) current.onError()" in source
+assert "Dialog(onDismissRequest = { dismiss() })" in source
 
 checks = r'''
 private object R { object string {
@@ -67,6 +72,8 @@ private object R { object string {
     const val prefetch_resume = 14
     const val prefetch_from_start = 15
     const val cancel = 16
+    const val app_catalog_changed = 17
+    const val vlc_install_failed = 18
 } }
 private class AlertDialog {
     lateinit var resume: () -> Unit
@@ -105,7 +112,20 @@ private object OfficialEmulatorApk {
     }
 }
 private typealias Status = OfficialEmulatorApk.InstallStatus
-private class Device(var status: Status) { var lookups = 0 }
+private class Launch(val component: ComponentName?, val `package`: String? = null)
+private class Device(var status: Status) {
+    var lookups = 0
+    var notice = 0
+    fun getString(id: Int) = id
+    val packageManager get() = this
+    var leanback: Launch? = Launch(ComponentName(OfficialEmulatorApk.VLC_PACKAGE))
+    var fallback: Launch? = null
+    var resolve: () -> Unit = {}
+    fun getLeanbackLaunchIntentForPackage(pkg: String): Launch? { resolve(); return leanback }
+    fun getLaunchIntentForPackage(pkg: String) = fallback
+    val opened = mutableListOf<Launch>()
+    fun startActivity(intent: Launch) { opened += intent }
+}
 private class Intent(val type: String?) { constructor(other: Intent) : this(other.type) }
 private class ComponentName(val packageName: String) { fun flattenToString() = packageName }
 private class Installer {
@@ -113,11 +133,41 @@ private class Installer {
     var downloading = false
     var installing = false
     var permission = false
-    var requests = 0
-    fun download(pkg: String) { requests++; downloading = true }
+    val expected = mutableListOf<Status>()
+    val requests get() = expected.size
+    var returnFocusPackage: String? = null
+    fun download(pkg: String, status: Status) {
+        check(pkg == OfficialEmulatorApk.VLC_PACKAGE)
+        expected += status
+        downloading = true
+    }
     fun cancelDownload(pkg: String) { downloading = false }
     fun abandonPermission(pkg: String) { permission = false }
-    fun clearReturnFocus(pkg: String) {}
+    fun clearReturnFocus(pkg: String) { if (returnFocusPackage == pkg) returnFocusPackage = null }
+}
+private class Settings(val status: Status = Status.CURRENT) {
+    val activity = Device(status)
+    val installer = Installer()
+    val pkg = OfficialEmulatorApk.VLC_PACKAGE
+    var revision = 0
+    fun click() {
+        val downloading = installer.downloading
+        val installing = installer.installing
+        val permission = installer.permission
+''' + settings_click + r'''
+    }
+    var attempts = 0
+    var readyAt = 2
+    private fun withFrameNanos(block: () -> Unit) { block() }
+    private fun withResumed(block: () -> Boolean) = block()
+    private fun requestFocus() = ++attempts >= readyAt
+    fun restore() = run LaunchedEffect@ {
+        val returnFocus = installer.returnFocusPackage == pkg
+        val owner = this
+        val focus = this
+''' + settings_focus + r'''
+    }
+    private val lifecycle get() = this
 }
 ''' + policy + r'''
 private class Fixture(status: Status = Status.UPDATE_AVAILABLE) {
@@ -176,9 +226,19 @@ private class Fixture(status: Status = Status.UPDATE_AVAILABLE) {
             val player = choices.players.first { it.component.packageName == pkg }
             if (dismiss(cancelled = false)) launch(current, player, false)
         }
-        fun clickInstall() = run SettingRow@ {
-''' + click + r'''
+        fun cancel() {
+''' + cancel + r'''
         }
+        fun installAction(): () -> Unit {
+''' + offer + r'''
+            val downloading = this.downloading
+            val installing = this.installing
+            val permission = this.permission
+            return SettingRow@ {
+''' + click + r'''
+            }
+        }
+        fun clickInstall() = installAction().invoke()
         fun refresh() {
             val busy = downloading || permission || installing
             val returning = waitingForInstall && !busy
@@ -208,12 +268,65 @@ fun main() {
         check(Hints.vlcInstallHint(status, false, false, true) == tr(R.string.vlc_install_permission_hint))
         OfficialApkPolicy.pin = OfficialApkPolicy.Pin("vlc-gostex-3.7.2-5", 13070240L)
         check(offer() == tr(R.string.vlc_install_version, "3.7.2-gostex.5"))
+        OfficialApkPolicy.pin = OfficialApkPolicy.Pin("vlc-gostex-3.7.2-8", 13070270L)
+        check(offer() == tr(R.string.vlc_install_version, "3.7.2-gostex.8"))
         OfficialApkPolicy.pin = OfficialApkPolicy.Pin("future-tag", 13070250L)
         check(offer() == tr(R.string.vlc_install_version, "future-tag"))
     }
     check(Hints.vlcInstallHint(Status.CURRENT, false, false, false) == tr(R.string.vlc_install_installed))
     check(Hints.vlcInstallHint(Status.UNTRUSTED, false, false, false) == tr(R.string.vlc_install_conflict))
     println("PASS: VLC offer version, recovery threshold, installer status and translations")
+    for ((shown, changed) in listOf(Status.MISSING to Status.UPDATE_AVAILABLE, Status.UPDATE_AVAILABLE to Status.MISSING)) {
+        Fixture(shown).apply {
+            begin()
+            val ui = dialog()
+            val pressed = ui.installAction()
+            activity.status = changed
+            ui.refresh()
+            pressed()
+            check(install.expected == listOf(shown))
+        }
+        Settings(shown).apply {
+            activity.status = changed
+            click()
+            check(installer.expected == listOf(shown) && activity.opened.isEmpty())
+        }
+    }
+    for (changed in listOf(Status.MISSING, Status.UPDATE_AVAILABLE, Status.UNTRUSTED)) {
+        Settings().apply {
+            activity.resolve = { activity.status = changed }
+            click()
+            check(activity.opened.isEmpty() && installer.requests == 0 && revision == 1)
+            check(activity.notice == if (changed == Status.UNTRUSTED) R.string.vlc_install_conflict else R.string.app_catalog_changed)
+        }
+    }
+    val vlc = OfficialEmulatorApk.VLC_PACKAGE
+    for (target in listOf(null, Launch(null), Launch(ComponentName("other")), Launch(ComponentName(vlc), "other"))) {
+        Settings().apply {
+            activity.leanback = target
+            click()
+            check(activity.opened.isEmpty() && activity.notice == R.string.vlc_install_failed)
+        }
+    }
+    Settings().apply {
+        click()
+        activity.fallback = Launch(ComponentName(pkg), pkg)
+        activity.leanback = null
+        click()
+        check(activity.opened.size == 2 && activity.opened.last() == activity.fallback && revision == 0)
+        installer.returnFocusPackage = pkg
+        restore()
+        check(attempts == 2 && installer.returnFocusPackage == null)
+    }
+    Settings().apply {
+        readyAt = 4
+        installer.returnFocusPackage = pkg
+        restore()
+        check(attempts == 3 && installer.returnFocusPackage == pkg)
+        restore()
+        check(attempts == 4 && installer.returnFocusPackage == null)
+    }
+    println("PASS: preserved VLC actions, Settings launch validation and bounded focus retry")
     Fixture().apply {
         begin(resume = true)
         dialog().play()
@@ -266,15 +379,31 @@ fun main() {
         check(events == listOf("launch:VLC", "started") && install.requests == 0)
     }
     for (status in listOf(Status.CURRENT, Status.UNTRUSTED)) {
-        Fixture(status).apply { begin(); check(dialog().title == null) }
+        Fixture(status).apply {
+            begin()
+            val ui = dialog()
+            ui.clickInstall()
+            check(ui.title == null && install.requests == 0 && !ui.waitingForInstall)
+        }
     }
-    Fixture().apply { begin(type = "audio/*"); check(dialog().title == null && activity.lookups == 0) }
+    Fixture().apply {
+        begin(type = "audio/*")
+        val ui = dialog()
+        ui.clickInstall()
+        check(ui.title == null && activity.lookups == 0 && install.requests == 0 && !ui.waitingForInstall)
+    }
     Fixture(Status.MISSING).apply {
         withoutPlayers()
         begin()
         val ui = dialog()
         ui.refresh()
         check(ui.title == R.string.vlc_install_title && ui.focus == "install")
+        activity.status = Status.UNTRUSTED
+        ui.refresh()
+        check(ui.title == null && ui.focus == "close")
+        ui.cancel()
+        ui.cancel()
+        check(events == listOf("closed"))
     }
     Fixture().apply {
         begin()

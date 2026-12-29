@@ -1,9 +1,26 @@
 """Exercise real APK release policy and staging/status code without network or Android devices."""
+import argparse
 from pathlib import Path
 import re
 import subprocess
 import tempfile
 from kotlin_toolchain import ROOT, JAVA, COMPILER, jar
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--vlc-kit", type=Path, help="Also rehearse a signed companion update from the current pin")
+parser.add_argument("--build-tools", type=Path, help="Android build-tools directory containing aapt2 and apksigner")
+args = parser.parse_args()
+candidate = []
+if args.vlc_kit or args.build_tools:
+    if not (args.vlc_kit and args.build_tools):
+        parser.error("--vlc-kit and --build-tools must be supplied together")
+    import check_vlc_release as vlc
+    vlc.check_artifacts(args.vlc_kit)
+    apk_path = args.vlc_kit / vlc.APK
+    vlc.check_apk(apk_path, args.build_tools / "aapt2", args.build_tools / "apksigner")
+    vlc.check_source(args.vlc_kit / vlc.SOURCE)
+    version, revision = vlc.VERSION.split("-gostex.")
+    candidate = [str(apk_path), f"vlc-gostex-{version}-{revision}", str(vlc.CODE), vlc.ARTIFACTS[vlc.APK][1]]
 
 jsonjar = jar("org.json", "json", "20180813")
 base = ROOT / "native-launcher/app/src/main/java/tv/orbit/shield"
@@ -15,6 +32,10 @@ assert "permission -> installer.abandonPermission(pkg)" in vlc_setting
 installer = (base / "EmulatorInstall.kt").read_text()
 catalog = (base / "InstallableAppCatalogUi.kt").read_text()
 catalog_cancel = catalog.split("installer.permissionPackage == pkg ->", 1)[1].split("checkingPackage !=", 1)[0].strip()
+assert 'installer.installingPackage == pkg -> Unit' in catalog
+assert 'act(entry, snapshot?.status)' in catalog and 'act(entry, snapshot.status, updateOnly = true)' in catalog
+action = catalog.split('if (canAct()) when {', 1)[1].split('refreshVersion++', 1)[0]
+assert 'section == "services" && pendingFocus == OfficialEmulatorApk.VLC_PACKAGE' in (base / 'MainActivity.kt').read_text()
 
 
 def section(start, end):
@@ -31,19 +52,44 @@ assert 'state.putBoolean("pendingEmulatorUpdate", pendingUpdate)' in installer
 assert 'state.getBoolean("pendingEmulatorUpdate")' in installer
 permission = r'''
 private object PortableMaintenance { const val running = false }
-private fun Context.getString(id: String) = id
+private object Activity { const val RESULT_CANCELED = 0; const val RESULT_OK = -1 }
+private object TermuxFirstRun { fun begin(activity: Context) = Unit }
+private class Bundle {
+    private val data = mutableMapOf<String, Any?>()
+    fun getString(key: String) = data[key] as? String
+    fun getBoolean(key: String) = data[key] == true
+    fun putString(key: String, value: String?) { data[key] = value }
+    fun putBoolean(key: String, value: Boolean) { data[key] = value }
+}
+private fun Context.getString(id: String, vararg values: String) = id
+private data class Snapshot(val status: OfficialEmulatorApk.InstallStatus, val launch: String? = "open")
 private class PermissionTest(val activity: Context) {
     private var pendingPermissionPackage: String? = null
     private var pendingUpdate = false
     private var permissionAbandoned = false
     private val downloadJob: Job? = null
-    private val installingPackage: String? = null
-    private var returnFocusPackage: String? = null
-    private var revision = 0
+    var installingPackage: String? = null
+    var stagedApk: File? = null
+    var returnFocusPackage: String? = null
+    var revision = 0
+    var notice = ""
     val requests = mutableListOf<String>()
     val downloads = mutableListOf<String>()
-    private fun showMessage(value: String) {}
-    private fun replaceMessage(previous: String, value: String) {}
+    private fun showMessage(value: String) { notice = value }
+    private fun replaceMessage(previous: String, value: String) { if (notice == previous) notice = value }
+    val started = mutableListOf<String>()
+    private fun Context.startActivity(intent: String) { started += intent }
+    fun click(pkg: String, displayed: OfficialEmulatorApk.InstallStatus, current: Snapshot, updateOnly: Boolean = false): String {
+        val installer = this
+        val entry = object { val titleRes = "title" }
+        var error = ""
+        when {
+''' + action + r'''
+        return error
+    }
+    fun onResult(code: Int) = finishInstall(code)
+''' + section("fun restore(state:", "fun clearReturnFocus(") + section(
+    "private fun finishInstall(", "    /** Only the Android result") + r'''
     fun catalogClick(pkg: String) {
         val installer = this
         var error = ""
@@ -173,6 +219,47 @@ private class Reply(val stall:String="", val redirect:String?=null, val body:Byt
 fun main(args:Array<String>)=runBlocking {
  val pkg=OfficialEmulatorApk.VLC_PACKAGE
  val other="com.brouken.player"
+ val missing=OfficialEmulatorApk.InstallStatus.MISSING
+ val current=OfficialEmulatorApk.InstallStatus.CURRENT
+ val update=OfficialEmulatorApk.InstallStatus.UPDATE_AVAILABLE
+ PermissionTest(Context(File(args[0]))).apply {
+    for ((display, actual) in listOf(missing to current, current to missing, missing to update, update to missing)) {
+        check(click(pkg,display,Snapshot(actual),display==update)=="app_catalog_changed")
+    }
+    check(requests.isEmpty() && downloads.isEmpty() && started.isEmpty())
+    check(click(pkg,update,Snapshot(update),true)=="")
+    check(requests.isEmpty() && downloads.isEmpty() && notice=="app_catalog_changed")
+    check(click(other,current,Snapshot(current))=="" && started==listOf("open"))
+    check(click(pkg,missing,Snapshot(missing))=="" && requests==listOf(pkg))
+ }
+ println("PASS: catalog actions retain their displayed intent across refresh and a second package change")
+ for (evict in listOf(false,true)) {
+    val ctx=Context(File(args[0]))
+    val saved=Bundle()
+    val stage=OfficialEmulatorApk.createAttempt(ctx).apply { writeText("test") }
+    PermissionTest(ctx).apply { installingPackage=pkg;stagedApk=stage;save(saved) }
+    if(evict) OfficialEmulatorApk.discard(ctx,stage)
+    PermissionTest(ctx).apply {
+        restore(saved)
+        check(installingPackage==pkg && (stagedApk==null)==evict)
+        activity.packageManager.allowed=true
+        catalogClick(other)
+        check(notice=="app_install_confirm" && requests.isEmpty() && downloads.isEmpty())
+        onResult(Activity.RESULT_CANCELED)
+        check(notice=="" && !stage.exists() && installingPackage==null && returnFocusPackage==pkg)
+        check(revision==1)
+        catalogClick(other)
+        onResult(Activity.RESULT_OK)
+        check(downloads==listOf(other) && revision==1 && notice=="")
+    }
+ }
+ for (conflict in listOf(false,true)) PermissionTest(Context(File(args[0]))).apply {
+    installingPackage=pkg
+    if(conflict)activity.packageManager.installed=PackageInfo(pkg)
+    onResult(Activity.RESULT_OK)
+    check(notice==if(conflict)"vlc_install_conflict" else "vlc_install_failed")
+ }
+ println("PASS: lost staging retains Android result ownership, false success and mismatched signer rejected")
  for (granted in listOf(false, true)) PermissionTest(Context(File(args[0]))).apply {
     catalogClick(pkg)
     check(permissionPackage == pkg)
@@ -423,6 +510,64 @@ fun main(args:Array<String>)=runBlocking {
  OfficialEmulatorApk.discard(activity,second)
  check(!second.exists() && unrelated.exists())
  println("PASS: exact pinned player/stable upstream descriptors, URL/tag/size/digest/signer constraints, installed status, scoped staging/restore/stale cleanup and cancellation")
+
+ // Offline rehearsal only. Swap only the release descriptor in this disposable test JVM.
+ // Keep the production certificate, package, GitHub repository, URL and byte policies.
+ if(args.size>1) {
+    val path=File(args[1])
+    val next=pin.copy(tag=args[2],versionCode=args[3].toLong(),bytes=path.length(),sha256=args[4])
+    check(path.name==pin.name && next.versionCode>pin.versionCode)
+    val cert=java.util.zip.ZipFile(path).use { zip ->
+        val entry=zip.entries().asSequence().single{ it.name.startsWith("META-INF/") && it.name.endsWith(".RSA") }
+        zip.getInputStream(entry).use {
+            java.security.cert.CertificateFactory.getInstance("X.509").generateCertificates(it).single().encoded
+        }
+    }
+    val signed=SigningInfo(arrayOf(Signature(cert)))
+    val old=PackageInfo(pkg,pin.versionCode,signed)
+    val newer=PackageInfo(pkg,next.versionCode,signed)
+    val manager=activity.packageManager
+    manager.installed=old
+    check(OfficialEmulatorApk.installStatus(activity,pkg)==current)
+    val sources=OfficialApkPolicy.sources as MutableMap<String,OfficialApkPolicy.Source>
+    val original=sources.getValue(pkg)
+    sources[pkg]=original.copy(pin=next)
+    check(OfficialApkPolicy.releaseUrl(pkg).endsWith("/tags/"+next.tag))
+    check(OfficialEmulatorApk.installStatus(activity,pkg)==update)
+    val proposed=release(asset(tag=next.tag,size=next.bytes,hash=next.sha256),tag=next.tag).toByteArray()
+    val bytes=path.readBytes()
+    manager.archive=newer
+    val test=PermissionTest(activity)
+    manager.allowed=true
+    test.download(pkg)
+    check(test.downloads.isEmpty()) // An old install action cannot become an update.
+    test.download(pkg,update)
+    check(test.downloads==listOf(pkg))
+    val target=OfficialEmulatorApk.createAttempt(activity)
+    replies.addAll(listOf(Reply(body=proposed),Reply(body=bytes)))
+    check(OfficialEmulatorApk.download(activity,pkg,target,update)==target)
+    check(replies.isEmpty() && java.nio.file.Files.mismatch(path.toPath(),target.toPath()) == -1L)
+    test.installingPackage=pkg
+    test.stagedApk=target
+    manager.installed=newer
+    test.onResult(Activity.RESULT_OK)
+    check(test.notice=="vlc_install_installed" && !target.exists())
+    for(version in listOf(next.versionCode,next.versionCode+1)) {
+        manager.installed=PackageInfo(pkg,version,signed)
+        check(OfficialEmulatorApk.installStatus(activity,pkg)==current)
+        check(runCatching { OfficialEmulatorApk.checkRequest(activity,pkg,update) }.exceptionOrNull() is EmulatorApkChanged)
+    }
+    manager.installed=old
+    bytes[bytes.lastIndex]=(bytes.last().toInt() xor 1).toByte()
+    val bad=OfficialEmulatorApk.createAttempt(activity)
+    replies.addAll(listOf(Reply(body=proposed),Reply(body=bytes)))
+    check(runCatching { OfficialEmulatorApk.download(activity,pkg,bad,update) }.isFailure)
+    check(!bad.exists() && replies.isEmpty())
+    sources[pkg]=original
+    manager.installed=newer
+    check(OfficialEmulatorApk.installStatus(activity,pkg)==current)
+    println("PASS: signed VLC ${pin.versionCode} -> ${next.versionCode}, offline transport, exact staged bytes, corrupt file rejected, no downgrade")
+ }
 }
 '''
 
@@ -446,7 +591,7 @@ with tempfile.TemporaryDirectory(prefix="gostex-official-apk-") as td:
         raise SystemExit(result.stderr)
     cache = folder / "cache"
     cache.mkdir()
-    result = subprocess.run([str(JAVA), "-cp", f"{folder / 'classes'}:{cp}", "tv.orbit.shield.ChecksKt", str(cache)], capture_output=True, text=True)
+    result = subprocess.run([str(JAVA), "-cp", f"{folder / 'classes'}:{cp}", "tv.orbit.shield.ChecksKt", str(cache), *candidate], capture_output=True, text=True)
     print(result.stdout, end="")
     if result.returncode:
         raise SystemExit(result.stderr)

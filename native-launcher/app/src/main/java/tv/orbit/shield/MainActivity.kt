@@ -2664,8 +2664,10 @@ private fun settingsTitle(section: String): Int = when {
         }
     }
     LaunchedEffect(section) {
-        // The catalog owns the exact package focus when Android's installer returns.
-        val restoringInstallerFocus = catalogSection && activity.emulatorInstall.returnFocusPackage != null
+        // Let the row that opened Android's installer restore focus without a competing request.
+        val pendingFocus = activity.emulatorInstall.returnFocusPackage
+        val restoringInstallerFocus = (catalogSection && pendingFocus != null) ||
+            (section == "services" && pendingFocus == OfficialEmulatorApk.VLC_PACKAGE)
         if (!restoringInstallerFocus) { withFrameNanos { }; initialFocus.requestFocus() }
     }
     LaunchedEffect(section, activity.portablePreviewFocusRevision) {

@@ -17,6 +17,16 @@ python3 native-launcher/checks/check_vlc_policy.py
 python3 native-launcher/checks/check_vlc_apk.py --aapt2 "$ANDROID_HOME/build-tools/36.0.0/aapt2" --apk "$APK"
 ```
 
+For the .8 candidate, set `KIT` to the directory containing the signed APK and its source archive. The first check verifies both files, the Android certificate, package and TV entry, the repository patches and their targets in the source archive. The second runs the launcher installer on the same APK with simulated GitHub responses and Android package information. It substitutes the candidate release descriptor only in the test JVM. The installed .3 fixture uses the certificate from the verified .8 package, checked against the launcher's existing pin.
+
+```sh
+BT="$ANDROID_HOME/build-tools/36.0.0"
+python3 native-launcher/checks/check_vlc_release.py --kit "$KIT" --aapt2 "$BT/aapt2" --apksigner "$BT/apksigner"
+python3 native-launcher/checks/check_official_apk_policy.py --vlc-kit "$KIT" --build-tools "$BT"
+```
+
+Keep the public installer on its working tag until the new release serves the exact APK and source archive. Verify the public assets before changing the launcher pin. Repeat the update through Android's installer with an older signed player installed.
+
 On Android TV, the playlist manager used to start a second player task even when a foreground VIEW already had the video surface. Closing the first task could stop the second. Since .4 the player keeps the active window for a matching VIEW URI. PiP, background playback and other media keep the existing routing.
 
 Version .5 keeps the first-play font preparation message visible during a long scan. For unfinished downloads, launcher rc.34 can request a single software decoder retry with `tv.gostex.extra.RECOVER_VIDEO`. The player remembers the original `tv.orbit.shield.growing-video` URI when the internal playback service replaces the launch intent. It only considers a retry after a gap in playback, when previously moving video has stopped decoding for several seconds while both audio and media time advance. A retry uses the same item, window and content grant near the last moving frame. Pausing, seeking and leaving the foreground reset the samples. Forcing software decoding at launch disables the retry.

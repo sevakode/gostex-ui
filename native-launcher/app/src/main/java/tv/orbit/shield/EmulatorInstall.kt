@@ -143,8 +143,9 @@ internal class EmulatorInstall(
         pendingUpdate = pendingPermissionPackage == OfficialEmulatorApk.VLC_PACKAGE && state.getBoolean("pendingEmulatorUpdate")
         permissionAbandoned = pendingPermissionPackage != null && state.getBoolean("pendingEmulatorPermissionAbandoned")
         val pkg = state.getString("pendingEmulatorPackage")?.takeIf(OfficialEmulatorApk::supports) ?: return
+        // Android still owns this result slot even if it reclaimed our cache in the meantime.
+        installingPackage = pkg
         stagedApk = OfficialEmulatorApk.restoreAttempt(activity, state.getString("pendingEmulatorApk"))
-        if (stagedApk != null) installingPackage = pkg
     }
 
     fun save(state: Bundle) {
@@ -193,7 +194,7 @@ internal class EmulatorInstall(
         if (visibleNotice == previous) updateNotice(value)
     }
 
-    fun download(pkg: String, expected: OfficialEmulatorApk.InstallStatus? = null) {
+    fun download(pkg: String, expected: OfficialEmulatorApk.InstallStatus = OfficialEmulatorApk.InstallStatus.MISSING) {
         if (!OfficialEmulatorApk.supports(pkg) || PortableMaintenance.running) return
         val isPlayer = pkg == "com.brouken.player"
         val isVlc = pkg == OfficialEmulatorApk.VLC_PACKAGE
@@ -210,7 +211,7 @@ internal class EmulatorInstall(
             return
         }
         val requested = OfficialEmulatorApk.installStatus(activity, pkg)
-        if (!OfficialEmulatorApk.mayInstall(pkg, requested) || (expected != null && requested != expected)) {
+        if (!OfficialEmulatorApk.mayInstall(pkg, requested) || requested != expected) {
             revision++
             showMessage(activity.getString(when {
                 isTermux -> R.string.pi_termux_unavailable
@@ -324,21 +325,29 @@ internal class EmulatorInstall(
 
     /** The system installer owns the staged file until it returns, including a Home detour. */
     private fun finishInstall(resultCode: Int) {
-        val pkg = installingPackage
+        val pkg = installingPackage ?: return
         OfficialEmulatorApk.discard(activity, stagedApk)
         stagedApk = null
         installingPackage = null
         revision++
-        if (pkg != null) returnFocusPackage = pkg
+        returnFocusPackage = pkg
         if (pkg == OfficialApkPolicy.TERMUX_PACKAGE) {
             val installed = OfficialEmulatorApk.installStatus(activity, pkg) == OfficialEmulatorApk.InstallStatus.CURRENT
             if (installed) TermuxFirstRun.begin(activity)
             showMessage(activity.getString(if (installed) R.string.pi_termux_installed else R.string.pi_termux_failed))
-        } else if (pkg == OfficialEmulatorApk.VLC_PACKAGE && OfficialEmulatorApk.installStatus(activity, pkg) == OfficialEmulatorApk.InstallStatus.CURRENT) {
-            showMessage(activity.getString(R.string.vlc_install_installed))
-        } else if (resultCode != Activity.RESULT_CANCELED && resultCode != Activity.RESULT_OK) {
-            showMessage(activity.getString(if (pkg == OfficialEmulatorApk.VLC_PACKAGE) R.string.vlc_install_failed else R.string.emulator_install_failed))
-        } else replaceMessage(activity.getString(R.string.app_install_confirm), "")
+            return
+        }
+        val status = OfficialEmulatorApk.installStatus(activity, pkg)
+        val vlc = pkg == OfficialEmulatorApk.VLC_PACKAGE
+        when {
+            status == OfficialEmulatorApk.InstallStatus.UNTRUSTED ->
+                showMessage(activity.getString(if (vlc) R.string.vlc_install_conflict else R.string.app_catalog_untrusted))
+            vlc && status == OfficialEmulatorApk.InstallStatus.CURRENT ->
+                showMessage(activity.getString(R.string.vlc_install_installed))
+            resultCode == Activity.RESULT_CANCELED || status == OfficialEmulatorApk.InstallStatus.CURRENT ->
+                replaceMessage(activity.getString(R.string.app_install_confirm), "")
+            else -> showMessage(activity.getString(if (vlc) R.string.vlc_install_failed else R.string.emulator_install_failed))
+        }
     }
 
     /** Only the Android result can release this slot and continue the original request. */

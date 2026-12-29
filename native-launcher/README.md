@@ -47,6 +47,8 @@ When **Choose player** lists **Update VLC · GOSTEX**, you can still select the 
 
 **Local preview rc.45** — If a torrent video finishes downloading while you choose a player or install VLC, continue from the same window. GOSTEX keeps the original file open for up to 30 minutes while you choose the player and decide where to resume. If that time runs out, select the video again in **Downloads**.
 
+**Local preview rc.46** — In **App catalog**, the main VLC row opens an installed player. To update it, choose the separate **Update VLC · GOSTEX** row. If the app was installed or removed while the catalog was open, check the refreshed row and press OK again. Cancelling the Android update leaves the installed player available.
+
 **Local preview rc.44** — Select a title from Home or Media. If its only source is a TorrServer entry with saved videos, the launcher checks the server's cached list. When available, the list includes episodes you have yet to download. If the list is missing, GOSTEX offers saved videos for that title, torrent and server type. Confirm the episode even if there is only one. Press Back to see the source and its options.
 
 GOSTEX keeps the episode order during playback. If the server goes away, the player can still advance to a saved episode. With only local records it advances automatically only when file numbers and episode numbers are consecutive within one season. The automatic playback setting still applies.

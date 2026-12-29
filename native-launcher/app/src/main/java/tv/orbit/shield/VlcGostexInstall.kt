@@ -58,10 +58,15 @@ private val vlcReleaseTag = Regex("""vlc-gostex-(\d+\.\d+\.\d+)-(\d+)""")
     val permission = installer.permissionPackage == pkg
     val returnFocus = installer.returnFocusPackage == pkg
     LaunchedEffect(returnFocus, revision, resultRevision) {
-        if (returnFocus) {
+        if (returnFocus) repeat(3) {
             withFrameNanos { }
-            val focused = owner.lifecycle.withResumed { runCatching { focus.requestFocus() }.getOrDefault(false) }
-            if (focused) installer.clearReturnFocus(pkg)
+            val focused = owner.lifecycle.withResumed {
+                installer.returnFocusPackage == pkg && runCatching { focus.requestFocus() }.getOrDefault(false)
+            }
+            if (focused) {
+                installer.clearReturnFocus(pkg)
+                return@LaunchedEffect
+            }
         }
     }
     val title = when {
@@ -79,12 +84,25 @@ private val vlcReleaseTag = Regex("""vlc-gostex-(\d+\.\d+\.\d+)-(\d+)""")
             permission -> installer.abandonPermission(pkg)
             status == OfficialEmulatorApk.InstallStatus.UNTRUSTED -> { activity.notice = activity.getString(R.string.vlc_install_conflict) }
             status == OfficialEmulatorApk.InstallStatus.CURRENT -> {
-                val intent = activity.packageManager.getLeanbackLaunchIntentForPackage(pkg)
-                    ?: activity.packageManager.getLaunchIntentForPackage(pkg)
-                if (intent == null || runCatching { activity.startActivity(intent) }.isFailure)
-                    activity.notice = activity.getString(R.string.vlc_install_failed)
+                val intent = runCatching {
+                    activity.packageManager.getLeanbackLaunchIntentForPackage(pkg)
+                        ?: activity.packageManager.getLaunchIntentForPackage(pkg)
+                }.getOrNull()
+                val current = OfficialEmulatorApk.installStatus(activity, pkg)
+                val error = when {
+                    current == OfficialEmulatorApk.InstallStatus.UNTRUSTED -> R.string.vlc_install_conflict
+                    current != status -> R.string.app_catalog_changed
+                    intent == null || intent.component?.packageName != pkg ||
+                        (intent.`package` != null && intent.`package` != pkg) -> R.string.vlc_install_failed
+                    runCatching { activity.startActivity(intent) }.isFailure -> R.string.vlc_install_failed
+                    else -> null
+                }
+                if (error != null) {
+                    revision++
+                    activity.notice = activity.getString(error)
+                }
             }
-            else -> installer.download(pkg)
+            else -> installer.download(pkg, status)
         }
     }
 }

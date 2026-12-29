@@ -85,14 +85,14 @@ internal fun InstallableAppCatalogSettings(
         owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
         view.isAttachedToWindow && view.hasWindowFocus()
 
-    fun act(entry: InstallableApp, updateOnly: Boolean = false) {
+    fun act(entry: InstallableApp, displayed: OfficialEmulatorApk.InstallStatus?, updateOnly: Boolean = false) {
         if (!canAct()) return
         val pkg = entry.packageName
         when {
             installer.downloadingPackage == pkg -> installer.cancelDownload(pkg)
-            installer.installingPackage == pkg -> { error = activity.getString(R.string.app_install_confirm) }
+            installer.installingPackage == pkg -> Unit // The row already follows the Android result.
             installer.permissionPackage == pkg -> { error = ""; installer.abandonPermission(pkg) }
-            checkingPackage != null -> Unit
+            checkingPackage != null || displayed == null -> Unit
             else -> {
                 checkingPackage = pkg
                 error = ""
@@ -103,9 +103,11 @@ internal fun InstallableAppCatalogSettings(
                         if (canAct()) when {
                             current.status == OfficialEmulatorApk.InstallStatus.UNTRUSTED ->
                                 error = activity.getString(R.string.app_catalog_untrusted)
-                            updateOnly && current.status == OfficialEmulatorApk.InstallStatus.UPDATE_AVAILABLE -> installer.download(pkg)
+                            current.status != displayed -> error = activity.getString(R.string.app_catalog_changed)
+                            updateOnly && current.status == OfficialEmulatorApk.InstallStatus.UPDATE_AVAILABLE ->
+                                installer.download(pkg, displayed)
                             updateOnly -> error = activity.getString(R.string.app_catalog_changed)
-                            current.status == OfficialEmulatorApk.InstallStatus.MISSING -> installer.download(pkg)
+                            current.status == OfficialEmulatorApk.InstallStatus.MISSING -> installer.download(pkg, displayed)
                             else -> {
                                 if (current.launch == null || runCatching { activity.startActivity(current.launch) }.isFailure)
                                     error = activity.getString(R.string.app_catalog_open_failed, activity.getString(entry.titleRes))
@@ -164,7 +166,7 @@ internal fun InstallableAppCatalogSettings(
         SettingRow(tr(entry.titleRes), description,
             modifier = Modifier.focusRequester(focus).onFocusChanged { focused = it.hasFocus }
                 .alpha(if (missing && !focused && !downloading && !permission) .65f else 1f),
-            onClick = { act(entry) })
+            onClick = { act(entry, snapshot?.status) })
         if (snapshot?.status == OfficialEmulatorApk.InstallStatus.UPDATE_AVAILABLE &&
             !downloading && !installing && !permission) {
             SettingRow(activity.getString(R.string.app_catalog_update_action, activity.getString(entry.titleRes)),
@@ -172,7 +174,7 @@ internal fun InstallableAppCatalogSettings(
                 onClick = {
                     // This row disappears during the download; keep Cancel within reach.
                     runCatching { focus.requestFocus() }
-                    act(entry, updateOnly = true)
+                    act(entry, snapshot.status, updateOnly = true)
                 })
         }
     } }

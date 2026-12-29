@@ -20,6 +20,7 @@ import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.coroutines.coroutineContext
 
 internal class EmulatorApkIncompatible : Exception()
+internal class EmulatorApkChanged : Exception()
 
 /** One on-demand transfer path for stable upstream APKs and the independently pinned GOSTEX player. */
 internal object OfficialEmulatorApk {
@@ -144,22 +145,24 @@ internal object OfficialEmulatorApk {
         return OfficialApkPolicy.artifact(pkg, json)
     }
 
-    fun mayInstall(context: Context, pkg: String): Boolean = when {
-        !supports(pkg) -> false
-        pkg == OfficialApkPolicy.TERMUX_PACKAGE -> installStatus(context, pkg) == InstallStatus.MISSING
-        OfficialApkPolicy.pinFor(pkg) != null -> installStatus(context, pkg) != InstallStatus.UNTRUSTED
-        else -> true
+    fun mayInstall(pkg: String, status: InstallStatus): Boolean = supports(pkg) &&
+        (status == InstallStatus.MISSING || (pkg == VLC_PACKAGE && status == InstallStatus.UPDATE_AVAILABLE))
+
+    /** An install and an update are distinct user choices, even when they use the same APK. */
+    fun checkRequest(context: Context, pkg: String, expected: InstallStatus) {
+        if (!mayInstall(pkg, expected) || installStatus(context, pkg) != expected) throw EmulatorApkChanged()
     }
 
     @Suppress("DEPRECATION")
     suspend fun download(
         context: Context, pkg: String, target: File = createAttempt(context),
+        expected: InstallStatus = InstallStatus.MISSING,
         onProgress: ((Long, Long) -> Unit)? = null,
     ): File {
         require(owned(context, target) && target.absolutePath in attempts && target.isFile && target.length() == 0L)
         try {
             coroutineContext.ensureActive()
-            require(mayInstall(context, pkg))
+            checkRequest(context, pkg, expected)
             val pinned = OfficialApkPolicy.pinFor(pkg)
             val direct = pkg == OfficialApkPolicy.TERMUX_PACKAGE
             val asset = if (direct) OfficialApkPolicy.termuxApk else githubArtifact(pkg)
@@ -183,7 +186,6 @@ internal object OfficialEmulatorApk {
                 require(info.packageName == pkg)
                 pinned?.let { pin ->
                     require(info.longVersionCode == pin.versionCode && OfficialApkPolicy.trustedSigners(pin, signers(info)))
-                    require(mayInstall(context, pkg))
                 }
                 if ((info.applicationInfo?.minSdkVersion ?: Int.MAX_VALUE) > Build.VERSION.SDK_INT) throw EmulatorApkIncompatible()
                 val abis = ZipFile(target).use { zip ->
@@ -192,6 +194,7 @@ internal object OfficialEmulatorApk {
                 }
                 if (abis.isNotEmpty() && Build.SUPPORTED_ABIS.none { it in abis }) throw EmulatorApkIncompatible()
                 scope.ensureActive()
+                checkRequest(context, pkg, expected)
                 target
             }
         } catch (error: Throwable) { runCatching { discard(context, target) }; throw error }

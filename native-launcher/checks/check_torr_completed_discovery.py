@@ -13,16 +13,23 @@ for rows in (partial_rows, saved_rows):
 order = library[library.index("private suspend fun savedEpisodeOrder("):library.index("private fun prepareTorrent(")]
 assert "TorrServerCatalog.status(" in order and "timeoutMs = 1000" in order
 assert "loadTorrentEntry(" not in order and "loadFiles(" not in order
-assert "TorrPrefetch.savedSequence(" in order and "ifEmpty { listOf(clicked) }" in order
+assert order.index("TorrDownloadStartup.prepare(") < order.index("TorrPrefetch.savedVideos(") < order.index("TorrServerCatalog.status(")
+assert "required.all { sizes[it.index] == it.total }" in order
+assert "sources.singleOrNull()?.let { play(it, quickLaunch = true) }" in library
+assert "quickLaunch && source.fileIndex == null && source.filenameHint.isNullOrBlank()" in library
 prepare = library[library.index("private fun prepareTorrent("):library.index("private fun showTorrentGrowing(")]
 assert "previousOrder = order" in prepare and "exactJobId = targetJob" in prepare
-assert "seriesId != null && order.savedIds.isEmpty()" in prepare
+assert "seriesId != null && order.savedRows.isEmpty()" in prepare
+assert "videos.size == 1 && order.savedRows.isEmpty()" in prepare
+assert "val row = order.savedRows.getOrNull(index)" in prepare and "val requestedJobId = row?.id ?: exactJobId" in prepare
+assert "exactJobId == null && order.savedRows.isEmpty()" in prepare
 handoff = prepare[prepare.index("fun launchPlayer(localUri:"):prepare.index("startMovieIntent(intent, identified")]
 assert "localUri == null && movieId != null" in handoff
 assert handoff.index("TorrPrefetch.activeBeforeStream(") < handoff.index("showTorrentGrowing(active, ::launchPlayer)")
-exact = prepare[prepare.index("if (exactJobId != null) {"):prepare.index("val existingExternal")]
+exact = prepare[prepare.index("if (requestedJobId != null) {"):prepare.index("val existingExternal")]
 assert "TorrPrefetch.exactPlaybackJob" in exact and "TorrPrefetch.start(" not in exact
-assert prepare.index("exactJobId != null -> error") < prepare.index("backend == TorrBackend.BUNDLED -> {")
+assert "current.document == row.document" in exact and 'current.state == "done"' in exact
+assert prepare.index("requestedJobId != null -> error") < prepare.index("backend == TorrBackend.BUNDLED -> {")
 selection = prepare[prepare.index("val existingExternal"):prepare.index("else -> showTorrentBuffer(")]
 assert selection.index("TorrPrefetch.existingExternalPlaybackJob(") < selection.index("val savedEpisode = job?.takeIf")
 assert selection.index("TorrPrefetch.savedStatus(") < selection.index("integrity == SavedVideoIntegrity.Result.VALID") < selection.index("launchPlayer(Uri.parse(savedEpisode.document))")
@@ -498,19 +505,29 @@ fun main()=runBlocking {
  val firstSaved=paused.copy(id="one",index=7,finalName="Title.S01E01.mp4",state="done",
   error="",prefetchMovieId="movie",backend=TorrBackend.EXTERNAL,hash=hash,total=100,offset=100)
  val secondSaved=firstSaved.copy(id="two",index=8,finalName="Title.S01E02.mp4")
- fun saved(id:String="one",index:Int=7)=TorrPrefetch.savedSequence("movie",hash.uppercase(),TorrBackend.EXTERNAL,index,id)
+ fun saved()=TorrPrefetch.savedVideos("movie",hash.uppercase(),TorrBackend.EXTERNAL)
+ store(firstSaved)
+ check(saved()==listOf(firstSaved) && !TorrPrefetch.consecutiveSavedVideos(saved()))
  store(secondSaved,firstSaved)
- check(saved()==listOf(firstSaved,secondSaved) && saved("two",8)==saved())
- check(saved("absent").isEmpty() && saved("one",8).isEmpty())
- for (other in listOf(secondSaved.copy(index=9),secondSaved.copy(state="paused"),secondSaved.copy(error="video_invalid"),
+ check(saved()==listOf(firstSaved,secondSaved) && TorrPrefetch.consecutiveSavedVideos(saved()))
+ check(TorrPrefetch.exactPlaybackJob(ctx,"movie",hash,7,TorrBackend.EXTERNAL,"absent")==null)
+ check(TorrPrefetch.exactPlaybackJob(ctx,"movie",hash,8,TorrBackend.EXTERNAL,"one")==null)
+ for (other in listOf(secondSaved.copy(state="paused"),secondSaved.copy(error="video_invalid"),
    secondSaved.copy(prefetchMovieId="other"),secondSaved.copy(backend=TorrBackend.BUNDLED),
-   secondSaved.copy(hash="f".repeat(40)),
-   secondSaved.copy(finalName="Title.S01E03.mp4"),secondSaved.copy(finalName="Title.S02E02.mp4"))) {
+   secondSaved.copy(hash="f".repeat(40)),secondSaved.copy(total=0),secondSaved.copy(finalName="readme.txt"))) {
   store(firstSaved,other)
-  check(saved().isEmpty())
+  check(saved()==listOf(firstSaved))
+ }
+ for (other in listOf(secondSaved.copy(index=9),secondSaved.copy(finalName="Title.S01E03.mp4"),
+   secondSaved.copy(finalName="Title.S02E01.mp4"),secondSaved.copy(finalName="Title.S02E02.mp4"))) {
+  store(firstSaved,other)
+  check(saved()==listOf(firstSaved,other) && !TorrPrefetch.consecutiveSavedVideos(saved()))
  }
  store(firstSaved,secondSaved,secondSaved.copy(id="duplicate"))
+ check(!TorrPrefetch.consecutiveSavedVideos(saved()))
+ PortableMaintenance.running=true
  check(saved().isEmpty())
+ PortableMaintenance.running=false
  println("PASS: exact offline series order, matching episode and job, no mixed, duplicate or missing records")
  store(running)
  check(selected()==running)

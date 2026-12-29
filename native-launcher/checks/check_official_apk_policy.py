@@ -25,11 +25,16 @@ def section(start, end):
 # Execute the catalog branch, request gate and result handler. Stop at the Android
 # intent and download boundaries so the fixture cannot launch an app or fetch an APK.
 permission_result = section("private val permissionLauncher", "private val apkLauncher").split(") {", 1)[1]
+handoff = section("lifecycle.withResumed {", "apkLauncher.launch(install)")
+assert handoff.index("OfficialEmulatorApk.checkRequest(activity, pkg, requested)") < handoff.index("stagedApk = file")
+assert 'state.putBoolean("pendingEmulatorUpdate", pendingUpdate)' in installer
+assert 'state.getBoolean("pendingEmulatorUpdate")' in installer
 permission = r'''
 private object PortableMaintenance { const val running = false }
 private fun Context.getString(id: String) = id
 private class PermissionTest(val activity: Context) {
     private var pendingPermissionPackage: String? = null
+    private var pendingUpdate = false
     private var permissionAbandoned = false
     private val downloadJob: Job? = null
     private val installingPackage: String? = null
@@ -51,7 +56,7 @@ private class PermissionTest(val activity: Context) {
 ''' + permission_result + section("val permissionPackage:", "var returnFocusPackage") + section(
     "fun abandonPermission(", "private fun showMessage") + section(
     "private fun finishPermission(", "\n    }\n") + "\n    }\n" + section(
-    "fun download(pkg: String)", "val intent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES") + r'''
+    "fun download(pkg: String,", "val intent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES") + r'''
             requests += pkg
             return
         }
@@ -188,6 +193,17 @@ fun main(args:Array<String>)=runBlocking {
     check(downloads == listOf(other) && permissionPackage == null)
  }
  println("PASS: catalog cancellation reserves the VLC result slot across a late grant or denial and explicit retry")
+ PermissionTest(Context(File(args[0]))).apply {
+    catalogClick(other)
+    check(permissionPackage == other)
+    activity.packageManager.installed = PackageInfo(other)
+    activity.packageManager.allowed = true
+    result()
+    check(permissionPackage == null && downloads.isEmpty())
+    activity.packageManager.installed = null
+    catalogClick(other)
+    check(downloads == listOf(other))
+ }
  val pin=OfficialApkPolicy.sources.getValue(pkg).pin!!
  check(pkg=="tv.gostex.vlc" && pin.tag=="vlc-gostex-3.7.2-3" && pin.name=="VLC-GOSTEX-3.7.2-android.apk")
  check(pin.bytes==122063874L && pin.versionCode==13070220L)
@@ -240,6 +256,13 @@ fun main(args:Array<String>)=runBlocking {
  check(OfficialApkPolicy.installedState(pkg,pin.versionCode,listOf(pin.certificateSha256))==OfficialApkPolicy.InstalledState.CURRENT)
  check(OfficialApkPolicy.installedState(pkg,pin.versionCode+1,listOf(pin.certificateSha256))==OfficialApkPolicy.InstalledState.CURRENT)
  check(OfficialApkPolicy.installedState(pkg,13070210L,listOf(pin.certificateSha256))==OfficialApkPolicy.InstalledState.UPDATE_AVAILABLE)
+ for (version in listOf(13070210L, pin.versionCode, 13070270L)) {
+    val status=OfficialApkPolicy.installedState(pkg,version,listOf(pin.certificateSha256))
+    check(OfficialEmulatorApk.mayInstall(pkg,OfficialEmulatorApk.InstallStatus.valueOf(status.name))==(version==13070210L))
+ }
+ for (app in latest.keys + OfficialApkPolicy.TERMUX_PACKAGE)
+    check(!OfficialEmulatorApk.mayInstall(app,OfficialEmulatorApk.InstallStatus.UPDATE_AVAILABLE))
+ println("PASS: late grant never reinstalls an existing app, only an older trusted VLC can be updated")
  for(signers in listOf(emptyList(),listOf("b".repeat(64)),listOf(pin.certificateSha256,pin.certificateSha256)))
   check(OfficialApkPolicy.installedState(pkg,pin.versionCode,signers)==OfficialApkPolicy.InstalledState.UNTRUSTED)
  check(OfficialApkPolicy.installedState(pkg,-1,listOf(pin.certificateSha256))==OfficialApkPolicy.InstalledState.UNTRUSTED)
@@ -255,17 +278,18 @@ fun main(args:Array<String>)=runBlocking {
  check(pinned.tag=="0.118.3" && pinned.versionCode==1002L)
  check(pinned.certificateSha256=="228fb2cfe90831c1499ec3ccaf61e96e8e1ce70766b9474672ce427334d41c42")
  check(!OfficialApkPolicy.allowedUrl(fdroid.url)) // no new GitHub redirect target
- check(OfficialEmulatorApk.mayInstall(activity,termux))
+ fun canInstall(name:String)=OfficialEmulatorApk.mayInstall(name,OfficialEmulatorApk.installStatus(activity,name))
+ check(canInstall(termux))
  for (version in listOf(1000L,1002L,1022L)) {
   check(OfficialApkPolicy.installedState(termux,version,listOf(pinned.certificateSha256))==OfficialApkPolicy.InstalledState.CURRENT)
   activity.packageManager.installed=PackageInfo(termux,version,SigningInfo(arrayOf(Signature(byteArrayOf(1,2,3)))))
-  check(!OfficialEmulatorApk.mayInstall(activity,termux))
+  check(!canInstall(termux))
   val stage=OfficialEmulatorApk.createAttempt(activity)
   check(runCatching { OfficialEmulatorApk.download(activity,termux,stage) }.isFailure && !stage.exists())
  }
  activity.packageManager.installed=null
  activity.packageManager.inaccessible=true
- check(!OfficialEmulatorApk.mayInstall(activity,termux))
+ check(!canInstall(termux))
  activity.packageManager.inaccessible=false
  println("PASS: Pi setup offers the pinned F-Droid APK only when Termux is absent")
  check(OfficialEmulatorApk.installStatus(activity,pkg)==OfficialEmulatorApk.InstallStatus.MISSING)
@@ -383,6 +407,19 @@ fun main(args:Array<String>)=runBlocking {
  OfficialEmulatorApk.discard(activity,fresh)
  check(!fresh.exists() && second.exists())
  println("PASS: redirected APK cancellation, retry and synchronous progress after each write")
+ val superseded=OfficialEmulatorApk.createAttempt(activity)
+ replies.addAll(listOf(Reply(body=metadata),Reply(body=apk)))
+ val failure=runCatching {
+   OfficialEmulatorApk.download(activity,player,superseded) { written,total ->
+     if(written==total) activity.packageManager.installed=PackageInfo(player,2)
+   }
+ }.exceptionOrNull()
+ check(failure is EmulatorApkChanged && replies.isEmpty() && !superseded.exists() && second.exists())
+ check(runCatching { OfficialEmulatorApk.checkRequest(activity,player,OfficialEmulatorApk.InstallStatus.MISSING) }
+    .exceptionOrNull() is EmulatorApkChanged)
+ check(runCatching { OfficialEmulatorApk.checkRequest(activity,pkg,OfficialEmulatorApk.InstallStatus.UPDATE_AVAILABLE) }
+    .exceptionOrNull() is EmulatorApkChanged)
+ println("PASS: external install during download drops staging, last check blocks a stale install or removed update target")
  OfficialEmulatorApk.discard(activity,second)
  check(!second.exists() && unrelated.exists())
  println("PASS: exact pinned player/stable upstream descriptors, URL/tag/size/digest/signer constraints, installed status, scoped staging/restore/stale cleanup and cancellation")

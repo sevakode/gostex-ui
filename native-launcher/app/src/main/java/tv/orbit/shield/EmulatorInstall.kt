@@ -108,6 +108,7 @@ internal class EmulatorInstall(
     private var downloadJob: Job? = null
     private var downloadNotice = ""
     private var pendingPermissionPackage by mutableStateOf<String?>(null)
+    private var pendingUpdate = false
     private var permissionAbandoned by mutableStateOf(false)
     var downloadingPackage by mutableStateOf<String?>(null)
         private set
@@ -139,6 +140,7 @@ internal class EmulatorInstall(
     fun restore(state: Bundle?) {
         if (state == null) return
         pendingPermissionPackage = state.getString("pendingEmulatorPermission")?.takeIf(OfficialEmulatorApk::supports)
+        pendingUpdate = pendingPermissionPackage == OfficialEmulatorApk.VLC_PACKAGE && state.getBoolean("pendingEmulatorUpdate")
         permissionAbandoned = pendingPermissionPackage != null && state.getBoolean("pendingEmulatorPermissionAbandoned")
         val pkg = state.getString("pendingEmulatorPackage")?.takeIf(OfficialEmulatorApk::supports) ?: return
         stagedApk = OfficialEmulatorApk.restoreAttempt(activity, state.getString("pendingEmulatorApk"))
@@ -147,6 +149,7 @@ internal class EmulatorInstall(
 
     fun save(state: Bundle) {
         state.putString("pendingEmulatorPermission", pendingPermissionPackage)
+        state.putBoolean("pendingEmulatorUpdate", pendingUpdate)
         state.putBoolean("pendingEmulatorPermissionAbandoned", permissionAbandoned)
         state.putString("pendingEmulatorPackage", installingPackage)
         state.putString("pendingEmulatorApk", stagedApk?.name)
@@ -190,7 +193,7 @@ internal class EmulatorInstall(
         if (visibleNotice == previous) updateNotice(value)
     }
 
-    fun download(pkg: String) {
+    fun download(pkg: String, expected: OfficialEmulatorApk.InstallStatus? = null) {
         if (!OfficialEmulatorApk.supports(pkg) || PortableMaintenance.running) return
         val isPlayer = pkg == "com.brouken.player"
         val isVlc = pkg == OfficialEmulatorApk.VLC_PACKAGE
@@ -206,19 +209,23 @@ internal class EmulatorInstall(
             showMessage(activity.getString(if (waitingForAndroid) R.string.app_install_confirm else R.string.app_install_busy))
             return
         }
-        if (isTermux && !OfficialEmulatorApk.mayInstall(activity, pkg)) {
-            showMessage(activity.getString(R.string.pi_termux_unavailable))
+        val requested = OfficialEmulatorApk.installStatus(activity, pkg)
+        if (!OfficialEmulatorApk.mayInstall(pkg, requested) || (expected != null && requested != expected)) {
+            revision++
+            showMessage(activity.getString(when {
+                isTermux -> R.string.pi_termux_unavailable
+                isVlc && requested == OfficialEmulatorApk.InstallStatus.CURRENT -> R.string.vlc_install_installed
+                isVlc && requested == OfficialEmulatorApk.InstallStatus.UNTRUSTED -> R.string.vlc_install_conflict
+                requested == OfficialEmulatorApk.InstallStatus.UNTRUSTED -> R.string.app_catalog_untrusted
+                else -> R.string.app_catalog_changed
+            }))
             return
-        }
-        if (isVlc) when (OfficialEmulatorApk.installStatus(activity, pkg)) {
-            OfficialEmulatorApk.InstallStatus.CURRENT -> { showMessage(activity.getString(R.string.vlc_install_installed)); return }
-            OfficialEmulatorApk.InstallStatus.UNTRUSTED -> { showMessage(activity.getString(R.string.vlc_install_conflict)); return }
-            else -> Unit
         }
         returnFocusPackage = null
         if (!activity.packageManager.canRequestPackageInstalls()) {
             showMessage(activity.getString(R.string.emulator_install_permission))
             pendingPermissionPackage = pkg
+            pendingUpdate = requested == OfficialEmulatorApk.InstallStatus.UPDATE_AVAILABLE
             val intent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${activity.packageName}"))
             runCatching { permissionLauncher.launch(intent) }.onFailure {
                 pendingPermissionPackage = null
@@ -258,7 +265,7 @@ internal class EmulatorInstall(
                 val file = withContext(Dispatchers.IO) {
                     val target = OfficialEmulatorApk.createAttempt(activity)
                     attempt = target
-                    OfficialEmulatorApk.download(activity, pkg, target, progressCallback)
+                    OfficialEmulatorApk.download(activity, pkg, target, requested, progressCallback)
                 }
                 coroutineContext.ensureActive()
                 val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.torrserve-installer", file)
@@ -267,7 +274,7 @@ internal class EmulatorInstall(
                 lifecycle.withResumed {
                     if (downloadJob !== owner) return@withResumed
                     check(!activity.isFinishing && !activity.isDestroyed && !PortableMaintenance.running)
-                    if (isTermux) check(OfficialEmulatorApk.mayInstall(activity, pkg))
+                    OfficialEmulatorApk.checkRequest(activity, pkg, requested)
                     stagedApk = file
                     installingPackage = pkg
                     lifecycle.removeObserver(observer)
@@ -281,6 +288,11 @@ internal class EmulatorInstall(
             } catch (e: CancellationException) {
                 if (downloadJob === owner) replaceMessage(progress, "")
                 throw e
+            } catch (_: EmulatorApkChanged) {
+                coroutineContext.ensureActive()
+                revision++
+                returnFocusPackage = pkg
+                showMessage(activity.getString(R.string.app_catalog_changed))
             } catch (_: EmulatorApkIncompatible) {
                 coroutineContext.ensureActive()
                 showMessage(activity.getString(when {
@@ -335,7 +347,9 @@ internal class EmulatorInstall(
         pendingPermissionPackage = null
         revision++
         returnFocusPackage = pkg
-        if (activity.packageManager.canRequestPackageInstalls() && !PortableMaintenance.running) download(pkg)
+        if (activity.packageManager.canRequestPackageInstalls() && !PortableMaintenance.running) {
+            download(pkg, if (pendingUpdate) OfficialEmulatorApk.InstallStatus.UPDATE_AVAILABLE else OfficialEmulatorApk.InstallStatus.MISSING)
+        }
         else showMessage("")
     }
 }

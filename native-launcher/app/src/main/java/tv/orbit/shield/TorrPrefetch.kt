@@ -166,19 +166,20 @@ internal object TorrPrefetch {
         }
     }
 
-    /** Offline fallback for an explicit saved row. Never interpolate missing IDs or episodes. */
-    fun savedSequence(movieId: String, hash: String, backend: TorrBackend, fileId: Int, jobId: String): List<TorrDownloadJob> {
+    /** Only the card's current source can supply a quick-play menu. Recheck each document at playback. */
+    fun savedVideos(movieId: String, hash: String, backend: TorrBackend): List<TorrDownloadJob> {
         if (movieId.isBlank() || !infoHash.matches(hash) || PortableMaintenance.running) return emptyList()
-        val saved = TorrDownloadStore.jobs.value.filter {
+        return TorrDownloadStore.jobs.value.filter {
             it.prefetchMovieId == movieId && it.backend == backend && it.http == null &&
                 it.hash.equals(hash, true) && it.state == "done" && it.total > 0 && it.index > 0 &&
                 it.error != "video_invalid" && TorrPlayback.isVideo(it.finalName)
         }.sortedBy { it.index }
-        if (saved.none { it.index == fileId && it.id == jobId } ||
-            saved.zipWithNext().any { (a, b) -> b.index != a.index + 1 } ||
-            !orderedEpisodeFiles(saved.map { it.finalName })) return emptyList()
-        return saved
     }
+
+    // A partial offline listing cannot establish the last episode of a season.
+    fun consecutiveSavedVideos(saved: List<TorrDownloadJob>): Boolean =
+        saved.zipWithNext().all { (a, b) -> b.index == a.index + 1 } &&
+            orderedEpisodeFiles(saved.map { it.finalName }, allowSeasonChange = false)
 
     /** Resolve the tapped row from the journal, even if the torrent catalog is unavailable. */
     fun exactPlaybackJob(

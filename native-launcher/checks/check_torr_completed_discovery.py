@@ -22,6 +22,14 @@ assert "required.all { sizes[it.index] == it.total }" in order
 assert "sources.singleOrNull()?.let { play(it, quickLaunch = true) }" in library
 assert "quickLaunch && source.fileIndex == null && source.filenameHint.isNullOrBlank()" in library
 prepare = library[library.index("private fun prepareTorrent("):library.index("private fun showTorrentGrowing(")]
+cancel = library[library.index("private fun cancelPendingTorrentPlayback("):library.index("private fun prepareTorrent(")]
+options = library[library.index("SettingRow(tr(R.string.movies_source_options)"):]
+assert options.index("cancelPendingTorrentPlayback()") < options.index("AlertDialog.Builder")
+begin = prepare[prepare.index("val generation = ++requestGeneration"):prepare.index("busy = true;")]
+assert "torrentPlaybackGeneration = generation" in begin
+assert prepare.index("if (generation != requestGeneration") < prepare.index("fun open(index: Int)")
+assert "fun stillSelected() = generation == requestGeneration" in prepare
+assert "if (!stillSelected()) return@launch" in prepare[prepare.index("val integrity = savedEpisode"):prepare.index("showTorrentGrowing(job,")]
 assert "previousOrder = order" in prepare and "exactJobId = targetJob" in prepare
 assert "seriesId != null && order.savedRows.isEmpty()" in prepare
 assert "videos.size == 1 && order.savedRows.isEmpty()" in prepare
@@ -269,7 +277,42 @@ import android.content.Permission
 import android.net.Uri
 import android.provider.DocumentsContract as Docs
 import kotlinx.coroutines.*
+
+// Run the same request invalidation as the activity at both asynchronous boundaries.
+private class Playback {
+ var requestGeneration = 0L
+ var torrentPlaybackGeneration: Long? = null
+ var busy = false
+ var progressMessage = ""
+ fun beginPlayback(): Long {
+''' + begin + r'''
+  busy = true
+  progressMessage = "Preparing"
+  return generation
+ }
+''' + cancel + r'''
+ fun options() = cancelPendingTorrentPlayback()
+}
+
 fun main()=runBlocking {
+ for (checkingFile in listOf(false, true)) {
+  val screen = Playback()
+  val old = screen.beginPlayback()
+  if (checkingFile) screen.busy = false
+  screen.options()
+  check(screen.requestGeneration != old && !screen.busy && screen.progressMessage.isEmpty())
+  val save = ++screen.requestGeneration
+  screen.busy = true
+  screen.progressMessage = "Saving"
+  screen.options()
+  check(screen.requestGeneration == save && screen.busy && screen.progressMessage == "Saving")
+ }
+ val superseded = Playback()
+ superseded.beginPlayback()
+ val newer = ++superseded.requestGeneration
+ superseded.options()
+ check(superseded.requestGeneration == newer && superseded.busy)
+ println("PASS: source options supersede pending playback only, including the late file check")
  val hash="a".repeat(40);val tree=Uri.parse("content://provider/tree/root")
  fun fixture(treeUri:Uri=tree):Context {
   val tree=treeUri

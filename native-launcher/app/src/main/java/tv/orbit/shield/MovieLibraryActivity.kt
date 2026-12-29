@@ -74,6 +74,7 @@ class MovieLibraryActivity : ComponentActivity() {
     private var missingTorrent by mutableStateOf<MovieTorrentRef?>(null)
     private var readFailed = false
     private var requestGeneration = 0L
+    private var torrentPlaybackGeneration: Long? = null
     private var sourceLookupJob: Job? = null
     private var bufferDialog: AlertDialog? = null
     private var lastPreparedMovie by mutableStateOf<String?>(null)
@@ -1099,6 +1100,16 @@ class MovieLibraryActivity : ComponentActivity() {
         }), rows)
     }
 
+    private fun cancelPendingTorrentPlayback() {
+        // The file check can still be running after the progress message has gone.
+        // Leave the download itself and unrelated requests (e.g. Save for offline) alone.
+        if (torrentPlaybackGeneration != requestGeneration) return
+        requestGeneration++
+        torrentPlaybackGeneration = null
+        busy = false
+        progressMessage = ""
+    }
+
     private fun prepareTorrent(
         uri: Uri, episode: MovieEpisode?, choosePlayer: Boolean, filenameHint: String?,
         afterFileId: Int? = null, preferredPackage: String? = null, step: Int = 1,
@@ -1110,6 +1121,7 @@ class MovieLibraryActivity : ComponentActivity() {
         val backend = torrentBackend(address)
         val requestedMovieId = selected?.id
         val generation = ++requestGeneration
+        torrentPlaybackGeneration = generation
         busy = true; progressMessage = getString(R.string.movies_torrent_preparing); error = ""
         lifecycleScope.launch {
             try {
@@ -1777,6 +1789,7 @@ class MovieLibraryActivity : ComponentActivity() {
                                             else play(source)
                                         })
                                         SettingRow(tr(R.string.movies_source_options), modifier = Modifier.widthIn(max = 180.dp).focusRequester(optionsFocus), onClick = {
+                                            cancelPendingTorrentPlayback()
                                             val canOpenInAce = Uri.parse(source.uri).scheme.equals("content", ignoreCase = true)
                                             val canPreferAce = canDefaultToAce(source)
                                             val isPreferredAce = canPreferAce && preferredAceSource(movie.id) == source.uri

@@ -1,7 +1,9 @@
 <resources>
     <string name="movies_title">Фильмы</string>
     <string name="movies_search">Поиск</string>
-    <string name="movies_attach_help">Выбери фильм или сериал ниже либо найди через поиск, затем привяжи торрент.</string>
+    <string name="movies_attach_help">Создайте карточку, найдите фильм или сериал в интернете либо выберите из сохранённых.</string>
+    <string name="movies_catalog_lookup">Искать в онлайн-каталоге</string>
+    <string name="movies_catalog_unavailable">Онлайн-поиск недоступен. Попробуйте позже.</string>
     <string name="movies_local_create">Создать карточку</string>
     <string name="movies_local_edit">Изменить название и тип</string>
     <string name="movies_local_save">Сохранить</string>

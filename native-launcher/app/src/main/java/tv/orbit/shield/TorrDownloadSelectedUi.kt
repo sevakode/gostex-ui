@@ -68,7 +68,7 @@ internal fun TorrDownloadSelectedUi(
     SettingRow(tr(R.string.movies_add_torrent_media), onClick = {
         activity.openTorrentMedia(current, backend)
     })
-    val rate = current.downloadBytesPerSecond?.let { android.text.format.Formatter.formatShortFileSize(activity, it) }
+    val rate = current.downloadBytesPerSecond?.let { downloadSizeLabel(activity, it) }
     val seeders = current.connectedSeeders
     if (rate != null || seeders != null) {
         val details = listOfNotNull(rate?.let { tr(R.string.torr_status_rate, it) }, seeders?.let { tr(R.string.torr_status_seeders, it) }).joinToString(" · ")
@@ -198,7 +198,7 @@ internal fun TorrDownloadSelectedUi(
         })
         // A single-file torrent (a typical movie) gets a direct action instead of select-then-download.
         if (current.files.size == 1 && chosenFiles.isEmpty()) SettingRow(tr(R.string.torr_download_single),
-            android.text.format.Formatter.formatShortFileSize(activity, current.files.single().size), onClick = {
+            downloadSizeLabel(activity, current.files.single().size), onClick = {
                 if (!busy) activity.chooseTorrDestination(current, current.files, backend)
             })
         if (current.files.size in 2..100) SettingRow(tr(R.string.torr_download_all, current.files.size), onClick = {
@@ -206,7 +206,7 @@ internal fun TorrDownloadSelectedUi(
         })
         current.files.drop(filePage * 20).take(20).forEach { file ->
             val checked = file.id in chosenFiles
-            SettingRow(file.path, android.text.format.Formatter.formatShortFileSize(activity, file.size), isSelected = checked, trailing = if (checked) "✓" else "○", onClick = {
+            SettingRow(file.path, downloadSizeLabel(activity, file.size), isSelected = checked, trailing = if (checked) "✓" else "○", onClick = {
                 chosenFiles = if (checked) chosenFiles - file.id else chosenFiles + file.id
             })
             if (TorrPlayback.isVideo(file.path)) SettingRow(tr(R.string.torr_play_file), file.path, onClick = {

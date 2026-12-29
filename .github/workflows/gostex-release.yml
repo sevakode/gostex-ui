@@ -211,6 +211,9 @@ jobs:
             native-launcher/checks/check_video_resume_logic.py \
             native-launcher/checks/check_growing_video_grants.py \
             native-launcher/checks/check_local_download_files.py \
+            native-launcher/checks/check_download_size_label.py \
+            native-launcher/checks/check_player_chooser_update.py \
+            native-launcher/checks/check_media_card_import.py \
             native-launcher/checks/check_torr_playlist_safety.py \
             native-launcher/checks/check_episode_history.py \
             native-launcher/checks/check_movie_torrent_links.py \

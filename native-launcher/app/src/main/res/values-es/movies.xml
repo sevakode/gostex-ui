@@ -1,7 +1,9 @@
 <resources>
     <string name="movies_title">Películas</string>
     <string name="movies_search">Buscar</string>
-    <string name="movies_attach_help">Elige una película o serie de la lista o búscala y después vincula el torrent.</string>
+    <string name="movies_attach_help">Crea una ficha, busca en el catálogo en línea o elige un título guardado.</string>
+    <string name="movies_catalog_lookup">Buscar en el catálogo en línea</string>
+    <string name="movies_catalog_unavailable">La búsqueda en línea no está disponible. Inténtalo más tarde.</string>
     <string name="movies_local_create">Crear ficha multimedia</string>
     <string name="movies_local_edit">Editar título y tipo</string>
     <string name="movies_local_save">Guardar</string>

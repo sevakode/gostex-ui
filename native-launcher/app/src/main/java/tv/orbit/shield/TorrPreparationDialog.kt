@@ -110,8 +110,8 @@ internal object TorrPreparationDialog {
                         }
                         summary + "\n\n" + activity.getString(R.string.prefetch_buffer_progress,
                             activity.getString(status),
-                            android.text.format.Formatter.formatShortFileSize(activity, offset),
-                            android.text.format.Formatter.formatShortFileSize(activity, now.total), percent)
+                            downloadSizeLabel(activity, offset),
+                            downloadSizeLabel(activity, now.total), percent)
                     }
                     if (text != message) { message = text; dialog.setMessage(text) }
                     val buttonLabel = activity.getText(if (resumable) R.string.movies_growing_resume else R.string.movies_buffer_open)
@@ -169,8 +169,8 @@ internal object TorrPreparationDialog {
                         else -> if (job.error == "video_invalid") R.string.torr_download_video_invalid else R.string.torr_download_error
                     }
                     val displayOffset = downloadDisplayOffset(job, progress)
-                    val downloaded = android.text.format.Formatter.formatShortFileSize(activity, displayOffset)
-                    val total = android.text.format.Formatter.formatShortFileSize(activity, job.total)
+                    val downloaded = downloadSizeLabel(activity, displayOffset)
+                    val total = downloadSizeLabel(activity, job.total)
                     val percent = if (job.total > 0) (displayOffset.toDouble() * 100 / job.total).toInt().coerceIn(0, 100) else 0
                     activity.getString(R.string.prefetch_buffer_progress, activity.getString(status), downloaded, total, percent)
                 }
@@ -264,7 +264,7 @@ internal object TorrPreparationDialog {
 
 internal fun torrentStatusText(context: Context, entry: TorrCatalogEntry, snapshot: Boolean): String {
     val unknown = context.getString(R.string.movies_buffer_unknown)
-    fun size(value: Long?) = value?.let { android.text.format.Formatter.formatFileSize(context, it) } ?: unknown
+    fun size(value: Long?) = value?.let { downloadSizeLabel(context, it, short = false) } ?: unknown
     val speed = entry.downloadBytesPerSecond?.let { size(it) + "/s" } ?: unknown
     val state = when (entry.serverState) {
         0 -> R.string.movies_state_added

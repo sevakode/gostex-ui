@@ -33,6 +33,10 @@ Under **Downloads → Completed**, press Down to select a file, then OK to open 
 
 In **0.33.282-rc.14**, **Play** and **Save for offline** in Media use the selected torrent engine for standalone magnets and torrent files. A source linked from a server keeps its original engine. Open an episode’s download row to play that exact copy.
 
+**Local preview rc.32** — In **Downloads**, open a torrent and choose **Add to media library → Create a media card** to save it offline as a library entry. The launcher suggests **Series** when it recognizes consecutive episodes in a listing of up to 256 files. Check the type before selecting **Add**. This saves a reference to the torrent. To keep the video itself, use **Save for offline**. You can also select a saved title, search the online catalog with the suggested title or use **Search** to edit the query first.
+
+When **Choose player** lists **Update VLC · GOSTEX**, you can still select the installed player directly. Updating leaves the default player unchanged. The built-in installer targets the published .3 player. To test the local .4 fix for videos closing on Android TV, use the separate .4 APK supplied with the preview.
+
 If the picture stays frozen after a download resumes in **VLC · GOSTEX**, try **Settings → Media & library → Video playback → Software decoding in VLC · GOSTEX** in rc.14. Close the player and reopen the unfinished episode. This option applies at launch and is off by default. Finished files and other players keep their usual decoding settings. Turn it off again if high-resolution video stutters.
 
 Playback and picture-in-picture depend on Android and the chosen player. The optional Grafana screensaver needs access to the configured server.

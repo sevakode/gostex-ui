@@ -44,6 +44,8 @@ Under **Media & library**, two cover options are on by default.
 
 Cinemeta receives film searches and title IDs for details and episodes. Stream requests send video type and ID to enabled add-ons.
 
+In local preview rc.32, opening **Add to media library** prepares the proposed search title on this TV. **Create a media card** saves a local entry. Select **Search online catalog** to submit the proposed title or use **Search** to edit it first. The two automatic cover settings above apply separately.
+
 Opening online game-cover search can send titles to SteamGridDB with your key. GOSTEX matches Libretro titles locally, then requests images from `thumbnails.libretro.com` by platform and filename. In **Game library → Game covers**, choose sources or save a blank key to remove it. Disabling SteamGridDB still allows Cinemeta torrent lookups if automatic torrent covers are on.
 
 Checking a download link contacts its server before saving. Browser downloads can send session cookies to the same HTTPS origin. Resume after interruption is off by default under **Downloads**.

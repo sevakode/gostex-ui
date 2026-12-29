@@ -489,9 +489,9 @@ private fun TorrDownloadOptionsUi(
             dialog.dismiss()
         }.setNegativeButton(R.string.cancel, null).show()
     })
-    SettingRow(tr(R.string.prefetch_quota), android.text.format.Formatter.formatShortFileSize(activity, prefetchQuota.toLong() * 1024 * 1024 * 1024), onClick = {
+    SettingRow(tr(R.string.prefetch_quota), downloadSizeLabel(activity, prefetchQuota.toLong() * 1024 * 1024 * 1024), onClick = {
         val choices = TorrPrefetch.quotas
-        val labels = choices.map { android.text.format.Formatter.formatShortFileSize(activity, it.toLong() * 1024 * 1024 * 1024) }.toTypedArray()
+        val labels = choices.map { downloadSizeLabel(activity, it.toLong() * 1024 * 1024 * 1024) }.toTypedArray()
         android.app.AlertDialog.Builder(activity).setTitle(R.string.prefetch_quota).setSingleChoiceItems(labels, choices.indexOf(prefetchQuota)) { dialog, index ->
             runCatching { TorrPrefetch.setQuota(activity, choices[index]) }.onSuccess { prefetchQuota = choices[index] }
                 .onFailure { activity.torrDownloadMessage = activity.getString(R.string.torr_download_failed) }
@@ -500,11 +500,11 @@ private fun TorrDownloadOptionsUi(
     })
     Text(tr(R.string.prefetch_folder_hint), color = Color.LightGray, fontSize = 12.sp)
     val reserveLabel = if (reserveMiB == 0) tr(R.string.torr_download_reserve_off)
-        else android.text.format.Formatter.formatShortFileSize(activity, reserveMiB.toLong() * 1024 * 1024)
+        else downloadSizeLabel(activity, reserveMiB.toLong() * 1024 * 1024)
     SettingRow(tr(R.string.torr_download_reserve), reserveLabel, onClick = {
         val choices = TorrDownloadSpace.choices
         val labels = choices.map { if (it == 0) activity.getString(R.string.torr_download_reserve_off)
-            else android.text.format.Formatter.formatShortFileSize(activity, it.toLong() * 1024 * 1024) }.toTypedArray()
+            else downloadSizeLabel(activity, it.toLong() * 1024 * 1024) }.toTypedArray()
         android.app.AlertDialog.Builder(activity).setTitle(R.string.torr_download_reserve)
             .setSingleChoiceItems(labels, choices.indexOf(reserveMiB)) { dialog, index ->
                 runCatching { TorrDownloadSpace.write(activity, choices[index]) }
@@ -1017,7 +1017,7 @@ private fun DownloadWriteLimits(activity: MainActivity) {
     }
 
     fun rateLabel(rate: Int, defaultLabel: Int): String = if (rate == 0) activity.getString(defaultLabel)
-        else activity.getString(R.string.torr_status_rate_value, android.text.format.Formatter.formatShortFileSize(activity, rate.toLong() * 1024))
+        else activity.getString(R.string.torr_status_rate_value, downloadSizeLabel(activity, rate.toLong() * 1024))
 
     fun pickRate(title: Int, defaultLabel: Int, rate: Int, write: (android.content.Context, Int) -> Unit) {
         if (saving) return

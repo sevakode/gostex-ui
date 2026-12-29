@@ -46,6 +46,23 @@ private val tvFrameworkStubPackages = setOf(
     "com.google.android.tv.frameworkpackagestubs",
 )
 
+private fun vlcInstallTitle(status: OfficialEmulatorApk.InstallStatus?): Int? = when (status) {
+    OfficialEmulatorApk.InstallStatus.MISSING -> R.string.vlc_install_title
+    OfficialEmulatorApk.InstallStatus.UPDATE_AVAILABLE -> R.string.vlc_install_update
+    else -> null
+}
+
+private enum class ChooserFocus { DEFAULT, INSTALL, VLC, CLOSE }
+
+private fun chooserFocus(
+    status: OfficialEmulatorApk.InstallStatus?, hasPlayers: Boolean, hasVlc: Boolean, returning: Boolean,
+): ChooserFocus = when {
+    returning && status == OfficialEmulatorApk.InstallStatus.CURRENT && hasVlc -> ChooserFocus.VLC
+    vlcInstallTitle(status) != null && (returning || !hasPlayers) -> ChooserFocus.INSTALL
+    hasPlayers -> ChooserFocus.DEFAULT
+    else -> ChooserFocus.CLOSE
+}
+
 internal class VideoPlayerChooser(private val activity: ComponentActivity, private val installer: () -> EmulatorInstall) {
     private fun isVlc(packageName: String) = packageName == "org.videolan.vlc" || isGostexVlc(packageName)
     private val prefs by lazy { activity.getSharedPreferences("orbit", Context.MODE_PRIVATE) }
@@ -123,7 +140,7 @@ internal class VideoPlayerChooser(private val activity: ComponentActivity, priva
         }
     }
     private data class Player(val component: ComponentName, val label: String)
-    private data class Choices(val players: List<Player>, val canInstallVlc: Boolean)
+    private data class Choices(val players: List<Player>, val vlcStatus: OfficialEmulatorApk.InstallStatus?)
     private data class Request(
         val intent: Intent,
         val choices: Choices,
@@ -150,9 +167,10 @@ internal class VideoPlayerChooser(private val activity: ComponentActivity, priva
                 Player(ComponentName(info.packageName, info.name), item.loadLabel(activity.packageManager).toString())
             }.distinctBy { it.component }.filter { !fromStart || isVlc(it.component.packageName) }.sortedBy { it.label.lowercase() }
 
-    private fun canInstallVlc(intent: Intent): Boolean =
-        intent.type?.startsWith("video/") == true &&
-            OfficialEmulatorApk.installStatus(activity, OfficialEmulatorApk.VLC_PACKAGE) == OfficialEmulatorApk.InstallStatus.MISSING
+    private fun vlcStatus(intent: Intent): OfficialEmulatorApk.InstallStatus? =
+        if (intent.type?.startsWith("video/") == true)
+            OfficialEmulatorApk.installStatus(activity, OfficialEmulatorApk.VLC_PACKAGE)
+        else null
 
     fun open(
         intent: Intent,
@@ -173,11 +191,11 @@ internal class VideoPlayerChooser(private val activity: ComponentActivity, priva
         val preferred = prefs.getString("video.default_player", null)
         val selected = if (preferredPackage != null) players.firstOrNull { it.component.packageName == preferredPackage }
             else players.firstOrNull { it.component.flattenToString() == preferred }
-        val canInstall = (force || selected == null) && canInstallVlc(intent)
-        if (players.isEmpty() && !canInstall) { onClosed(); onError(); return }
+        val status = if (force || selected == null) vlcStatus(intent) else null
+        if (players.isEmpty() && vlcInstallTitle(status) == null) { onClosed(); onError(); return }
         request?.onClosed?.invoke()
         request = null
-        val next = Request(Intent(intent), Choices(players, canInstall), onStarted, onError, onReturned, onCompleted,
+        val next = Request(Intent(intent), Choices(players, status), onStarted, onError, onReturned, onCompleted,
             episodeOrderUnknown, resumeIdentity, fromStart, askResume, onNavigate, onClosed)
         if (!force && selected != null) launch(next, selected, null) else request = next
     }
@@ -348,7 +366,7 @@ internal class VideoPlayerChooser(private val activity: ComponentActivity, priva
         val install = installer()
         val pkg = OfficialEmulatorApk.VLC_PACKAGE
         val revision = install.revision
-        var lastRevision by remember(current) { mutableIntStateOf(revision) }
+        var waitingForInstall by remember(current) { mutableStateOf(false) }
         var choices by remember(current) { mutableStateOf(current.choices) }
         var installRequested by remember(current) { mutableStateOf(false) }
         var initiallyFocused by remember(current) { mutableStateOf(false) }
@@ -364,13 +382,15 @@ internal class VideoPlayerChooser(private val activity: ComponentActivity, priva
         val permission = install.permissionPackage == pkg
         val busy = downloading || installing || permission
 
-        fun dismiss(cancelled: Boolean = true) {
-            if (installRequested) {
+        fun dismiss(cancelled: Boolean = true): Boolean {
+            if (request !== current) return false
+            request = null
+            if (waitingForInstall) {
                 install.abandonPermission(pkg)
                 install.cancelDownload(pkg)
             }
-            request = null
             if (cancelled) current.onClosed()
+            return true
         }
 
         Dialog(onDismissRequest = { dismiss() }) {
@@ -382,15 +402,19 @@ internal class VideoPlayerChooser(private val activity: ComponentActivity, priva
                         isSelected = rememberDefault, trailing = if (rememberDefault) "☑" else "☐") { rememberDefault = !rememberDefault }
                     Spacer(Modifier.height(8.dp))
                 }
-                if (choices.canInstallVlc || (installRequested && busy)) {
+                val actionTitle = vlcInstallTitle(choices.vlcStatus)
+                if (actionTitle != null || (waitingForInstall && busy)) {
                     val hint = when {
                         downloading -> R.string.vlc_install_cancel_hint
                         installing -> R.string.app_install_confirm
                         permission -> R.string.vlc_install_permission_hint
                         else -> R.string.vlc_install_source
                     }
-                    SettingRow(tr(if (busy) R.string.vlc_install_name else R.string.vlc_install_title), tr(hint), Modifier.focusRequester(installFocus)) {
+                    val title = if (busy || actionTitle == null) R.string.vlc_install_name else actionTitle
+                    SettingRow(tr(title), tr(hint), Modifier.focusRequester(installFocus)) {
+                        if (request !== current) return@SettingRow
                         installRequested = true
+                        waitingForInstall = true
                         when {
                             downloading -> install.cancelDownload(pkg)
                             installing -> Unit
@@ -404,8 +428,7 @@ internal class VideoPlayerChooser(private val activity: ComponentActivity, priva
                     Spacer(Modifier.height(8.dp))
                 } else if (choices.players.isEmpty()) {
                     SettingRow(tr(R.string.cancel), modifier = Modifier.focusRequester(closeFocus)) {
-                        dismiss()
-                        current.onError()
+                        if (dismiss()) current.onError()
                     }
                 }
                 if (installRequested && !busy && install.message.isNotEmpty()) {
@@ -416,40 +439,43 @@ internal class VideoPlayerChooser(private val activity: ComponentActivity, priva
                         val isDefault = prefs.getString("video.default_player", null) == player.component.flattenToString()
                         val modifier = if (player == firstVlc) Modifier.focusRequester(installedPlayerFocus) else Modifier
                         SettingRow(player.label, value = if (isDefault) activity.getString(R.string.video_current_default) else "", modifier = modifier, trailing = "▶") {
-                            dismiss(cancelled = false)
-                            launch(current, player, rememberDefault)
+                            if (dismiss(cancelled = false)) launch(current, player, rememberDefault)
                         }
                     }
                 }
             }
         }
-        LaunchedEffect(current, revision) {
+        // Cancellation and network failures can end a download without an installer revision.
+        // A permission result can also increment the revision while the download is still active.
+        val returning = waitingForInstall && !busy
+        LaunchedEffect(current, revision, busy, returning) {
             activity.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-                val refreshed = Choices(resolvePlayers(current.intent, current.fromStart), canInstallVlc(current.intent))
-                val observedRevision = install.revision
-                val returning = installRequested && lastRevision != observedRevision
-                if (!returning) lastRevision = observedRevision
-                val installRowRemoved = choices.canInstallVlc && !refreshed.canInstallVlc
+                if (request !== current || (busy && initiallyFocused)) return@repeatOnLifecycle
+                val refreshed = Choices(resolvePlayers(current.intent, current.fromStart), vlcStatus(current.intent))
+                val rowRemoved = vlcInstallTitle(choices.vlcStatus) != null && vlcInstallTitle(refreshed.vlcStatus) == null
                 val emptyStateChanged = choices.players.isEmpty() != refreshed.players.isEmpty()
                 choices = refreshed
-                if (initiallyFocused && !returning && !installRowRemoved && !emptyStateChanged) return@repeatOnLifecycle
+                if (initiallyFocused && !returning && !rowRemoved && !emptyStateChanged) return@repeatOnLifecycle
 
-                val vlcIndex = if (returning || installRowRemoved)
-                    refreshed.players.indexOfFirst { it.component.packageName == pkg } else -1
-                val fallbackFocus = when {
-                    refreshed.canInstallVlc && (returning || refreshed.players.isEmpty()) -> installFocus
-                    refreshed.players.isNotEmpty() -> defaultFocus
-                    else -> closeFocus
+                val index = refreshed.players.indexOfFirst { it.component.packageName == pkg }
+                val target = chooserFocus(refreshed.vlcStatus, refreshed.players.isNotEmpty(), index >= 0,
+                    returning || rowRemoved)
+                val vlcIndex = if (target == ChooserFocus.VLC) index else -1
+                val fallbackFocus = when (target) {
+                    ChooserFocus.INSTALL -> installFocus
+                    ChooserFocus.CLOSE -> closeFocus
+                    else -> defaultFocus
                 }
                 withFrameNanos { }
                 if (vlcIndex >= 0) {
                     playerList.scrollToItem(vlcIndex)
                     withFrameNanos { }
                 }
+                if (request !== current || revision != install.revision) return@repeatOnLifecycle
                 initiallyFocused = (vlcIndex >= 0 && runCatching { installedPlayerFocus.requestFocus() }.getOrDefault(false)) ||
                     runCatching { fallbackFocus.requestFocus() }.getOrDefault(false)
                 if (initiallyFocused && returning) {
-                    lastRevision = observedRevision
+                    waitingForInstall = false
                     install.clearReturnFocus(pkg)
                 }
             }

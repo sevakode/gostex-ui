@@ -349,6 +349,12 @@ class MainActivity : ComponentActivity() {
             putExtra(MovieLibraryActivity.EXTRA_TORRENT_HASH, entry.hash)
             putExtra(MovieLibraryActivity.EXTRA_TORRENT_TITLE, entry.title)
             putExtra(MovieLibraryActivity.EXTRA_TORRENT_BACKEND, backend.wireName)
+            // A suggestion only. The owner confirms or changes it in the media editor.
+            // Bound the filename scan on the UI thread even for very large collections.
+            if (entry.files.size <= 256) {
+                val videos = entry.files.filter { TorrPlayback.isVideo(it.path) }
+                putExtra(MovieLibraryActivity.EXTRA_ORDERED_SERIES, orderedEpisodeFiles(videos.map { it.path }))
+            }
         })
     }
 

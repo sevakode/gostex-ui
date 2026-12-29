@@ -156,7 +156,7 @@ internal fun HttpDownloadUi(
                     })
                 }
                 verified != null -> {
-                    val size = android.text.format.Formatter.formatShortFileSize(activity, verified.size)
+                    val size = downloadSizeLabel(activity, verified.size)
                     val label = folderLabel.orEmpty()
                     val summary = if (label.isBlank()) size else tr(R.string.http_download_save_to, size, label)
                     Text(summary, color = Color.LightGray, fontSize = 14.sp)

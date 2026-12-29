@@ -3,7 +3,6 @@ package tv.orbit.shield
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
-import android.text.format.Formatter
 import android.widget.Toast
 
 /** A TV without DocumentsUI may opt into app storage. Never redirect an existing job. */
@@ -24,7 +23,7 @@ internal fun Activity.chooseLocalDownloads(
     }
     val body = buildString {
         if (!reset && bytes != null && bytes > 0) {
-            append(getString(R.string.local_downloads_size, Formatter.formatShortFileSize(this@chooseLocalDownloads, bytes)))
+            append(getString(R.string.local_downloads_size, downloadSizeLabel(this@chooseLocalDownloads, bytes)))
             append("\n\n")
         }
         append(getString(message))

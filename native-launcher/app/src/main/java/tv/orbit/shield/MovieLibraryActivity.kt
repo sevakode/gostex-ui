@@ -371,6 +371,8 @@ class MovieLibraryActivity : ComponentActivity() {
         val title = if (savedInstanceState == null) intent.getStringExtra(EXTRA_TORRENT_TITLE) else savedInstanceState.getString(EXTRA_TORRENT_TITLE)
         pendingTorrentTitle = title.orEmpty().take(256)
         if (savedInstanceState == null) {
+            // Prepare an editable title locally. Only an explicit search contacts the catalog.
+            if (pendingTorrent != null) navigation.query = TorrentArtworkPolicy.query(pendingTorrentTitle).take(150)
             val id = intent.getStringExtra(EXTRA_MOVIE_ID)
             saved.firstOrNull { it.id == id }?.let { openMovie(it.catalogItem()) }
         } else {
@@ -385,9 +387,6 @@ class MovieLibraryActivity : ComponentActivity() {
                 val aceSource = sources.singleOrNull { it.uri == preferred && canDefaultToAce(it) }
                 if (aceSource != null) openTorrentInAce(aceSource) else sources.singleOrNull()?.let { play(it) }
             }
-        }
-        if (savedInstanceState == null && pendingTorrent != null) {
-            TorrentArtworkPolicy.query(pendingTorrentTitle).takeIf { it.length >= 3 }?.let(::searchFor)
         }
     }
 
@@ -481,6 +480,7 @@ class MovieLibraryActivity : ComponentActivity() {
         internal const val EXTRA_PLAY_SINGLE = "play_single"
         internal const val EXTRA_TORRENT_HASH = "torrent_hash"
         internal const val EXTRA_TORRENT_TITLE = "torrent_title"
+        internal const val EXTRA_ORDERED_SERIES = "torrent_ordered_series"
         internal const val EXTRA_TORRENT_BACKEND = "torrent_backend"
     }
 
@@ -505,7 +505,9 @@ class MovieLibraryActivity : ComponentActivity() {
         }
         AlertDialog.Builder(this).setTitle(title).setView(field)
             .setNegativeButton(R.string.movies_cancel, null)
-            .setPositiveButton(R.string.movies_add) { _, _ -> onSubmit(field.text.toString()) }.show()
+            .setPositiveButton(if (title == R.string.movies_search) R.string.movies_search else R.string.movies_add) { _, _ ->
+                onSubmit(field.text.toString())
+            }.show()
     }
 
     private fun search() = input(R.string.movies_search, R.string.movies_search, navigation.query, ::searchFor)
@@ -537,7 +539,7 @@ class MovieLibraryActivity : ComponentActivity() {
             if (fetched.isSuccess) {
                 navigation.results = fetched.getOrThrow()
                 navigation.searchCompleted = true
-            } else error = getString(R.string.movies_source_failed)
+            } else error = getString(R.string.movies_catalog_unavailable)
         }
     }
 
@@ -606,7 +608,10 @@ class MovieLibraryActivity : ComponentActivity() {
         }
         val dialog = AlertDialog.Builder(this).setTitle(if (editing) R.string.movies_local_edit else R.string.movies_local_create).setView(content)
             .setNegativeButton(R.string.movies_cancel, null).setPositiveButton(if (editing) R.string.movies_local_save else R.string.movies_add, null).create()
+        val readyTitle = !editing && title.text.isNotBlank()
+        if (readyTitle) dialog.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)
         dialog.setOnShowListener {
+            if (readyTitle) types.findViewById<android.widget.RadioButton>(types.checkedRadioButtonId)?.requestFocus()
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 val name = title.text.toString().trim()
                 if (readFailed) { toast(R.string.movies_corrupt); return@setOnClickListener }
@@ -620,7 +625,8 @@ class MovieLibraryActivity : ComponentActivity() {
 
     private fun createLocalTorrentCard() {
         if (pendingTorrent == null || readFailed) return
-        localMediaEditor(TorrentArtworkPolicy.query(pendingTorrentTitle), "movie", editing = false) { name, mediaType ->
+        val suggestion = if (intent.getBooleanExtra(EXTRA_ORDERED_SERIES, false)) "series" else "movie"
+        localMediaEditor(TorrentArtworkPolicy.query(pendingTorrentTitle), suggestion, editing = false) { name, mediaType ->
             val torrent = pendingTorrent ?: return@localMediaEditor false
             val label = TorrentArtworkPolicy.query(pendingTorrentTitle).ifBlank { getString(R.string.movies_torrent_source) }
             val movie = SavedMovie("local:${java.util.UUID.randomUUID()}", name, "", null,
@@ -1385,6 +1391,7 @@ class MovieLibraryActivity : ComponentActivity() {
         // A nonempty value identifies a saved card; an empty value returns to the toolbar.
         var savedReturnTarget by rememberSaveable { mutableStateOf<String?>(null) }
         val currentSaved by rememberUpdatedState(saved)
+        val offerCatalogLookup = pendingTorrent != null && navigation.query.isNotBlank()
         fun goBack() {
             if (navigation.page == "saved") {
                 stopSourceLookup()
@@ -1406,7 +1413,12 @@ class MovieLibraryActivity : ComponentActivity() {
                     item.key == id && item.offset >= layout.viewportStartOffset &&
                         item.offset + item.size <= layout.viewportEndOffset
                 }
-                if (!visible) savedScroll.scrollToItem(index + if (pendingTorrent != null) 1 else 0)
+                val headerRows = when {
+                    offerCatalogLookup -> 2
+                    pendingTorrent != null -> 1
+                    else -> 0
+                }
+                if (!visible) savedScroll.scrollToItem(index + headerRows)
                 savedCardFocus
             }
             withFrameNanos { }
@@ -1488,7 +1500,10 @@ class MovieLibraryActivity : ComponentActivity() {
                 }
                 when (page) {
                     "saved" -> {
-                        if (saved.isEmpty()) item { Text(tr(R.string.movies_empty), color = Color.LightGray) }
+                        if (offerCatalogLookup) item(key = "search-pending-torrent") {
+                            SettingRow(tr(R.string.movies_catalog_lookup), navigation.query, onClick = { searchFor(navigation.query) })
+                        }
+                        if (saved.isEmpty() && pendingTorrent == null) item { Text(tr(R.string.movies_empty), color = Color.LightGray) }
                         items(saved, key = { it.id }) { movie ->
                             SettingRow(movie.title, movie.year,
                                 modifier = if (movie.id == savedReturnTarget) Modifier.focusRequester(savedCardFocus) else Modifier,
@@ -1575,8 +1590,8 @@ class MovieLibraryActivity : ComponentActivity() {
                                 val canDelete = job.state == "paused" || job.state == "error"
                                 val canResume = canDelete && job.error != "video_invalid"
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    val downloadedSize = android.text.format.Formatter.formatShortFileSize(this@MovieLibraryActivity, displayOffset)
-                                    val totalSize = android.text.format.Formatter.formatShortFileSize(this@MovieLibraryActivity, job.total)
+                                    val downloadedSize = downloadSizeLabel(this@MovieLibraryActivity, displayOffset)
+                                    val totalSize = downloadSizeLabel(this@MovieLibraryActivity, job.total)
                                     SettingRow(job.name, "${tr(status)} · $downloadedSize / $totalSize · $percent%",
                                         modifier = Modifier.weight(1f), trailing = "", leadingIcon = CompactIcon.Play) {
                                         prepareTorrent(Uri.parse(MovieTorrentRef(job.hash, job.backend).uri), null, false, null,

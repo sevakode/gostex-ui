@@ -19,9 +19,9 @@ A UTF-8 properties file has exactly these fields:
 ```properties
 schema.version=1
 platform=android-arm64
-versionCode=41
-versionName=0.33.0
-url=https://distribution.example/releases/gostex-android-arm64-0.33.0.apk
+versionCode=100011
+versionName=0.33.1
+url=https://distribution.example/releases/gostex-android-arm64-0.33.1.apk
 sha256=FULL_LOWERCASE_SHA256
 size=EXACT_BYTE_COUNT
 ```
@@ -32,9 +32,11 @@ Prepare an artifact and signed feed with `tools/release/publish_feed.py --help`.
 
 ## GitHub pipeline
 
-The repository's `GOSTEX continuous releases` workflow builds Android and native Linux on Ubuntu, tests both, then publishes a complete signed release only if both jobs succeed. It restores the existing Android identity from an encrypted repository secret to an explicit temporary keystore path, supplied to Gradle through `GOSTEX_ANDROID_KEYSTORE`. Before publishing, `apksigner` must verify the APK and match the certificate fingerprint of the existing SHIELD installation; a runner-generated key must never become a release. The separate feed signer is also an encrypted secret. No private key values appear in source or output.
+The repository's `GOSTEX continuous releases` workflow runs the Pi SDK checks and builds and verifies Android on Ubuntu. Matching pushes to `main` run checks only. Publication requires a manual workflow run with `publish` enabled. The workflow restores the existing Android identity from an encrypted repository secret to a temporary keystore path supplied to Gradle through `GOSTEX_ANDROID_KEYSTORE`. Before publishing, `apksigner` must verify the APK and match the certificate fingerprint of the existing SHIELD installation. The separate feed signer is also an encrypted secret. No private key values appear in source or output.
 
-Every main-branch build gets `versionCode=100000+GITHUB_RUN_NUMBER`, `versionName=0.33.<run number>`; these increase across development pushes. Published tags are `build-<run number>`. The app feed URL is the chosen accessible repository's `/releases/latest/download/android-arm64.properties` or `linux-x64.properties`.
+Each Android workflow build uses `versionCode = 100010 + GITHUB_RUN_NUMBER` and `versionName = 0.33.<run number>`. Published tags are `build-<run number>`. On either platform the updater offers a release only when its signed `versionCode` strictly exceeds the installed code. A local preview with an equal or higher code therefore receives no update from that release.
+
+Linux has its own version sequence. By default publication verifies and carries forward the previous release's Linux ZIP, signed feed and installer files unchanged. To publish a new Linux build, run the workflow manually on `main` with publication enabled and supply the reviewed ZIP's repository asset ID, SHA-256, embedded version code and version name. The workflow validates the supplied ZIP and checks the new signed feed against the previous Linux version.
 
 The owner made the source/release repository public and renamed it to `sevakode/gostex-ui`. Android's default channel is `https://github.com/sevakode/gostex-ui/releases/latest/download/android-arm64.properties`; it can be changed or cleared in settings without rebuilding. Published artifacts and detached feed signatures can be retrieved without GitHub credentials; the client still verifies its pinned publisher key. No GitHub token is embedded in the application. Existing desktop configurations can select the corresponding `linux-x64.properties` channel in settings.
 

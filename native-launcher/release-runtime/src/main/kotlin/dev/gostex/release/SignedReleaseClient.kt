@@ -11,6 +11,8 @@ import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.charset.CodingErrorAction
+import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.security.KeyFactory
 import java.security.MessageDigest
 import java.security.PublicKey
@@ -87,7 +89,7 @@ class SignedReleaseClient(
         if (isVerified(destination, release)) return destination
         val parent = destination.absoluteFile.parentFile ?: throw IOException("Missing artifact parent directory")
         if (!parent.isDirectory && !parent.mkdirs()) throw IOException("Cannot create artifact directory")
-        val temporary = File.createTempFile(".gostex-download-", ".part", parent)
+        val temporary = File.createTempFile(PART_PREFIX, ".part", parent)
         try {
             val connection = open(validatedUrl(release.url))
             try {
@@ -215,6 +217,29 @@ class SignedReleaseClient(
     }
 
     companion object {
+        private const val PART_PREFIX = ".gostex-download-"
+        private val partName = Regex(Regex.escape(PART_PREFIX) + """[0-9]{1,20}\.part""")
+        private val preparedAndroidCaches = mutableSetOf<File>()
+
+        /** Call on IO before *any* Android OTA download. All launcher activities share one
+         * process, so only the first caller can find parts left by a previous process.
+         * Never sweep arbitrary download directories (desktop or legacy catalog recovery). */
+        @Synchronized
+        fun prepareAndroidUpdateCache(cacheDir: File): File {
+            val folder = File(cacheDir, "updates")
+            if (Files.isSymbolicLink(cacheDir.toPath()) || Files.isSymbolicLink(folder.toPath())) {
+                throw IOException("Unexpected update cache link")
+            }
+            if (preparedAndroidCaches.add(cacheDir.canonicalFile)) {
+                folder.listFiles()?.forEach { file ->
+                    if (partName.matches(file.name) && Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                        file.delete()
+                    }
+                }
+            }
+            return folder
+        }
+
         private const val MAX_FEED_BYTES = 65_536
         private const val MAX_SIGNATURE_BYTES = 4096
         private const val MAX_ARTIFACT_BYTES = 1_073_741_824L

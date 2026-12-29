@@ -4,6 +4,7 @@ import com.sun.net.httpserver.HttpServer
 import java.io.File
 import java.io.IOException
 import java.net.InetSocketAddress
+import java.nio.file.Files
 import java.security.KeyPairGenerator
 import java.security.MessageDigest
 import java.security.Signature
@@ -16,6 +17,50 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class SignedReleaseClientTest {
+    @Test
+    fun `Android startup removes only abandoned update parts and never sweeps an active download`() = server { host ->
+        val artifact = ByteArray(65536) { it.toByte() }
+        val release = host.publish(artifact).copy(platform = "android-arm64")
+        temporaryDirectory { cache ->
+            val folder = File(cache, "updates").apply { mkdir() }
+            val orphan = File.createTempFile(".gostex-download-", ".part", folder).apply { writeText("partial") }
+            val keep = listOf(File(cache, orphan.name), File(folder, "gostex-1.apk"),
+                File(folder, ".gostex-download-private.part"), File(folder, "other.part"))
+            keep.forEach { it.writeText("keep") }
+            val directory = File(folder, ".gostex-download-23.part").apply { mkdir() }
+            val link = Files.createSymbolicLink(File(folder, ".gostex-download-42.part").toPath(), keep.first().toPath())
+            assertEquals(folder, SignedReleaseClient.prepareAndroidUpdateCache(cache))
+            assertTrue(!orphan.exists())
+            assertTrue(directory.isDirectory && Files.isSymbolicLink(link))
+            keep.forEach { assertEquals("keep", it.readText()) }
+
+            var checked = false
+            val download = SignedReleaseClient(keys.public, allowLocalHttpForTests = true, transferCheckpoint = {
+                // A recreated activity restores its cache while the old activity still has the file open.
+                SignedReleaseClient.prepareAndroidUpdateCache(File(cache, "."))
+                checked = true
+            })
+            val target = File(folder, "gostex-2.apk")
+            download.download(release, target)
+            assertTrue(checked)
+            assertContentEquals(artifact, target.readBytes())
+            keep.forEach { assertEquals("keep", it.readText()) }
+        }
+    }
+
+    @Test
+    fun `Android update cleanup refuses a linked directory`() = temporaryDirectory { cache ->
+        val unrelated = File(cache, "other").apply { mkdir() }
+        val part = File(unrelated, ".gostex-download-7.part").apply { writeText("keep") }
+        val link = Files.createSymbolicLink(File(cache, "updates").toPath(), unrelated.toPath())
+        try {
+            assertFailsWith<IOException> { SignedReleaseClient.prepareAndroidUpdateCache(cache) }
+            assertEquals("keep", part.readText())
+        } finally {
+            Files.deleteIfExists(link)
+        }
+    }
+
     @Test
     fun `valid signed release downloads exact bytes and verifies existing destination again`() = server { host ->
         val artifact = "GOSTEX artifact тест".toByteArray()

@@ -267,6 +267,7 @@ internal class LauncherUpdates(private val activity: MainActivity) {
             var resumed = false
             try {
                 val restored = runInterruptible(Dispatchers.IO) {
+                    SignedReleaseClient.prepareAndroidUpdateCache(activity.cacheDir)
                     val fields = AndroidUpdateCache.fields.mapNotNull { field ->
                         prefs.readStringOrDefault("updates.cached.$field")?.let { field to it }
                     }.toMap()
@@ -353,7 +354,7 @@ internal class LauncherUpdates(private val activity: MainActivity) {
     private suspend fun downloadRelease(target: Release, generation: Long) {
         status = R.string.updates_downloading
         val file = runInterruptible(Dispatchers.IO) {
-            val folder = File(activity.cacheDir, "updates").apply { mkdirs() }
+            val folder = SignedReleaseClient.prepareAndroidUpdateCache(activity.cacheDir)
             val destination = artifactFile(target)
             folder.listFiles()?.filter { it.name.matches(Regex("gostex-[0-9]+\\.apk")) && it != destination }?.forEach { it.delete() }
             client.download(target, destination).also { verifyArchive(it, target) }

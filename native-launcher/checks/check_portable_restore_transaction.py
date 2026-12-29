@@ -4,11 +4,17 @@ import os
 import subprocess
 import tempfile
 from pathlib import Path
-from kotlin_toolchain import ROOT, JAVA, COMPILER
+from kotlin_toolchain import ROOT, JAVA, COMPILER, jar as gradle_jar
 
-jar=Path(os.environ.get('PORTABLE_TEST_JSON_JAR', ROOT/'.tools/native/test-json/json-20240303.jar'))
-if not jar.is_file() or hashlib.sha256(jar.read_bytes()).hexdigest()!='3cf6cd6892e32e2b4c1c39e0f52f5248a2f5b37646fdfbb79a66b46b618414ed':
-    raise SystemExit('Missing verified org.json test jar')
+local_json = ROOT / '.tools/native/test-json/json-20240303.jar'
+jar = (Path(os.environ['PORTABLE_TEST_JSON_JAR']) if os.environ.get('PORTABLE_TEST_JSON_JAR')
+       else local_json if local_json.is_file() else gradle_jar('org.json', 'json', '20180813'))
+verified_json = {
+    '3cf6cd6892e32e2b4c1c39e0f52f5248a2f5b37646fdfbb79a66b46b618414ed',
+    '518080049ba83181914419d11a25d9bc9833a2d729b6a6e7469fa52851356da8',
+}
+if not jar.is_file() or hashlib.sha256(jar.read_bytes()).hexdigest() not in verified_json:
+    raise SystemExit('Provide a verified org.json 20180813 or 20240303 test jar in PORTABLE_TEST_JSON_JAR')
 checks=r'''package tv.orbit.shield
 private class Store : PortableTransactionStorage {
     val values=mutableMapOf<String,String?>("games" to "old-games","prefs" to "old-prefs","covers" to null)

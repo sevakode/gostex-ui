@@ -15,13 +15,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableIntState
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.NonRestartableComposable
 import androidx.compose.runtime.State
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -46,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Text
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -64,7 +63,7 @@ import kotlinx.coroutines.withContext
 @Composable
 private fun TorrentDownloads(activity: MainActivity, backend: TorrBackend, initialFocus: FocusRequester, wide: Boolean) {
     val scope = rememberCoroutineScope()
-    val jobsState = TorrDownloadStore.jobs.collectAsState()
+    val jobsState = TorrDownloadStore.jobs.collectAsStateWithLifecycle()
     val liveProgressState = TorrDownloadLiveProgress.current.collectAsStateWithLifecycle()
     val entriesState = remember { mutableStateOf<List<TorrCatalogEntry>>(emptyList()) }
     var entries by entriesState
@@ -141,9 +140,9 @@ private fun TorrentDownloads(activity: MainActivity, backend: TorrBackend, initi
     }
     val hiddenFinishedState = remember(activity) { mutableStateOf(TorrDownloadHistory.read(activity)) }
     var hiddenFinished by hiddenFinishedState
-    DisposableEffect(activity) {
+    LifecycleStartEffect(key1 = activity) {
         val stopObserving = TorrDownloadHistory.observe(activity) { hiddenFinished = it }
-        onDispose { stopObserving() }
+        onStopOrDispose { stopObserving() }
     }
     val folderAccessPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         val saved = folderAccessRequest
@@ -286,12 +285,13 @@ private fun TorrentDownloads(activity: MainActivity, backend: TorrBackend, initi
     val showMediaTorrents = rememberTorrMediaVisibility()
     val mediaPrefs = remember(activity) { activity.getSharedPreferences("orbit", android.content.Context.MODE_PRIVATE) }
     var mediaRevision by remember { mutableIntStateOf(0) }
-    DisposableEffect(mediaPrefs) {
+    // resumeVersion below also covers library changes made while the launcher was stopped.
+    LifecycleStartEffect(mediaPrefs) {
         val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
             if (key == null || key == MovieLibraryStore.KEY) mediaRevision++
         }
         mediaPrefs.registerOnSharedPreferenceChangeListener(listener)
-        onDispose { mediaPrefs.unregisterOnSharedPreferenceChangeListener(listener) }
+        onStopOrDispose { mediaPrefs.unregisterOnSharedPreferenceChangeListener(listener) }
     }
     val linkedHashesState = remember { mutableStateOf<Set<String>?>(null) }
     var linkedHashes by linkedHashesState
@@ -497,7 +497,7 @@ private fun TorrDownloadOptionsUi(
     var unmeteredOnly by remember(activity) { mutableStateOf(TorrDownloadResumeOptions.unmeteredOnly(activity)) }
     var externalPowerOnly by remember(activity) { mutableStateOf(TorrDownloadResumeOptions.externalPowerOnly(activity)) }
     var savingResumeOption by remember { mutableStateOf(false) }
-    DisposableEffect(activity, resumePrefs) {
+    LifecycleStartEffect(activity, resumePrefs) {
         fun refreshResumeOptions() {
             resumeInterrupted = TorrDownloadResumeOptions.read(activity)
             unmeteredOnly = TorrDownloadResumeOptions.unmeteredOnly(activity)
@@ -508,7 +508,7 @@ private fun TorrDownloadOptionsUi(
         }
         resumePrefs.registerOnSharedPreferenceChangeListener(listener)
         refreshResumeOptions()
-        onDispose { resumePrefs.unregisterOnSharedPreferenceChangeListener(listener) }
+        onStopOrDispose { resumePrefs.unregisterOnSharedPreferenceChangeListener(listener) }
     }
     fun saveResumeOption(save: () -> Unit) {
         if (savingResumeOption) return
@@ -971,7 +971,7 @@ private fun DownloadWriteLimits(activity: MainActivity) {
     var regularRate by remember(context) { mutableIntStateOf(TorrDownloadWriteRate.read(context)) }
     var playbackRate by remember(context) { mutableIntStateOf(TorrDownloadWriteRate.readPlayback(context)) }
     var saving by remember { mutableStateOf(false) }
-    DisposableEffect(prefs) {
+    LifecycleStartEffect(prefs) {
         val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
             if (key == null || key == TorrDownloadWriteRate.KEY) regularRate = TorrDownloadWriteRate.read(context)
             if (key == null || key == TorrDownloadWriteRate.PLAYBACK_KEY) playbackRate = TorrDownloadWriteRate.readPlayback(context)
@@ -979,7 +979,7 @@ private fun DownloadWriteLimits(activity: MainActivity) {
         prefs.registerOnSharedPreferenceChangeListener(listener)
         regularRate = TorrDownloadWriteRate.read(context)
         playbackRate = TorrDownloadWriteRate.readPlayback(context)
-        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+        onStopOrDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
     }
 
     fun rateLabel(rate: Int, defaultLabel: Int): String = if (rate == 0) activity.getString(defaultLabel)

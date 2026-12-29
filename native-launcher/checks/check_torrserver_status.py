@@ -5,18 +5,16 @@ from threading import Thread
 import subprocess
 import tempfile
 
-ROOT = Path(__file__).resolve().parents[2]
-CACHE = ROOT / '.tools/native/gradle-cache/caches/modules-2/files-2.1'
-JAVA = ROOT / '.tools/native/jdk/jdk-21.0.13+9/Contents/Home/bin/java'
+from kotlin_toolchain import COMPILER as compiler, JAVA, ROOT, jar
 
-def jar(group, artifact, version):
-    return next((CACHE / group / artifact / version).glob('*/*.jar'))
+try:
+    json_jar = jar('org.json', 'json', '20180813')
+except RuntimeError:
+    # Older checkouts populated the default user cache separately.
+    json_jar = next((Path.home() / '.gradle/caches/modules-2/files-2.1/org.json/json/20180813').glob('*/json-20180813.jar'), None)
+    if json_jar is None:
+        raise
 
-compiler = [jar('org.jetbrains.kotlin', a, v) for a, v in [
-    ('kotlin-compiler-embeddable', '2.4.21'), ('kotlin-stdlib', '2.4.21'),
-    ('kotlin-script-runtime', '2.4.21'), ('kotlin-reflect', '1.6.10'),
-]] + [jar('org.jetbrains.kotlinx', 'kotlinx-coroutines-core-jvm', '1.9.0'), jar('org.jetbrains', 'annotations', '13.0')]
-json_jar = next((Path.home() / '.gradle/caches/modules-2/files-2.1/org.json/json/20180813').glob('*/*.jar'))
 
 class Handler(BaseHTTPRequestHandler):
     case = 0

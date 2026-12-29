@@ -13,6 +13,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 internal data class DownloadIndicator(val running: Boolean, val queued: Boolean, val fraction: Float?)
@@ -32,13 +33,13 @@ internal object DownloadsNavigation {
     val context = LocalContext.current
     val prefs = remember(context) { context.getSharedPreferences("orbit", Context.MODE_PRIVATE) }
     var value by remember(context) { mutableStateOf(DownloadsNavigation.visible(context)) }
-    DisposableEffect(context, prefs) {
+    LifecycleStartEffect(context, prefs) {
         val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
             if (key == null || key == DownloadsNavigation.KEY) value = DownloadsNavigation.visible(context)
         }
         prefs.registerOnSharedPreferenceChangeListener(listener)
         value = DownloadsNavigation.visible(context)
-        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+        onStopOrDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
     }
     return value
 }
@@ -52,7 +53,7 @@ internal object DownloadsNavigation {
 
 /** Uses the existing transfer state; no additional polling or background service. */
 @Composable internal fun DownloadsShortcut(active: Boolean, onClick: () -> Unit) {
-    val jobs by TorrDownloadStore.jobs.collectAsState()
+    val jobs by TorrDownloadStore.jobs.collectAsStateWithLifecycle()
     val journalState by TorrDownloadStartup.state.collectAsStateWithLifecycle()
     val liveProgress by TorrDownloadLiveProgress.current.collectAsStateWithLifecycle()
     val state = remember(jobs, liveProgress, journalState) {

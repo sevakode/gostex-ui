@@ -125,27 +125,39 @@ internal fun openMediaLibrary(context: Context, id: String? = null, playIfSingle
 }
 
 @Composable internal fun MediaScreen(activity: MainActivity, movies: List<SavedMovie>, ready: Boolean, failed: Boolean,
-    inputEnabled: Boolean, favorites: Set<String>, onMenu: (SavedMovie, FocusRequester) -> Unit, modifier: Modifier = Modifier) {
-    val addFocus = remember { FocusRequester() }
+    addFocus: FocusRequester, inputEnabled: Boolean, favorites: Set<String>, onMenu: (SavedMovie, FocusRequester) -> Unit, modifier: Modifier = Modifier) {
     val firstFocus = remember { FocusRequester() }
     val autoCover = rememberMediaAutoCover()
     var lastId by remember { mutableStateOf<String?>(null) }
-    var focusedOnce by remember { mutableStateOf(false) }
+    val selectedId = remember(movies, lastId) {
+        lastId?.takeIf { id -> movies.any { it.id == id } } ?: movies.firstOrNull()?.id
+    }
+    var focusedOnce by remember(movies.isEmpty()) { mutableStateOf(false) }
     LaunchedEffect(inputEnabled, ready, movies.isEmpty()) {
         if (ready && inputEnabled && !focusedOnce) {
             withFrameNanos { }
             focusedOnce = runCatching { (if (movies.isEmpty()) addFocus else firstFocus).requestFocus() }.getOrDefault(false)
         }
     }
+    val empty = ready && !failed && movies.isEmpty()
     Column(modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 42.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(tr(R.string.media_tab_title).uppercase(), color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.width(20.dp))
-            SettingRow(tr(R.string.media_manage), modifier = Modifier.widthIn(max = 240.dp).focusRequester(addFocus), onClick = { openMediaLibrary(activity) })
+            if (!empty) {
+                Spacer(Modifier.weight(1f))
+                SettingRow(tr(R.string.media_manage), modifier = Modifier.widthIn(max = 240.dp).focusRequester(addFocus),
+                    onClick = { openMediaLibrary(activity) })
+            }
         }
         if (!ready) Text(tr(R.string.movies_searching), color = Color.LightGray, modifier = Modifier.padding(42.dp))
         else if (failed) Text(tr(R.string.movies_corrupt), color = Color(0xFFFFA69A), modifier = Modifier.padding(42.dp))
-        else if (movies.isEmpty()) Text(tr(R.string.media_library_empty), color = Color.LightGray, modifier = Modifier.padding(42.dp))
+        else if (empty) LauncherEmptyState(
+            media = true, title = tr(R.string.launcher_media_empty_title), description = tr(R.string.media_library_empty),
+            modifier = Modifier.weight(1f).fillMaxWidth()
+        ) {
+            SettingRow(tr(R.string.media_manage), modifier = Modifier.widthIn(max = 280.dp).focusRequester(addFocus),
+                leadingIcon = CompactIcon.Add, onClick = { openMediaLibrary(activity) })
+        }
         else BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
             LazyVerticalGrid(columns = GridCells.Fixed(((maxWidth - (TileLayout.screenInset + TileLayout.focusInset) * 2 + TileLayout.gap) / (100.dp + TileLayout.gap)).toInt().coerceIn(1, LocalTileSize.current.columns + 2)),
                 modifier = Modifier.fillMaxSize(),
@@ -154,7 +166,7 @@ internal fun openMediaLibrary(context: Context, id: String? = null, playIfSingle
                 items(movies, key = { it.id }) { movie ->
                     LaunchedEffect(movie.id, movie.poster, autoCover) { if (autoCover) activity.fetchMediaCover(movie) }
                     val cardFocus = remember(movie.id) { FocusRequester() }
-                    MediaTile(movie, modifier = Modifier.fillMaxWidth().then(if (movie.id == (lastId ?: movies.first().id)) Modifier.focusRequester(firstFocus) else Modifier).focusRequester(cardFocus),
+                    MediaTile(movie, modifier = Modifier.fillMaxWidth().then(if (movie.id == selectedId) Modifier.focusRequester(firstFocus) else Modifier).focusRequester(cardFocus),
                         onFocus = { lastId = movie.id }, onClick = { openMediaLibrary(activity, movie.id, playIfSingle = true) },
                         onLongClick = { onMenu(movie, cardFocus) }, favorite = homeMovieKey(movie.id) in favorites, portrait = true)
                 }

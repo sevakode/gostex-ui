@@ -20,6 +20,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.tv.material3.Text
 
 internal data class ControllerState(val preference: String = "auto", val style: String = "remote", val name: String = "")
@@ -35,13 +36,13 @@ internal fun detectedControllerStyle(vendor: Int, name: String): String = when {
 
 @Composable internal fun ControllerProvider(content: @Composable () -> Unit) {
     val context = LocalContext.current
-    val prefs = remember { context.getSharedPreferences("orbit", Context.MODE_PRIVATE) }
-    val manager = remember { context.getSystemService(Context.INPUT_SERVICE) as InputManager }
+    val prefs = remember(context) { context.getSharedPreferences("orbit", Context.MODE_PRIVATE) }
+    val manager = remember(context) { context.getSystemService(Context.INPUT_SERVICE) as InputManager }
     var state by remember { mutableStateOf(ControllerState()) }
-    DisposableEffect(manager, prefs) {
+    LifecycleStartEffect(manager, prefs) {
         fun refresh() {
             val preference = prefs.readStringOrDefault("controllerIcons", "auto").takeIf { it in styles } ?: "auto"
-            val device = manager.inputDeviceIds.toList().mapNotNull(manager::getInputDevice).firstOrNull {
+            val device = manager.inputDeviceIds.asSequence().mapNotNull(manager::getInputDevice).firstOrNull {
                 !it.isVirtual && !it.name.contains("virtual", true) && it.name != "shield-ask-remote" && it.sources and InputDevice.SOURCE_GAMEPAD == InputDevice.SOURCE_GAMEPAD
             }
             state = ControllerState(preference, if (preference != "auto") preference else device?.let { detectedControllerStyle(it.vendorId, it.name) } ?: "remote", device?.name.orEmpty())
@@ -51,11 +52,14 @@ internal fun detectedControllerStyle(vendor: Int, name: String): String = when {
             override fun onInputDeviceRemoved(deviceId: Int) = refresh()
             override fun onInputDeviceChanged(deviceId: Int) = refresh()
         }
-        val preferenceListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key -> if (key == "controllerIcons") refresh() }
+        val preferenceListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key -> if (key == null || key == "controllerIcons") refresh() }
         manager.registerInputDeviceListener(listener, Handler(Looper.getMainLooper()))
         prefs.registerOnSharedPreferenceChangeListener(preferenceListener)
         refresh()
-        onDispose { manager.unregisterInputDeviceListener(listener); prefs.unregisterOnSharedPreferenceChangeListener(preferenceListener) }
+        onStopOrDispose {
+            manager.unregisterInputDeviceListener(listener)
+            prefs.unregisterOnSharedPreferenceChangeListener(preferenceListener)
+        }
     }
     CompositionLocalProvider(LocalController provides state, content = content)
 }

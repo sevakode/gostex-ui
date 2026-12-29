@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="torr_status_title">Estado de TorrServer</string>
-    <string name="torr_status_hint">Pulsa para comprobar el servidor local</string>
+    <string name="torr_status_title">Estado de TorrServer externo</string>
+    <string name="torr_status_hint">Pulsa para comprobar el servidor de este dispositivo en el puerto 8090</string>
     <string name="torr_status_checking">Comprobando…</string>
     <string name="torr_status_online">%1$s · torrents: %2$d · %3$d KiB/s</string>
     <string name="torr_status_auth">El servidor requiere autenticación</string>

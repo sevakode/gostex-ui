@@ -1,0 +1,112 @@
+"""Remote smoke test for an isolated English API 31 AVD (1280x720, density 160).
+
+Use the ARM64 candidate, default tabs, no games/media, at least one launchable
+app, and no Termux. Runs from the launcher's Home screen. No installs, clearing
+data, permission grants, or account entry. Do not use a personal profile.
+"""
+import argparse
+import os
+import re
+import subprocess
+import time
+from xml.etree import ElementTree
+
+PACKAGE = 'tv.orbit.shield'
+BACK, UP, DOWN, LEFT, RIGHT, OK = 4, 19, 20, 21, 22, 23
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--serial', required=True, help='Disposable emulator, e.g. emulator-5554')
+    args = parser.parse_args()
+    if not re.fullmatch(r'emulator-\d+', args.serial):
+        parser.error('An emulator serial is required')
+
+    def adb(*command):
+        return subprocess.check_output(
+            [os.environ.get('ADB', 'adb'), '-s', args.serial, *command], timeout=14, text=True
+        ).strip()
+
+    if adb('shell', 'getprop', 'ro.kernel.qemu') != '1':
+        parser.error('An emulator is required')
+
+    def keys(*codes):
+        for code in codes:
+            adb('shell', 'input', 'keyevent', str(code))
+            time.sleep(0.19)
+
+    def labels(root):
+        return {label for node in root.iter('node') if node.get('password') != 'true'
+                for label in (node.get('text'), node.get('content-desc')) if label}
+
+    def expect(step, focus=None, present=(), absent=()):
+        time.sleep(0.45)
+        raw = adb('exec-out', 'uiautomator', 'dump', '/dev/tty')
+        xml = raw.partition('</hierarchy>')[0] + '</hierarchy>'
+        root = ElementTree.fromstring(xml)
+        if root.find(f".//node[@package='{PACKAGE}']") is None:
+            raise RuntimeError(f'{step}: launcher not in foreground')
+        current = root.find(".//node[@focused='true']")
+        texts = labels(root)
+        if focus and (current is None or focus not in labels(current)):
+            raise RuntimeError(f'{step}: expected focus on {focus!r}')
+        for text in present:
+            if text not in texts:
+                raise RuntimeError(f'{step}: {text!r} not found')
+        for text in absent:
+            if text in texts:
+                raise RuntimeError(f'{step}: unexpected {text!r}')
+        print(f'PASS {step}', flush=True)
+
+    expect('launcher', present=['HOME', 'LIBRARY', 'MEDIA', 'Settings'])
+    keys(UP, RIGHT, OK)
+    expect('empty library', 'Add games', absent=['Hold · options'])
+    keys(UP)
+    expect('up to search', 'Search')
+    keys(RIGHT, RIGHT)
+    expect('folders', 'Folders')
+    # The collection action sits between the toolbar and the notice.
+    keys(OK, DOWN, DOWN)
+    expect('focus notice', 'Close', present=['Add a game or folder to see it here.'])
+    keys(BACK)
+    expect('return from notice', 'Add games', absent=['Close'])
+    keys(BACK)
+    time.sleep(0.45)
+    keys(UP, RIGHT, RIGHT, OK)
+    expect('empty media', 'Manage media', absent=['Hold · options'])
+    keys(BACK)
+    time.sleep(0.45)
+    keys(UP, RIGHT, RIGHT, RIGHT, OK)
+    expect('downloads', 'Add torrent file', present=['Browse the web'])
+    keys(BACK)
+    time.sleep(0.45)
+    keys(UP, RIGHT, RIGHT, RIGHT, RIGHT, RIGHT)
+    expect('header', 'Settings')
+    keys(OK)
+    expect('settings', 'Home sections')
+    keys(DOWN, DOWN, DOWN, DOWN, DOWN, OK)
+    expect('system', 'Initial setup')
+    keys(OK)
+    expect('first setup', 'Choose download folder', present=['Torrent engine for downloads'])
+    keys(BACK)
+    expect('parent', 'Initial setup')
+    keys(DOWN, OK)
+    expect('optional sign-in', 'Direct OpenAI API', present=['Subscriptions and API keys via Pi'])
+    keys(OK)
+    expect('direct setup', 'Enter API key', present=['platform.openai.com/api-keys'])
+    keys(BACK)
+    time.sleep(0.3)
+    keys(DOWN, OK)
+    expect('Pi guide', 'Open Termux installation guide', present=['github.com/termux/termux-app#installation'])
+    keys(BACK)
+    expect('return from Pi guide', 'Subscriptions and API keys via Pi')
+    keys(BACK)
+    expect('return from assistant', 'GOSTEX assistant')
+    keys(BACK)
+    expect('return from system', 'System')
+    keys(BACK)
+    expect('close settings', 'Settings', present=['HOME'])
+
+
+if __name__ == '__main__':
+    main()

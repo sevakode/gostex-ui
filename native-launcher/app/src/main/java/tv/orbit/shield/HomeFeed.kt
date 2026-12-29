@@ -92,7 +92,7 @@ internal data class HomeFeedRequest(val sequence: Long, val step: Int, val ancho
 
 @Composable internal fun HomeFeed(
     state: HomeFeedState, rows: List<HomeShelfContent>, favorites: Set<String>, ready: Boolean,
-    inputEnabled: Boolean, modifier: Modifier = Modifier,
+    emptyFocus: FocusRequester, inputEnabled: Boolean, modifier: Modifier = Modifier,
     onGameFocus: (Game) -> Unit,
     onGameOpen: (Game, FocusRequester) -> Unit,
     onGameMenu: (Game, FocusRequester) -> Unit,
@@ -121,7 +121,9 @@ internal data class HomeFeedRequest(val sequence: Long, val step: Int, val ancho
             if (runCatching { state.focus(row.shelf, key).requestFocus() }.getOrDefault(false)) return
         }
     }
-    var initialFocusDone by remember { mutableStateOf(false) }
+    // When hiding another tab brings Home back behind a dialog, the dialog owns
+    // the return target. Only a new shelf request should override that target.
+    var initialFocusDone by remember(rows.isEmpty()) { mutableStateOf(!inputEnabled) }
     LaunchedEffect(ready, state.request, rows.isNotEmpty(), inputEnabled) {
         if (!ready || !inputEnabled || currentRows.isEmpty()) return@LaunchedEffect
         if (initialFocusDone && state.handledSequence == state.request.sequence) return@LaunchedEffect
@@ -137,14 +139,23 @@ internal data class HomeFeedRequest(val sequence: Long, val step: Int, val ancho
     // Removal of the final favorite/video item can remove a whole row under an open menu.
     // Its dismissal requests restoration against this current list, never a stale card.
     if (rows.isEmpty()) {
-        val emptyFocus = remember { FocusRequester() }
+        if (!ready) {
+            Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Text(tr(R.string.apps_loading), color = Color(0xFFADADB0), fontSize = 18.sp)
+            }
+            return
+        }
         Column(modifier.fillMaxWidth().padding(42.dp), verticalArrangement = Arrangement.Center) {
             Text(tr(R.string.home_feed_empty), color = Color(0xFFADADB0), fontSize = 18.sp)
             Spacer(Modifier.height(18.dp))
             SettingRow(tr(R.string.home_feed_customize), modifier = Modifier.focusRequester(emptyFocus), onClick = onEmptySettings)
         }
-        LaunchedEffect(ready, inputEnabled) {
-            if (ready && inputEnabled) { withFrameNanos { }; runCatching { emptyFocus.requestFocus() } }
+        LaunchedEffect(inputEnabled, state.request) {
+            if (inputEnabled && (!initialFocusDone || state.handledSequence != state.request.sequence)) {
+                withFrameNanos { }
+                state.handledSequence = state.request.sequence
+                initialFocusDone = runCatching { emptyFocus.requestFocus() }.getOrDefault(false)
+            }
         }
         return
     }
@@ -158,9 +169,9 @@ internal data class HomeFeedRequest(val sequence: Long, val step: Int, val ancho
                 else -> 0
             }
             val index = rows.indexOfFirst { it.shelf == state.activeShelf }
-            if (!inputEnabled || step == 0 || (step < 0 && index <= 0)) false
+            if (!inputEnabled || step == 0 || index < 0 || index + step !in rows.indices) false
             else {
-                if (key.action == KeyEvent.ACTION_DOWN && key.repeatCount == 0 && !key.isCanceled && index + step in rows.indices) state.moveBy(step)
+                if (key.action == KeyEvent.ACTION_DOWN && key.repeatCount == 0 && !key.isCanceled) state.moveBy(step)
                 true
             }
         }, contentPadding = PaddingValues(top = 8.dp, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {

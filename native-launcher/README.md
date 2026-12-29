@@ -2,24 +2,46 @@
 
 GOSTEX UI is a TV launcher for apps, a local game library, downloads, and web browsing. The Android application requires Android 9 or later. Public development builds are available for ARM64. See [Android compatibility and tested workflows](docs/compatibility.md).
 
-## Get started
+## First launch with a remote
 
-1. Install a trusted GOSTEX APK through Android's system installer. The system may ask permission to install from the chosen source.
-2. Open GOSTEX and, if you want it as your home screen, select it using your device's Android home-app settings. The exact system screens depend on the device.
-3. Open **Library**, choose to add a game or folder, select its platform, and grant access through the Android file picker. A multi-file disc may require selecting its containing folder so the emulator can access its companion files.
-4. Open a game card to launch it. Install a supported external emulator separately. Some systems require firmware supplied by the user; the launcher does not include games or BIOS files.
-5. Use the settings panel to manage language, sections, library visibility, clocks, covers and other preferences. Hold a game or app tile to open its available actions.
-6. Open **Downloads** to add a direct file link, or choose **Browse the web** to find a link and review it in the queue. Install TorrServer for torrent transfers. Use Android's file picker to select a destination folder.
+1. Download the Android ARM64 APK from [GitHub Releases](https://github.com/sevakode/gostex-ui/releases/latest). Open it in Android's installer and approve the installation source if prompted. Launch GOSTEX from Apps.
+2. Move with the D-pad, press **OK** to select, and press **Back** to return one level. Hold **OK** on a game or app tile for more actions. Select the gear in the top bar to open **Settings** on the right.
+3. Open **System → Initial setup** to choose a download folder and review apps and permissions. If you see **Torrent engine for downloads** here, choose the built-in engine to skip external server setup. Access to other apps' media sessions is optional.
+4. To make Home open GOSTEX, choose **Settings → System → Default launcher** and select GOSTEX on the Android screen. Some devices restrict the Home app choice.
 
-Your ROMs and saves remain in their chosen locations; adding a source does not move them. If a drive is disconnected or permission is revoked, reconnect it or grant access again. Archive support and game launch compatibility depend on the platform and emulator; importing an archive does not mean its contents have been extracted or verified.
+## Games and storage
 
-## Covers, media and updates
+Choose **Library → ＋ Games**, select a system and pick a game file or folder in Android. For multi-file discs choose the folder containing all companion files. Open the game card and select Play. Install a compatible emulator and supply any required firmware separately. Adding a source leaves the original files in place.
 
-Cover selection and provider order are configurable. Some online providers require an individual API key; network access is optional for locally available content. A manual cover choice takes priority over automatic updates.
+If the Library tab is hidden, open **Settings → Media & library → Game library**. You can add games here or turn **Library tab** back on. To find new files on one drive, choose **Folders**, select the source and choose **Scan this folder again**. For lost access, reconnect the drive and choose **Restore folder access** for the same folder on the same drive.
 
-The media panel uses Android media sessions. Picture-in-picture depends on Android and the player application; the launcher does not decode video. The optional Grafana screensaver is configured by the user and requires access to the chosen server.
+Cover selection and provider order are configurable. Some online providers require their own API key. A manual cover choice takes priority over automatic updates.
 
-The update mechanism verifies signed manifests and uses Android's installation confirmation. A user can change or disable the update channel. Before upgrading an existing installation, use an APK signed with the same certificate so Android can preserve the app's data. Development builds and release preparation should not be treated as a verified stable release. See [updates and diagnostics](docs/updates.md).
+## Downloads and video
+
+Open **Downloads** in the top bar. If the shortcut is hidden, enable **Settings → Home sections → Downloads icon**. The queue and its preferences are separate. For folder and resume options, open **Settings → Media & library → Downloads**.
+
+- **Direct file** — Choose **Add download link**, enter a URL and select **Check link**. Alternatively, choose **Browse the web**, select a file and review the download. If the site requires a session, use the same link in the browser and explicitly approve session use over HTTPS.
+- **Torrent** — In **Settings → System → Services and app installers → Torrent engine for downloads**, choose **Built into GOSTEX** to use the bundled TorrServer (MatriX.151-gostex.1 in the 0.33.282 ARM64 release). **External TorrServe** is the initial selection and requires a separate app and server. The server status in **Services and app installers** checks only the external server. Builds without the bundled engine can omit the selector. Return to **Downloads** and choose **Add torrent file**. For a magnet, choose **Add via magnet link**, paste the link and select **Add magnet**. Select the files and destination. Existing jobs keep their original engine.
+- **Playback and transfer controls** — On a playable torrent video row, **OK** requests playback. Move right to **Pause** or **Resume** to control the transfer. Manual pauses persist even when **Continue downloads when GOSTEX opens** is enabled. If folder access expires, reconnect the drive and restore access before resuming.
+
+Playback and picture-in-picture depend on Android and the chosen player. The optional Grafana screensaver needs access to the configured server.
+
+## Updating and restoring
+
+Open **Settings → Updates and diagnostics → Check now**. Choose **Download update** if needed, then **Install verified update**. If Android requests permission to install apps, grant it to GOSTEX, return and choose Install again. Confirm in Android. If the prompt was interrupted, reopen the update screen and repeat the install step. Keep the installed app and use a newer APK with the same signing certificate. See [updates and diagnostics](docs/updates.md) for channel and verification details.
+
+| Goal | Steps |
+| --- | --- |
+| Move launcher preferences | **Settings → System → Settings backup → Export JSON**. On the other installation choose **Import JSON**, review and apply. |
+| Copy games and selected settings | **Settings → Media & library → Game library → Portable library copy → Choose destination**. Keep the originals until you have verified the copy. Back up emulator saves separately and reinstall apps separately. |
+| Restore a portable copy | Under **Portable library copy**, choose **Check a portable copy → Choose copy folder**. Select the copy, review conflicts and choose **Keep current** or **Use copy** for each group. Only **Restore library** and its confirmation apply the changes. Keep the copy drive connected because games remain in the selected folder. |
+
+## Optional assistant in local builds
+
+The assistant was tested separately from [public build 282](https://github.com/sevakode/gostex-ui/releases/tag/build-282). In a build with **Settings → System → GOSTEX assistant**, choose a direct OpenAI API key or [Pi through Termux](tools/pi/README.md) (setup guide in Russian). Pi can keep separate provider connections. GOSTEX remembers the selected model. Checking Pi locally does not verify the provider's live quota or account access.
+
+The selected provider receives messages and requested tool results. Anyone with the remote can use the configured account and charges may apply. Keep credentials out of chat. The assistant can search local lists and read download or playback status. Opening a screen, launching a game or app, and controlling transfers or playback require confirmation on the TV.
 
 ## Build
 
@@ -29,10 +51,20 @@ The Android app is in `app/`, with shared update code in `release-runtime/`. Use
 gradle -p native-launcher :app:assembleDebug :app:lintDebug
 ```
 
-Release builds require the intended signing configuration and release checks. A debug build is for testing; do not install it over an existing installation unless its signing identity matches. Tests in `checks/` cover specific contracts and do not replace device testing.
+Release builds require the intended signing configuration and release checks. Install a debug build over an existing installation only if its signing identity matches.
+
+### Check navigation with a remote
+
+Start the ARM64 candidate on a disposable English API 31 emulator at 1280×720 and 160 dpi. Use the default tabs, empty game and media collections, at least one launchable app and no Termux. Leave the launcher on Home. From the repository root, substitute the serial of that emulator below.
+
+```sh
+python3 native-launcher/checks/check_launcher_remote.py --serial emulator-5554
+```
+
+The script sends D-pad and Back events and checks focus, empty collections, downloads, initial setup and both assistant entry points. It stops before permissions or account entry. See [device coverage](docs/compatibility.md) for the remaining checks.
 
 ## Scope and limitations
 
-GOSTEX opens games in compatible external Android emulators and uses TorrServer for torrent transfers. The built-in browser uses Android System WebView. Linux and Steam Deck development has its own [setup guide](docs/steam-deck.md).
+The built-in browser uses Android System WebView. Game and archive support varies by emulator and platform. Linux and Steam Deck development has its own [setup guide](docs/steam-deck.md).
 
 The application source code is available under the [MIT License](../LICENSE). Game descriptions, artwork, fonts and dependencies have their own sources and licensing; see the attribution displayed in the app and their respective notices.

@@ -102,8 +102,12 @@ internal fun InitialSetupSettings(activity: MainActivity, rowFocus: (String) -> 
         onClick = activity::chooseTorrFolder)
     SettingRow(tr(R.string.app_catalog_title), tr(R.string.app_catalog_summary), rowFocus("setupApps"),
         onClick = onCatalog)
-    TorrServeInstallSetting(activity, rowFocus("setupTorrServe"))
-    TorrServerStatusSetting(rowFocus("setupTorrServer"))
+    val backend = TorrDownloadBackendOptions.observe(activity)
+    val bundledAvailable = remember(activity) { ManagedTorrServer.isAvailable(activity) }
+    TorrDownloadBackendSetting(activity, rowFocus("setupTorrBackend"), backend, available = bundledAvailable)
+    val showExternal = backend != TorrBackend.BUNDLED || !bundledAvailable
+    TorrServeInstallSetting(activity, rowFocus("setupTorrServe"), showWhenIdle = showExternal)
+    if (showExternal) TorrServerStatusSetting(rowFocus("setupTorrServer"))
     SettingRow(tr(R.string.media_access),
         tr(if (mediaGranted) R.string.media_access_granted else R.string.initial_setup_media_optional),
         rowFocus("setupMediaAccess"), onClick = {

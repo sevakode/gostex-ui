@@ -6,7 +6,7 @@
     <string name="pi_install">Instalar Pi en Termux</string>
     <string name="pi_requested">Solicitud enviada a Termux. Ábrelo para terminar y vuelve aquí.</string>
     <string name="pi_get">Abrir la guía de instalación de Termux</string>
-    <string name="pi_setup_intro">Elige cómo iniciar sesión en Pi. Después, cierra esta ventana y elige proveedor y modelo.</string>
+    <string name="pi_setup_intro">Si aún no tienes Pi, instálalo primero. Luego inicia sesión, cierra esta ventana y elige proveedor y modelo.</string>
     <string name="pi_setup_steps">Activa allow-external-apps=true en ~/.termux/termux.properties y reinicia Termux. Permite ejecutar comandos solo a apps de confianza. Espera a que termine cada paso. Si ya tienes Node 22.19+ y npm, instala Pi directamente.</string>
     <string name="pi_terminal">Abrir Termux</string>
     <string name="pi_node">Instalar Node.js, npm, Git y bibliotecas</string>
@@ -15,4 +15,5 @@
     <string name="pi_remove_confirm">¿Quitar %1$s del perfil de Pi para GOSTEX? La suscripción seguirá activa.</string>
     <string name="pi_configured">Modelo configurado en Pi. El acceso del plan se comprueba con la primera solicitud.</string>
     <string name="pi_check">Comprobar configuración de Pi</string>
+    <string name="pi_guide_failed">No se pudo abrir la guía en la TV. Usa la dirección de abajo en tu teléfono.</string>
 </resources>

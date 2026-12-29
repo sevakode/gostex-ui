@@ -93,6 +93,7 @@ private class AgentSession(
     var route by mutableStateOf<PiRoute?>(null)
     var history by mutableStateOf(emptyList<GostexAgentMessage>())
     var status by mutableIntStateOf(0)
+    var directSetup by mutableStateOf(false)
     var editor by mutableStateOf<Editor?>(null)
     var approval by mutableStateOf<Approval?>(null)
     var busy by mutableStateOf(true)
@@ -103,6 +104,7 @@ private class AgentSession(
         pi = withContext(Dispatchers.IO) { GostexAgentPi.selected(activity) }
         credentials = withContext(Dispatchers.IO) { GostexAgentConnection.read(activity) }
         model = credentials?.model ?: withContext(Dispatchers.IO) { GostexAgentConnection.selectedModel(activity) }
+        if (credentials != null || pi != null) directSetup = false
         busy = false
     }
 
@@ -231,10 +233,12 @@ internal fun GostexAgentPanel(
     val playback = rememberUpdatedState(mediaPlayback)
     val scope = rememberCoroutineScope()
     val session = remember(activity) { AgentSession(activity, scope) { playback.value } }
+    var installed by remember(activity) { mutableStateOf(GostexPiTransport.installed(activity)) }
     LaunchedEffect(session) { session.load() }
     DisposableEffect(session) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP) session.stop()
+            if (event == Lifecycle.Event.ON_RESUME) installed = GostexPiTransport.installed(activity)
         }
         activity.lifecycle.addObserver(observer)
         onDispose {
@@ -253,16 +257,15 @@ internal fun GostexAgentPanel(
         else Text(tr(R.string.gostex_agent_title) + "…", first.focusable(), color = agentAccent)
     } else {
         if (owner == null && pi == null) {
-            PiRows(session, first)
-            SettingRow(tr(R.string.gostex_agent_connect)) { session.editor = Editor.KEY }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Image(painterResource(R.drawable.gostex_agent_keys), tr(R.string.gostex_agent_key), Modifier.size(111.dp))
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    AgentNote(tr(R.string.gostex_agent_intro))
-                    Text(tr(R.string.gostex_agent_url).removePrefix("https://"), color = agentAccent, fontSize = 13.sp)
-                }
+            AgentNote(tr(R.string.gostex_agent_optional))
+            if (installed) PiRows(session, installed, first)
+            SettingRow(tr(R.string.gostex_agent_connect), tr(R.string.gostex_agent_billing),
+                if (installed) Modifier else first) {
+                session.status = 0
+                session.directSetup = true
             }
-            AgentNote(tr(R.string.gostex_agent_billing))
+            if (!installed) PiRows(session, installed)
+            if (session.directSetup) DirectSetup(session)
         } else {
             val connection = pi?.let { "Pi · ${it.provider} · ${it.model}" } ?: "OpenAI · ${session.model}"
             SettingRow(tr(R.string.gostex_agent_chat), connection, first) { session.editor = Editor.CHAT }
@@ -276,29 +279,27 @@ internal fun GostexAgentPanel(
             }
         }
         if (pi != null) {
-            PiRows(session)
+            PiRows(session, installed)
             SettingRow(tr(R.string.pi_check)) { session.verifyPi(pi, save = false) }
             SettingRow(tr(if (owner == null) R.string.gostex_agent_pi_leave else R.string.gostex_agent_pi_direct)) {
                 session.route = PiRoute.DISCONNECT
             }
             AgentMessage(tr(R.string.gostex_agent_pi_privacy), Color(0xFFCCCCCC))
-        } else {
+        } else if (owner != null) {
             SettingRow(tr(R.string.gostex_agent_model), session.model) { session.editor = Editor.MODEL }
-            if (owner != null) {
-                SettingRow(tr(R.string.gostex_agent_check)) { session.verify(owner, save = false) }
-                SettingRow(tr(R.string.gostex_agent_replace)) { session.editor = Editor.KEY }
-                SettingRow(tr(R.string.gostex_agent_disconnect)) { session.editor = Editor.DISCONNECT }
-                PiRows(session)
-            }
+            SettingRow(tr(R.string.gostex_agent_check)) { session.verify(owner, save = false) }
+            SettingRow(tr(R.string.gostex_agent_replace)) { session.editor = Editor.KEY }
+            SettingRow(tr(R.string.gostex_agent_disconnect)) { session.editor = Editor.DISCONNECT }
+            PiRows(session, installed)
             AgentMessage(tr(R.string.gostex_agent_privacy), Color(0xFFCCCCCC))
         }
     }
     // Fast local operations can finish within one frame, skipping the busy composition.
-    LaunchedEffect(session.busy, session.cancellable, session.history, owner, session.model, pi) {
+    LaunchedEffect(session.busy, session.cancellable, session.history, owner, session.model, pi, installed) {
         withFrameNanos { }
         initialFocus.requestFocus()
     }
-    PiDialogs(session)
+    PiDialogs(session, installed)
     session.approval?.let { pending ->
         key(pending) {
             AgentConfirm(pending.title, pending.target, R.string.gostex_agent_approve) {
@@ -317,25 +318,57 @@ internal fun GostexAgentPanel(
 }
 
 @Composable
-private fun PiRows(session: AgentSession, modifier: Modifier = Modifier) {
+private fun DirectSetup(session: AgentSession) {
+    val dismiss = { session.directSetup = false }
+    AgentDialog(dismiss) {
+        val initial = remember { FocusRequester() }
+        Text(tr(R.string.gostex_agent_connect), color = Color.White, fontSize = 18.sp)
+        if (session.status != 0) AgentNote(tr(session.status))
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Image(painterResource(R.drawable.gostex_agent_keys), tr(R.string.gostex_agent_key), Modifier.size(111.dp))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                AgentNote(tr(R.string.gostex_agent_intro))
+                Text(tr(R.string.gostex_agent_url).removePrefix("https://"), color = agentAccent, fontSize = 13.sp)
+            }
+        }
+        SettingRow(tr(R.string.gostex_agent_enter), modifier = Modifier.focusRequester(initial)) {
+            session.editor = Editor.KEY
+        }
+        SettingRow(tr(R.string.gostex_agent_model), session.model) { session.editor = Editor.MODEL }
+        AgentNote(tr(R.string.gostex_agent_privacy))
+        SettingRow(tr(R.string.back), onClick = dismiss)
+        LaunchedEffect(Unit) {
+            withFrameNanos { }
+            initial.requestFocus()
+        }
+    }
+}
+
+@Composable
+private fun PiRows(session: AgentSession, installed: Boolean, modifier: Modifier = Modifier) {
     fun open(route: PiRoute) {
         session.status = 0
         val context = session.activity
         when {
-            !GostexPiTransport.installed(context) -> {
-                session.status = R.string.gostex_agent_pi_missing
-                session.route = PiRoute.SETUP
-            }
+            !GostexPiTransport.installed(context) -> session.route = PiRoute.SETUP
             route == PiRoute.CATALOG && GostexPiTransport.permitted(context) -> session.fetchCatalog()
             else -> session.route = route
         }
     }
-    SettingRow(tr(R.string.gostex_agent_pi_choose), modifier = modifier) { open(PiRoute.CATALOG) }
-    SettingRow(tr(R.string.gostex_agent_pi_setup), tr(R.string.gostex_agent_pi_guide)) { open(PiRoute.SETUP) }
+    if (installed) {
+        SettingRow(tr(R.string.gostex_agent_pi_choose), tr(R.string.gostex_agent_pi_ready), modifier) {
+            open(PiRoute.CATALOG)
+        }
+        SettingRow(tr(R.string.gostex_agent_pi_setup), tr(R.string.gostex_agent_pi_guide)) { open(PiRoute.SETUP) }
+    } else {
+        SettingRow(tr(R.string.gostex_agent_pi_start), tr(R.string.gostex_agent_pi_requires), modifier) {
+            open(PiRoute.SETUP)
+        }
+    }
 }
 
 @Composable
-private fun PiDialogs(session: AgentSession) {
+private fun PiDialogs(session: AgentSession, installed: Boolean) {
     val context = session.activity
     val route = session.route
     val dismiss = { session.route = null }
@@ -355,7 +388,6 @@ private fun PiDialogs(session: AgentSession) {
         val observer = LifecycleEventObserver { _, event ->
             // Termux may have just been installed while the setup dialog stayed open.
             if (event == Lifecycle.Event.ON_RESUME && GostexPiTransport.installed(context)) {
-                if (session.status == R.string.gostex_agent_pi_missing) session.status = 0
                 if (!GostexPiTransport.permitted(context)) needsGrant = true
             }
         }
@@ -390,7 +422,7 @@ private fun PiDialogs(session: AgentSession) {
         // Installation or the grant changed while opening the prompt. Allow a manual retry.
         LaunchedEffect(Unit) { dismiss() }
     } else if (route == PiRoute.SETUP) {
-        GostexPiSetup(context, onAccountChange = { provider ->
+        GostexPiSetup(context, installed, onAccountChange = { provider ->
             if (session.pi?.provider == provider) session.history = emptyList()
         }, onDone = dismiss)
     }

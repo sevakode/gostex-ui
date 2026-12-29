@@ -51,6 +51,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.graphics.Color
@@ -1924,11 +1925,11 @@ class MainActivity : ComponentActivity() {
     val appsOptions = LocalAppsOptions.current
     val downloadsVisible = rememberDownloadsVisible()
     val mediaTabVisible = rememberMediaTabVisible()
-    val visibleTabs = remember(libraryOptions.tabVisible, appsOptions.tabVisible, mediaTabVisible, tab) {
+    val visibleTabs = remember(libraryOptions.tabVisible, appsOptions.tabVisible, mediaTabVisible) {
         buildList {
             add("home")
             if (libraryOptions.tabVisible) add("library")
-            if (mediaTabVisible || tab == "movies") add("movies")
+            if (mediaTabVisible) add("movies")
             if (appsOptions.tabVisible) add("apps")
         }
     }
@@ -2396,8 +2397,8 @@ private fun settingsTitle(section: String): Int = when {
             listOf("addGames", "rescanGames", "folders", "portableCopy", "covers", "ndsEmulator", "androidGames", "groupVersions", "libraryTab", "appsTab")
         "localeGroup" -> listOf("language", "clock")
         "systemGroup" -> listOf("firstSetup", "gostexAgent", "network", "browserSearch", "browserQuickDownload", "defaultHome", "shield", "services", "settingsCopy", "remote")
-        "firstSetup" -> listOf("setupStorage", "setupApps", "setupTorrServer", "setupTorrServe", "setupMediaAccess", "setupHome")
-        "services" -> listOf("appCatalog", "vlcGostex", "torrServer", "torrServeInstall", "revancedManager")
+        "firstSetup" -> listOf("setupStorage", "setupApps", "setupTorrBackend", "setupTorrServe", "setupTorrServer", "setupMediaAccess", "setupHome")
+        "services" -> listOf("appCatalog", "vlcGostex", "torrBackend", "torrServer", "torrServeInstall", "revancedManager")
         "portableCopy" -> listOf("copyAction", "portablePreview")
         "settingsCopy" -> listOf("export", "import")
         else -> emptyList()
@@ -2555,8 +2556,10 @@ private fun settingsTitle(section: String): Int = when {
                 Spacer(Modifier.width(8.dp))
             }
             Column(Modifier.weight(1f)) {
-                Text(title, color = if (focused) Ink else White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 2)
-                if (value.isNotEmpty()) Text(value, color = if (focused) Ink else Muted, fontSize = 12.sp)
+                Text(title, color = if (focused) Ink else White, fontWeight = FontWeight.SemiBold,
+                    fontSize = 14.sp, lineHeight = 18.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (value.isNotEmpty()) Text(value, Modifier.padding(top = 2.dp),
+                    color = if (focused) Ink else Color(0xFFC1C1C6), fontSize = 13.sp, lineHeight = 17.sp)
             }
             Spacer(Modifier.width(12.dp))
             Text(trailing, color = if (focused) Ink else Muted, fontSize = 20.sp)
@@ -2949,8 +2952,20 @@ private fun OrbitScreen(
         LauncherNoticeHost(activity.notices, activity, Modifier.align(Alignment.BottomCenter),
             active = !settingsOpen && !mediaOpen && !searchOpen && tileMenu == null && membershipItem == null && favoriteOrderItem == null && activity.coverEditorId == null,
             onRestoreFocus = {
-                if (tab == "home" && detail == null) feedState.restore(feedState.anchor())
-                else runCatching { firstFocus.requestFocus() }
+                if (tab == "home" && detail == null && shelfContents.isNotEmpty()) {
+                    feedState.restore(feedState.anchor())
+                } else {
+                    // The empty collection, downloads and media screens have no game tile.
+                    val target = when {
+                        detail != null -> firstFocus
+                        tab == "library" && libraryIsEmpty && searchQueryState.value.isNotBlank() -> searchFocus
+                        tab == "library" && libraryIsEmpty -> addGamesFocus
+                        else -> firstFocus
+                    }
+                    if (!runCatching { target.requestFocus() }.getOrDefault(false)) {
+                        runCatching { settingsFocus.requestFocus() }
+                    }
+                }
             })
     }
 }
@@ -3105,7 +3120,7 @@ private fun OrbitBrowse(
             settingsOpen = true
         }
         if (tab == "home") {
-            HomeFeed(feedState, shelfContents, favoriteRefs, ready = loadedApps != null,
+            HomeFeed(feedState, shelfContents, favoriteRefs, emptyFocus = firstFocus, ready = loadedApps != null,
                 inputEnabled = !settingsOpen && !mediaOpen && !searchOpen && tileMenu == null && membershipItem == null && favoriteOrderItem == null,
                 modifier = Modifier.weight(1f), onGameFocus = selectGame,
                 onGameOpen = openGame, onGameMenu = gameMenu,
@@ -3114,11 +3129,11 @@ private fun OrbitBrowse(
                 onMovieCover = activity::fetchMediaCover,
                 onEmptySettings = { settingsInitialSection = "homeOptions"; settingsOpen = true })
         } else if (tab == "movies") {
-            MediaScreen(activity, movies, movieResult != null, movieResult?.isFailure == true,
+            MediaScreen(activity, movies, movieResult != null, movieResult?.isFailure == true, firstFocus,
                 inputEnabled = !settingsOpen && !mediaOpen && tileMenu == null && membershipItem == null && favoriteOrderItem == null,
                 favorites = favoriteRefs, onMenu = movieMenu, modifier = Modifier.weight(1f))
         } else if (tab == "downloads") {
-            OrbitDownloadsTab(activity)
+            OrbitDownloadsTab(activity, firstFocus)
         } else if (tab == "apps") {
             AppsScreen(apps, ready = loadedApps != null, favorites = favoriteRefs,
                 selectedPackage = selectedAppPackage, onSelect = { selectedAppPackage = it },
@@ -3134,7 +3149,15 @@ private fun OrbitBrowse(
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 36.dp, vertical = 8.dp)) {
             Box(Modifier.weight(1f).horizontalScroll(rememberScrollState())) {
-                ControlHints(R.string.control_select, R.string.back, showHomeNavigation = tab == "home", showHoldMenu = true)
+                ControlHints(R.string.control_select, R.string.back,
+                    showHomeNavigation = tab == "home" && shelfContents.size > 1,
+                    showHoldMenu = when (tab) {
+                        "home" -> shelfContents.isNotEmpty()
+                        "library" -> !libraryIsEmpty
+                        "apps" -> apps.isNotEmpty()
+                        "movies" -> movies.isNotEmpty()
+                        else -> false
+                    })
             }
             Spacer(Modifier.width(8.dp)); Text("GOSTEX", color = Lime, fontSize = 10.sp, fontFamily = FontFamily.Monospace, letterSpacing = 1.sp, maxLines = 1)
         }
@@ -3190,7 +3213,9 @@ private fun OrbitHeader(
     var settingsOpen by settingsOpenState
     var settingsInitialSection by settingsInitialSectionState
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-      if (maxWidth < 600.dp) {
+      val fontScale = LocalConfiguration.current.fontScale.coerceAtLeast(1f)
+      val compactTabs = maxWidth < 1040.dp * fontScale
+      if (maxWidth < 800.dp * fontScale) {
         Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 8.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f)) {
@@ -3219,7 +3244,7 @@ private fun OrbitHeader(
             Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 LazyRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(visibleTabs, key = { it }) { label ->
-                        Action(tabTitle(label), compact = true, active = tab == label, onClick = { tab = label; platform = "all" })
+                        LauncherTab(label, tab == label, compact = true) { tab = label; platform = "all" }
                     }
                 }
                 if (downloadsVisible) { Spacer(Modifier.width(6.dp)); DownloadsShortcut(tab == "downloads") { tab = "downloads"; platform = "all" } }
@@ -3230,7 +3255,7 @@ private fun OrbitHeader(
         Image(painterResource(R.drawable.gostex_logo), contentDescription = "GOSTEX", modifier = Modifier.width(100.dp).height(34.dp))
         Spacer(Modifier.width(24.dp))
         visibleTabs.forEach { label ->
-            Action(tabTitle(label), compact = true, active = tab == label, onClick = { tab = label; platform = "all" })
+            LauncherTab(label, tab == label, compact = compactTabs) { tab = label; platform = "all" }
             Spacer(Modifier.width(6.dp))
         }
         if (downloadsVisible) { DownloadsShortcut(tab == "downloads") { tab = "downloads"; platform = "all" }; Spacer(Modifier.width(6.dp)) }
@@ -3255,8 +3280,7 @@ private fun OrbitHeader(
 }
 
 @Composable @NonRestartableComposable
-private fun ColumnScope.OrbitDownloadsTab(activity: MainActivity) {
-    val downloadsFocus = remember { FocusRequester() }
+private fun ColumnScope.OrbitDownloadsTab(activity: MainActivity, downloadsFocus: FocusRequester) {
     LaunchedEffect(activity.openDownloadsRequested) {
         if (activity.openDownloadsRequested) {
             withFrameNanos { }
@@ -3365,12 +3389,17 @@ private fun ColumnScope.OrbitLibraryTab(
     if (libraryIsEmpty) Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
         if (waitingForAndroidGames) Text(tr(R.string.apps_loading), Modifier.padding(horizontal = 36.dp), color = Muted, fontSize = 18.sp)
         else if (searchQuery.isNotBlank()) Text(tr(R.string.search_empty), Modifier.padding(horizontal = 36.dp), color = Muted, fontSize = 18.sp)
-        else Column(Modifier.widthIn(max = 660.dp).padding(horizontal = 36.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(tr(R.string.library_empty_title), color = White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-            Text(tr(R.string.library_import_steps, tr(R.string.add_games)), color = Muted, fontSize = 14.sp, lineHeight = 22.sp)
-            Action(if (activity.scanning) tr(R.string.scanning) else tr(R.string.add_games), modifier = Modifier.focusRequester(addGamesFocus),
-                onClick = { if (!activity.scanning) activity.chooseFolder(if (games.isEmpty() || platform == "android-apps") "all" else platform) })
-            Text(tr(R.string.library_optional_hint), color = Muted, fontSize = 12.sp, lineHeight = 17.sp)
+        else LauncherEmptyState(
+            media = false, title = tr(R.string.library_empty_title),
+            description = tr(R.string.library_import_steps), hint = tr(R.string.library_optional_hint),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            SettingRow(tr(if (activity.scanning) R.string.scanning else R.string.launcher_add_games),
+                modifier = Modifier.widthIn(max = 280.dp).focusRequester(addGamesFocus).focusProperties {
+                    if (games.isEmpty() && !showAndroidGamesFilter) up = searchFocus
+                },
+                leadingIcon = CompactIcon.Add,
+                onClick = { if (!activity.scanning) activity.chooseFolder(if (platform == "android-apps") "all" else platform) })
         }
     } else BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
       LazyVerticalGrid(columns = GridCells.Fixed(TileLayout.columns(maxWidth, LocalTileSize.current)), state = libraryScroll,

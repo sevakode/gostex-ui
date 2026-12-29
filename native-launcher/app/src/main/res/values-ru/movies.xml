@@ -64,7 +64,7 @@
     <string name="media_tab_title">Медиа</string>
     <string name="media_tab_visibility">Показывать вкладку медиа</string>
     <string name="media_manage">Управление медиа</string>
-    <string name="media_library_empty">Пока нет медиа. Выбери «Управление медиа», чтобы добавить фильм или сериал.</string>
+    <string name="media_library_empty">Найди фильм или сериал по названию либо добавь торрент-файл, magnet-ссылку или ссылку на видео.</string>
     <string name="media_auto_cover">Автоматически загружать обложки медиа</string>
     <string name="media_options">Параметры медиа</string>
     <string name="sections_media_label">Медиа · %1$s</string>

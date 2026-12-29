@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="launcher_add_games">Добавить игры</string>
+    <string name="launcher_media_empty_title">Твои фильмы и сериалы</string>
+</resources>

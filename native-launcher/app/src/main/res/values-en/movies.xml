@@ -64,7 +64,7 @@
     <string name="media_tab_title">Media</string>
     <string name="media_tab_visibility">Show media tab</string>
     <string name="media_manage">Manage media</string>
-    <string name="media_library_empty">No media yet. Choose “Manage media” to add a film or series.</string>
+    <string name="media_library_empty">Find a title or add a torrent file, magnet link or video URL to your media library.</string>
     <string name="media_auto_cover">Automatically load media covers</string>
     <string name="media_options">Media options</string>
     <string name="sections_media_label">Media · %1$s</string>

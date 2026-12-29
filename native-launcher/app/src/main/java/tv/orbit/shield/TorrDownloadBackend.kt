@@ -60,9 +60,12 @@ internal suspend fun <T> withDownloadTorrServer(
 }
 
 @Composable
-internal fun TorrDownloadBackendSetting(activity: MainActivity, modifier: Modifier = Modifier) {
-    val backend = TorrDownloadBackendOptions.observe(activity)
-    val available = remember(activity) { ManagedTorrServer.isAvailable(activity) }
+internal fun TorrDownloadBackendSetting(
+    activity: MainActivity,
+    modifier: Modifier = Modifier,
+    backend: TorrBackend = TorrDownloadBackendOptions.observe(activity),
+    available: Boolean = remember(activity) { ManagedTorrServer.isAvailable(activity) },
+) {
     if (!available && backend == TorrBackend.EXTERNAL) return
     val label = tr(when {
         backend == TorrBackend.EXTERNAL -> R.string.torr_backend_external

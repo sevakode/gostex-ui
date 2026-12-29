@@ -3,8 +3,8 @@
     <string name="gostex_agent_title">Asistente de GOSTEX</string>
     <string name="gostex_agent_summary">Suscripciones con Pi, claves de API y control del dispositivo</string>
     <string name="gostex_agent_url">https://platform.openai.com/api-keys</string>
-    <string name="gostex_agent_intro">Escanea el código para crear una clave. Pégala en la TV con el teclado del teléfono vinculado.</string>
-    <string name="gostex_agent_billing">El uso de la API se cobra aparte de ChatGPT.</string>
+    <string name="gostex_agent_intro">Si ya tienes una clave, introdúcela abajo. Para crearla, escanea el código con tu teléfono.</string>
+    <string name="gostex_agent_billing">Usa tu clave o crea una con el código QR. La API se cobra aparte de ChatGPT.</string>
     <string name="gostex_agent_play_media">¿Iniciar reproducción?</string>
     <string name="gostex_agent_pause_media">¿Pausar reproducción?</string>
     <string name="gostex_agent_next_media">¿Pasar al siguiente elemento?</string>
@@ -46,8 +46,8 @@
     <string name="gostex_agent_error">No se pudo completar la solicitud. Vuelve a intentarlo.</string>
     <string name="gostex_agent_pi_choose">Pi · elegir proveedor y modelo</string>
     <string name="gostex_agent_pi_setup">Configurar Pi e iniciar sesión</string>
-    <string name="gostex_agent_pi_guide">Conecta una suscripción o añade una clave de API en Pi desde Termux. Las credenciales se quedan en Pi.</string>
-    <string name="gostex_agent_pi_missing">Instala y abre Termux primero. Configura Pi allí y vuelve aquí.</string>
+    <string name="gostex_agent_pi_guide">Instala Pi o gestiona suscripciones y claves en Termux. Las credenciales se quedan en Pi.</string>
+    <string name="gostex_agent_pi_missing">Escanea el código para ver la guía. Instala Termux en la TV y ábrelo una vez. Después vuelve aquí para configurar Pi.</string>
     <string name="gostex_agent_pi_access">Permitir acceso a Termux</string>
     <string name="gostex_agent_pi_permission">Para iniciar Pi, GOSTEX necesita permiso para ejecutar comandos en Termux.</string>
     <string name="gostex_agent_pi_denied">Acceso a Termux denegado. Actívalo en los permisos de la app en Android y vuelve a intentarlo.</string>
@@ -61,4 +61,9 @@
     <string name="gostex_agent_pi_direct">Cambiar a la API directa de OpenAI</string>
     <string name="gostex_agent_pi_forget">¿Borrar el chat y la selección de Pi en esta TV? Se conserva la clave directa de OpenAI. Cierra la sesión de Pi por separado en Termux.</string>
     <string name="gostex_agent_pi_privacy">Pi envía el chat y los datos solicitados del dispositivo al proveedor elegido. Cualquiera con el control remoto puede usar la cuenta. Puede haber cargos.</string>
+    <string name="gostex_agent_optional">Elige cómo conectarte. Puedes usar GOSTEX sin asistente.</string>
+    <string name="gostex_agent_enter">Introducir clave de API</string>
+    <string name="gostex_agent_pi_start">Suscripciones y claves con Pi</string>
+    <string name="gostex_agent_pi_requires">Requiere Termux. Abre la guía de instalación para empezar.</string>
+    <string name="gostex_agent_pi_ready">Para cuentas ya conectadas en Pi.</string>
 </resources>

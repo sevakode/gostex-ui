@@ -106,12 +106,18 @@ internal object TorrServeInstaller {
     }
 }
 
-@Composable internal fun TorrServeInstallSetting(activity: MainActivity, modifier: Modifier = Modifier) {
+@Composable internal fun TorrServeInstallSetting(
+    activity: MainActivity,
+    modifier: Modifier = Modifier,
+    showWhenIdle: Boolean = true,
+) {
+    var busy by remember { mutableStateOf(false) }
+    var stagedName by rememberSaveable { mutableStateOf<String?>(null) }
+    // Keep the download scope and Android result callback alive across an engine change.
+    if (!showWhenIdle && !busy && stagedName == null) return
     val owner = LocalLifecycleOwner.current
     var revision by remember { mutableIntStateOf(0) }
-    var busy by remember { mutableStateOf(false) }
     var message by rememberSaveable { mutableStateOf<Int?>(null) }
-    var stagedName by rememberSaveable { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val installer = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val name = stagedName ?: return@rememberLauncherForActivityResult

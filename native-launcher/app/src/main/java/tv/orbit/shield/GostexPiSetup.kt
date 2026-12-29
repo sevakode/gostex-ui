@@ -2,7 +2,10 @@ package tv.orbit.shield
 
 import android.content.ComponentName
 import android.content.Intent
-import android.net.Uri
+import androidx.core.net.toUri
+import androidx.compose.foundation.Image
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.res.painterResource
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -11,6 +14,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Text
 
+private const val TERMUX_GUIDE = "https://github.com/termux/termux-app#installation"
 private const val PREFIX = "/data/data/com.termux/files/usr/bin"
 private const val HOME = "/data/data/com.termux/files/home"
 private const val ROOT = "$HOME/.gostex-pi"
@@ -35,8 +39,7 @@ private val apiProviders = linkedMapOf(
 )
 
 private fun MainActivity.openTermux(): Boolean {
-    val launch = packageManager.getLaunchIntentForPackage("com.termux") ?:
-        Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/termux/termux-app#installation"))
+    val launch = packageManager.getLaunchIntentForPackage("com.termux") ?: return false
     return runCatching { startActivity(launch) }.isSuccess
 }
 
@@ -78,11 +81,15 @@ private fun MainActivity.startPiSetup(page: SetupPage, provider: String): Boolea
 }
 
 @Composable
-internal fun GostexPiSetup(activity: MainActivity, onAccountChange: (String) -> Unit, onDone: () -> Unit) {
+internal fun GostexPiSetup(
+    activity: MainActivity,
+    installed: Boolean,
+    onAccountChange: (String) -> Unit,
+    onDone: () -> Unit,
+) {
     var page by remember { mutableStateOf(SetupPage.MAIN) }
     var pending by remember { mutableStateOf<String?>(null) }
     var status by remember { mutableIntStateOf(0) }
-    val installed = GostexPiTransport.installed(activity)
     fun open(target: SetupPage) { pending = null; status = 0; page = target }
     fun run(id: String) {
         val started = activity.startPiSetup(page, id)
@@ -98,7 +105,7 @@ internal fun GostexPiSetup(activity: MainActivity, onAccountChange: (String) -> 
             else -> onDone()
         }
     }
-    key(page, pending) {
+    key(page, pending, installed) {
         AgentDialog(back) {
             val initialFocus = remember { FocusRequester() }
             val first = Modifier.focusRequester(initialFocus)
@@ -106,9 +113,13 @@ internal fun GostexPiSetup(activity: MainActivity, onAccountChange: (String) -> 
             if (status != 0) Text(tr(status), color = Color(0xFFCCFF00), fontSize = 14.sp)
             when {
                 !installed -> {
-                    Text(tr(R.string.gostex_agent_pi_missing), color = Color.White, fontSize = 14.sp)
+                    Image(painterResource(R.drawable.gostex_agent_termux), tr(R.string.pi_get),
+                        Modifier.align(Alignment.CenterHorizontally))
+                    Text(tr(R.string.gostex_agent_pi_missing), color = Color.White, fontSize = 14.sp, lineHeight = 20.sp)
+                    Text(TERMUX_GUIDE.removePrefix("https://"), color = Color(0xFFCCFF00), fontSize = 14.sp)
                     SettingRow(tr(R.string.pi_get), modifier = first) {
-                        if (!activity.openTermux()) status = R.string.gostex_agent_pi_failed
+                        runCatching { activity.startActivity(Intent(Intent.ACTION_VIEW, TERMUX_GUIDE.toUri())) }
+                            .onFailure { status = R.string.pi_guide_failed }
                     }
                 }
                 page == SetupPage.MAIN -> {

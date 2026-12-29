@@ -64,7 +64,7 @@
     <string name="media_tab_title">Medios</string>
     <string name="media_tab_visibility">Mostrar pestaña de medios</string>
     <string name="media_manage">Gestionar medios</string>
-    <string name="media_library_empty">Aún no hay medios. Selecciona «Gestionar medios» para añadir una película o serie.</string>
+    <string name="media_library_empty">Busca un título o añade un archivo torrent, un enlace magnet o una URL de vídeo.</string>
     <string name="media_auto_cover">Cargar automáticamente las portadas de medios</string>
     <string name="media_options">Opciones de medios</string>
     <string name="sections_media_label">Medios · %1$s</string>

@@ -13,7 +13,7 @@
     <string name="gostex_agent_connect">OpenAI API напрямую</string>
     <string name="gostex_agent_replace">Заменить ключ API</string>
     <string name="gostex_agent_key">Ключ API OpenAI</string>
-    <string name="gostex_agent_paste">Введите ключ или вставьте его с клавиатуры подключённого телефона. Ключ сохранится только после проверки.</string>
+    <string name="gostex_agent_paste">Введите ключ или вставьте его с подключённого телефона. Перед сохранением GOSTEX отправит ключ и ID модели в OpenAI для проверки.</string>
     <string name="gostex_agent_model">Модель</string>
     <string name="gostex_agent_verify">Проверить и сохранить</string>
     <string name="gostex_agent_apply">Выбрать модель</string>
@@ -21,11 +21,11 @@
     <string name="gostex_agent_checking">Проверяю подключение…</string>
     <string name="gostex_agent_ok">Подключение проверено</string>
     <string name="gostex_agent_disconnect">Отключить</string>
-    <string name="gostex_agent_forget">Удалить ключ с этой приставки и очистить чат?</string>
+    <string name="gostex_agent_forget">Удалить ключ и чат с этого ТВ? В OpenAI ключ останется действительным.</string>
     <string name="gostex_agent_chat">Спросить помощника</string>
     <string name="gostex_agent_hint">Например, «Открой библиотеку». Управление приставкой требует подтверждения. При выходе чат очищается.</string>
     <string name="gostex_agent_send">Отправить</string>
-    <string name="gostex_agent_clear">Очистить чат</string>
+    <string name="gostex_agent_clear">Очистить чат на ТВ</string>
     <string name="gostex_agent_waiting">Жду ответ…</string>
     <string name="gostex_agent_stopped">Запрос остановлен</string>
     <string name="gostex_agent_launch_requested">Запрос на открытие отправлен.</string>
@@ -70,6 +70,22 @@
     <string name="gostex_agent_pi_ready">Для аккаунтов, уже подключённых в Pi.</string>
     <string name="gostex_agent_pi_invalid">Не удалось прочитать выбор Pi. Чат приостановлен. Выберите модель Pi заново или сбросьте выбор Pi.</string>
     <string name="gostex_agent_pi_reset">Сбросить выбор Pi</string>
-    <string name="gostex_agent_reads">Без отдельного подтверждения провайдер может получить названия приложений, игр и видео, имена и ход загрузок, название и состояние плеера.</string>
+    <string name="gostex_agent_reads">Провайдер может получить названия приложений с отметкой об играх Android, названия и платформы игр, названия видео, имена, объём и ход загрузок, название и состояние плеера.</string>
     <string name="gostex_agent_pi_switch">Очистить чат и отправлять следующие вопросы модели %1$s по сохранённому ключу OpenAI? API оплачивается отдельно от ChatGPT. Вход в Pi сохранится.</string>
+    <string name="gostex_agent_access">Доступ к данным ТВ</string>
+    <string name="gostex_agent_access_chat">Только чат</string>
+    <string name="gostex_agent_access_ask">Спрашивать</string>
+    <string name="gostex_agent_access_allow">Читать без запроса</string>
+    <string name="gostex_agent_access_chat_detail">Ответы на вопросы без инструментов и доступа к содержимому ТВ.</string>
+    <string name="gostex_agent_access_ask_detail">Подтверждайте на ТВ каждый запрос на чтение данных.</string>
+    <string name="gostex_agent_access_allow_detail">Провайдер может автоматически получать данные с этого ТВ.</string>
+    <string name="gostex_agent_access_note">Для Pi и прямого API. Действия на ТВ по-прежнему требуют подтверждения. Смена режима очищает чат на этом ТВ.</string>
+    <string name="gostex_agent_access_history">Провайдер получает вопрос и до 6 предыдущих сообщений. Очистка чата удаляет историю только на этом ТВ.</string>
+    <string name="gostex_agent_read_apps">Передать провайдеру названия до 12 приложений и указать, какие из них относятся к играм Android?</string>
+    <string name="gostex_agent_read_games">Передать провайдеру названия и платформы до 12 игр?</string>
+    <string name="gostex_agent_read_movies">Передать провайдеру названия до 12 видео?</string>
+    <string name="gostex_agent_read_downloads">Передать провайдеру имена, объём, состояние и ход загрузок (до 12 за раз)?</string>
+    <string name="gostex_agent_read_player">Передать провайдеру название плеера и состояние воспроизведения?</string>
+    <string name="gostex_agent_read_provider">Провайдер · %1$s</string>
+    <string name="gostex_agent_access_blocked">Задайте вопрос. В режиме «Только чат» у помощника нет доступа к данным и управлению ТВ.</string>
 </resources>

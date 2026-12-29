@@ -5,6 +5,7 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import android.content.Context
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.net.URL
@@ -60,6 +61,67 @@ private const val CALL = """{"type":"function_call","name":"status","call_id":"t
 private const val ANSWER = """{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Ready"}]}"""
 private val tools = listOf(GostexAgentTool("status", "Queries status", JSONObject().put("type", "object")))
 private val messages = listOf(GostexAgentMessage("user", "Status?"))
+
+private suspend fun accessPolicy() {
+    val context = Context("") { error("Access settings must not contact Termux") }
+    val prefs = context.prefs
+    val key = AgentAccessMode.KEY
+    check(key == "agent.deviceAccess" && AgentAccessMode.decode(null) == AgentAccessMode.ASK)
+    check(AgentAccessMode.read(context) == AgentAccessMode.ASK && prefs.values.isEmpty())
+    for (invalid in listOf("", "ALLOW", "allow ", "unknown", true, 1)) {
+        prefs.values[key] = invalid
+        check(AgentAccessMode.read(context) == AgentAccessMode.CHAT)
+        check(prefs.values[key] == invalid)
+    }
+    prefs.values["agent.model"] = "other"
+    for (mode in AgentAccessMode.entries) {
+        AgentAccessMode.save(context, mode)
+        check(prefs.values[key] == mode.name.lowercase() && AgentAccessMode.read(context) == mode)
+    }
+    AgentAccessMode.save(context, AgentAccessMode.CHAT)
+    prefs.writable = false
+    expect(GostexAgentError.STORAGE) { AgentAccessMode.save(context, AgentAccessMode.ALLOW) }
+    check(AgentAccessMode.read(context) == AgentAccessMode.CHAT && prefs.values["agent.model"] == "other")
+
+    val registry = RuntimeActionRegistry
+    val reads = mapOf("apps" to AgentRead.APPS, "games" to AgentRead.GAMES, "movies" to AgentRead.MOVIES)
+    val status = mapOf("download_status" to AgentRead.DOWNLOADS, "playback_status" to AgentRead.PLAYER)
+    val controls = setOf("open_screen", "open_app", "launch_game", "open_movie", "pause_download",
+        "resume_download", "play_media", "pause_media", "next_media", "previous_media")
+    check(registry.tools.map { it.name }.toSet() == controls + status.keys + "browse")
+    suspend fun test(name: String, args: JSONObject, approval: AgentRead?) {
+        check(registry.needsConfirmation(name) == (approval == null))
+        expect(GostexAgentError.INPUT) { AgentAccessMode.CHAT.checkCall(name, args) }
+        check(AgentAccessMode.ASK.checkCall(name, args) == approval)
+        check(AgentAccessMode.ALLOW.checkCall(name, args) == null)
+    }
+    for ((collection, read) in reads) test("browse", JSONObject().put("collection", collection), read)
+    for ((name, read) in status) test(name, JSONObject(), read)
+    for (name in controls) test(name, JSONObject(), null)
+    for (mode in AgentAccessMode.entries) {
+        check(mode.availableTools(registry.tools) == if (mode == AgentAccessMode.CHAT) emptyList() else registry.tools)
+        expect(GostexAgentError.INPUT) { mode.checkCall("unlisted", JSONObject()) }
+        for (invalid in listOf(null, JSONObject.NULL, 0, "downloads", "APPS")) {
+            expect(GostexAgentError.INPUT) { mode.checkCall("browse", JSONObject().put("collection", invalid)) }
+        }
+    }
+    val none = AgentAccessMode.CHAT.availableTools(registry.tools)
+    var executed = false
+    suspend fun plain() = GostexAgentRuntime.respond(credentials, messages, none) { _, _ ->
+        executed = true
+        JSONObject()
+    }
+    val good = Reply(200, output(ANSWER))
+    check(plain() == "Ready")
+    val body = JSONObject(good.payload.toString("UTF-8"))
+    check(!body.has("tools") && !body.has("parallel_tool_calls") && !body.has("tool_choice"))
+    for (name in listOf("playback_status", "open_screen")) {
+        Reply(200, output(CALL.replace("status", name)))
+        expect(GostexAgentError.RESPONSE) { plain() }
+    }
+    check(!executed && replies.isEmpty())
+    println("PASS: device access defaults, persisted choices, failed write rollback, all read/control gates and tool-free OpenAI chat")
+}
 
 private suspend fun navigation() {
     suspend fun action(name: String, result: JSONObject, terminal: Boolean) {
@@ -168,6 +230,7 @@ fun main() = runBlocking {
         blocked.closed.await()
     }
     check(executions == 6 && replies.isEmpty())
+    accessPolicy()
     navigation()
     println("PASS: credentials, model GET, safe errors, response bounds, tool replay, rejected calls, cancellation")
 }

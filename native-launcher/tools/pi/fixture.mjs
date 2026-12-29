@@ -8,13 +8,14 @@ net.Socket.prototype.connect = function (...args) {
 }
 let turn = 0
 globalThis.fetch = async (url, init) => {
-  if (scenario === 'anthropic') {
+  if (scenario === 'anthropic' || scenario === 'anthropic-chat') {
     const headers = new Headers(init.headers)
     const endpoint = new URL(String(url))
     if (endpoint.origin !== 'https://api.anthropic.com' || endpoint.pathname !== '/v1/messages' ||
         headers.get('x-api-key') !== 'synthetic-claude' || headers.has('authorization')) process.exit(95)
-    const { model, messages } = JSON.parse(init.body)
+    const { model, messages, tools } = JSON.parse(init.body)
     if (!model.startsWith('claude-') || !messages.length) process.exit(96)
+    if (scenario === 'anthropic-chat' && tools?.length) process.exit(97)
     const events = [
       { type: 'message_start', message: { id: 'msg_test', type: 'message', role: 'assistant', content: [],
         model, stop_reason: null, usage: { input_tokens: 8, output_tokens: 0 } } },
@@ -39,10 +40,14 @@ globalThis.fetch = async (url, init) => {
     process.stdout.write('waiting')
   })
   const body = JSON.parse(init.body)
+  // Pi also serializes declarations inside additional_tools transcript entries.
+  const declared = [...(body.tools ?? []), ...body.input.flatMap(item => item.tools ?? [])]
+  if ((scenario === 'chat-only' || scenario === 'unsolicited') && declared.length) process.exit(97)
+  if (scenario === 'normal' && !turn && !declared.some(t => t.name === 'playback_status')) process.exit(98)
   if (turn && !body.input.some(item => item.type === 'function_call_output' &&
       item.call_id === 'call_' + turn && JSON.parse(item.output).available)) process.exit(93)
   turn++
-  const item = scenario !== 'echo' && (turn === 1 || scenario === 'loop')
+  const item = scenario !== 'echo' && scenario !== 'chat-only' && (turn === 1 || scenario === 'loop')
     ? { type: 'function_call', call_id: 'call_' + turn, id: 'fc_' + turn, status: 'completed',
         name: scenario === 'unsupported' ? 'shell' : 'playback_status', arguments: '{}' }
     : { type: 'message', id: 'msg_1', role: 'assistant', status: 'completed',

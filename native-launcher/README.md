@@ -59,7 +59,13 @@ Anyone with the remote can use a connected account. Charges may apply. One quest
 
 When you approve opening a screen, app, game or movie, GOSTEX ends the current exchange as soon as it submits the launch request. The confirmation is generated locally. You may still need to choose a player, an emulator or a permission in Android.
 
-Without another prompt, the provider can receive app, game, movie and download names, download sizes and progress, and the active player and playback state. Even a search for one title can return up to 12 matches per page, including game platforms or Android game labels. Opening a screen, launching a game or app, and controlling transfers or playback require confirmation on the TV. Declining a launch leaves any search results already sent with the provider.
+**TV data access** applies to both Pi and the direct API. Set it in the assistant panel before or after connecting. The choice persists on this TV. Changing it clears the local conversation so earlier results stay out of the next question.
+
+- **Ask each time** is the default. Each read shows the provider and the data requested. Cancel or Back stops the exchange before that read.
+- **Chat only** sends the conversation without TV tools. The model cannot inspect the library, see download progress or control the TV through this chat.
+- **Allow reads** lets the provider receive app, game, movie and download names, download sizes and progress, and the active player and playback state without another prompt. A search can return up to 12 matches per page, including game platforms or Android game labels.
+
+Opening a screen, launching a game or app, and controlling transfers or playback always require confirmation on the TV. Declining a launch leaves any search results already sent with the provider.
 
 Keep credentials out of chat. Clearing the chat removes local conversation history only. To switch from Pi to a saved direct OpenAI key, confirm the switch on the TV. That key is billed separately from a ChatGPT subscription. Disconnecting a local account does not revoke a provider key or cancel a subscription. To remove command access, revoke the Termux permission for GOSTEX in Android.
 

@@ -1,4 +1,4 @@
-"""Exercise the production Responses client, download_status paging and live progress on a host JVM."""
+"""Exercise production assistant permissions, Responses and download_status on a host JVM."""
 import hashlib
 import os
 from pathlib import Path
@@ -6,6 +6,7 @@ import subprocess
 import tempfile
 
 from kotlin_toolchain import COMPILER, JAVA, ROOT, jar
+from check_pi_agent import PACKAGES, PLATFORM
 
 
 def classpath(entries):
@@ -20,6 +21,7 @@ def download_check(src):
         pos = actions.index(start)
         return actions[pos:actions.index(end, pos)]
 
+    registry = section('private val screens', '// Never expose native IDs')
     methods = (section('private val pageSize', 'private fun choice') +
                section('private val unsafe', 'private suspend fun browse') +
                section('private fun allowed(', 'private fun player('))
@@ -27,6 +29,10 @@ def download_check(src):
 import kotlinx.coroutines.*
 import org.json.JSONArray
 import org.json.JSONObject
+
+internal object RuntimeActionRegistry {
+    ''' + registry + '''
+}
 
 private object TorrDownloadStore {
     val jobs = kotlinx.coroutines.flow.MutableStateFlow(emptyList<TorrDownloadJob>())
@@ -127,9 +133,15 @@ def main():
     with tempfile.TemporaryDirectory(prefix='gostex-agent-') as classes:
         paging = Path(classes) / 'DownloadStatusCheck.kt'
         paging.write_text(download_check(src))
+        # Reuse the Pi harness's in-memory orbit store, including failed disk commits.
+        context = Path(classes) / 'Context.kt'
+        packages = Path(classes) / 'PackageManager.kt'
+        context.write_text(PLATFORM)
+        packages.write_text(PACKAGES)
         subprocess.run([JAVA, '-cp', classpath(COMPILER), 'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler',
                         '-no-stdlib', '-no-reflect', '-classpath', classpath(dependencies), '-d', classes,
                         src / 'GostexAgentConnection.kt', src / 'GostexAgentRuntime.kt',
+                        src / 'GostexAgentAccess.kt', context, packages,
                         src / 'TorrDownloadLiveProgress.kt', paging,
                         project / 'hostchecks/GostexAgentRuntimeCheck.kt'], check=True)
         subprocess.run([JAVA, '-cp', classpath([classes, *dependencies]),

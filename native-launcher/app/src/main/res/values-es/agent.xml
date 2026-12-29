@@ -13,7 +13,7 @@
     <string name="gostex_agent_connect">API directa de OpenAI</string>
     <string name="gostex_agent_replace">Cambiar clave de API</string>
     <string name="gostex_agent_key">Clave de API de OpenAI</string>
-    <string name="gostex_agent_paste">Escribe la clave o pégala con el teclado de un teléfono vinculado. Se guardará solo después de verificarla.</string>
+    <string name="gostex_agent_paste">Escribe la clave o pégala desde un teléfono vinculado. Antes de guardar, GOSTEX envía la clave y el ID del modelo a OpenAI para verificarlos.</string>
     <string name="gostex_agent_model">Modelo</string>
     <string name="gostex_agent_verify">Verificar y guardar</string>
     <string name="gostex_agent_apply">Usar este modelo</string>
@@ -21,11 +21,11 @@
     <string name="gostex_agent_checking">Verificando conexión…</string>
     <string name="gostex_agent_ok">Conexión verificada</string>
     <string name="gostex_agent_disconnect">Desconectar</string>
-    <string name="gostex_agent_forget">¿Eliminar la clave del dispositivo y borrar el chat?</string>
+    <string name="gostex_agent_forget">¿Eliminar la clave y el chat de esta TV? La clave seguirá vigente en OpenAI.</string>
     <string name="gostex_agent_chat">Preguntar al asistente</string>
     <string name="gostex_agent_hint">Prueba «Abre mi biblioteca». Confirma las acciones en el dispositivo. Al salir se borra el chat.</string>
     <string name="gostex_agent_send">Enviar</string>
-    <string name="gostex_agent_clear">Borrar chat</string>
+    <string name="gostex_agent_clear">Borrar el chat en la TV</string>
     <string name="gostex_agent_waiting">Esperando respuesta…</string>
     <string name="gostex_agent_stopped">Solicitud detenida</string>
     <string name="gostex_agent_launch_requested">Se ha solicitado la apertura.</string>
@@ -70,6 +70,22 @@
     <string name="gostex_agent_pi_ready">Para cuentas ya conectadas en Pi.</string>
     <string name="gostex_agent_pi_invalid">No se pudo leer la selección de Pi. El chat está en pausa. Vuelve a elegir un modelo de Pi o restablece la selección de Pi.</string>
     <string name="gostex_agent_pi_reset">Restablecer selección de Pi</string>
-    <string name="gostex_agent_reads">Sin pedir otra confirmación, el proveedor puede recibir nombres de apps, juegos y videos, nombres y progreso de descargas, y nombre y estado del reproductor.</string>
+    <string name="gostex_agent_reads">El proveedor puede recibir nombres de apps y cuáles son juegos de Android, títulos y plataformas de juegos, títulos de videos, nombres, tamaños y progreso de descargas, y nombre y estado del reproductor.</string>
     <string name="gostex_agent_pi_switch">¿Borrar el chat y usar la clave guardada de OpenAI para próximas consultas con %1$s? La API se cobra aparte de ChatGPT. Tu sesión de Pi seguirá abierta.</string>
+    <string name="gostex_agent_access">Acceso a datos de la TV</string>
+    <string name="gostex_agent_access_chat">Solo chat</string>
+    <string name="gostex_agent_access_ask">Preguntar cada vez</string>
+    <string name="gostex_agent_access_allow">Leer sin preguntar</string>
+    <string name="gostex_agent_access_chat_detail">Respuestas sin herramientas ni acceso al contenido de la TV.</string>
+    <string name="gostex_agent_access_ask_detail">Aprueba cada lectura en la TV antes de compartir datos.</string>
+    <string name="gostex_agent_access_allow_detail">El proveedor puede recibir datos de esta TV automáticamente.</string>
+    <string name="gostex_agent_access_note">Se aplica a Pi y a la API directa. Las acciones en la TV requieren confirmación. Cambiar de modo borra el chat de esta TV.</string>
+    <string name="gostex_agent_access_history">El proveedor recibe tu pregunta y hasta 6 mensajes anteriores. Al borrar el chat solo se elimina el historial local.</string>
+    <string name="gostex_agent_read_apps">¿Enviar al proveedor los nombres de hasta 12 apps e indicar cuáles son juegos de Android?</string>
+    <string name="gostex_agent_read_games">¿Enviar al proveedor los títulos y plataformas de hasta 12 juegos?</string>
+    <string name="gostex_agent_read_movies">¿Enviar al proveedor los títulos de hasta 12 videos?</string>
+    <string name="gostex_agent_read_downloads">¿Enviar al proveedor los nombres, tamaños, estados y progreso de hasta 12 descargas?</string>
+    <string name="gostex_agent_read_player">¿Enviar al proveedor el nombre del reproductor y el estado de reproducción?</string>
+    <string name="gostex_agent_read_provider">Proveedor · %1$s</string>
+    <string name="gostex_agent_access_blocked">Haz una pregunta. En modo Solo chat, el asistente no puede leer datos de la TV ni controlarla.</string>
 </resources>

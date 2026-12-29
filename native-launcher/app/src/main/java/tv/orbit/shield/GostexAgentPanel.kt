@@ -1,5 +1,7 @@
 package tv.orbit.shield
 
+import android.content.Context
+import android.content.SharedPreferences
 import android.view.KeyEvent as AndroidKeyEvent
 import android.view.inputmethod.InputMethodManager
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -44,7 +46,7 @@ import org.json.JSONObject
 
 private val agentAccent = Color(0xFFCCFF00)
 private enum class PiRoute { CATALOG, SETUP, DISCONNECT }
-private enum class Editor { KEY, MODEL, CHAT, DISCONNECT }
+private enum class Editor { KEY, MODEL, CHAT, DISCONNECT, ACCESS }
 private class Approval(val title: Int, val target: String, val decision: CompletableDeferred<Boolean>)
 
 private fun errorText(error: GostexAgentError) = when (error) {
@@ -96,6 +98,10 @@ private class AgentSession(
     val pi get() = (selection as? GostexPiSelection.Active)?.item
     val needsPiRecovery get() = selection == GostexPiSelection.Invalid
     val setupFocus = FocusRequester()
+    val accessFocus = FocusRequester()
+    var restoreAccessFocus = false
+    var access by mutableStateOf(AgentAccessMode.read(activity))
+        private set
     val needsSetup get() = status == R.string.gostex_agent_pi_empty ||
         status == R.string.gostex_agent_pi_failed || status == R.string.gostex_agent_pi_denied
     var catalog by mutableStateOf(emptyList<GostexPiModel>())
@@ -133,6 +139,25 @@ private class AgentSession(
     fun stop() {
         editor = null
         if (cancellable) request?.cancel()
+    }
+
+    fun refreshAccess() {
+        val current = AgentAccessMode.read(activity)
+        if (current == access) return
+        if (cancellable) request?.cancel()
+        access = current
+        history = emptyList()
+        newPiContext = false
+    }
+
+    fun closeAccess(mode: AgentAccessMode? = null) {
+        restoreAccessFocus = true
+        editor = null
+        if (mode == null || mode == access) return
+        runTask(0) {
+            withContext(Dispatchers.IO) { AgentAccessMode.save(activity, mode) }
+            refreshAccess()
+        }
     }
 
     fun background() {
@@ -220,33 +245,46 @@ private class AgentSession(
     fun safeMessage(text: String) = text.isNotBlank() && (pi != null || selection.directIfAllowed(credentials) != null) &&
         credentials?.let { text.contains(it.apiKey) } != true && !text.contains("sk-", true)
 
+    private suspend fun confirm(title: Int, label: String) {
+        val pending = Approval(title, label, CompletableDeferred())
+        approval = pending
+        if (!pending.decision.await()) throw CancellationException()
+        approval = null
+    }
+
     fun ask(text: String) = runTask(R.string.gostex_agent_waiting) {
         if (!safeMessage(text)) throw GostexAgentException(GostexAgentError.INPUT)
+        val mode = access
+        if (mode != AgentAccessMode.read(activity)) throw CancellationException()
         val item = pi
         val owner = selection.directIfAllowed(credentials)
         val actions = GostexAgentActions(activity, playback)
+        val tools = mode.availableTools(actions.tools)
         val context = if (item != null && newPiContext) emptyList() else history.takeLast(6)
         val messages = context + GostexAgentMessage("user", text)
         val execute: suspend (String, JSONObject) -> JSONObject = { name, args ->
             withContext(Dispatchers.Main.immediate) {
-                if (actions.needsConfirmation(name)) {
+                val read = mode.checkCall(name, args)
+                if (read != null) {
+                    confirm(read.prompt, activity.getString(R.string.gostex_agent_read_provider, item?.provider ?: "OpenAI"))
+                } else if (actions.needsConfirmation(name)) {
                     val target = actions.confirmationTarget(name, args)
                         ?: throw GostexAgentException(GostexAgentError.INPUT)
                     val label = if (name == "open_screen") activity.getString(screenLabel(target)) else target
-                    val pending = Approval(approvalTitle(name), label, CompletableDeferred())
-                    approval = pending
-                    if (!pending.decision.await()) throw CancellationException()
-                    approval = null
+                    confirm(approvalTitle(name), label)
                 }
                 ensureActive()
                 if (!activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) throw CancellationException()
-                actions.execute(name, args)
+                if (mode != AgentAccessMode.read(activity)) throw CancellationException()
+                val result = actions.execute(name, args)
+                if (mode != AgentAccessMode.read(activity)) throw CancellationException()
+                result
             }
         }
         val answer = try {
             when {
-                item != null -> GostexAgentPi.respond(activity, item, messages, actions.tools, execute)
-                owner != null -> GostexAgentRuntime.respond(owner, messages, actions.tools, execute)
+                item != null -> GostexAgentPi.respond(activity, item, messages, tools, execute)
+                owner != null -> GostexAgentRuntime.respond(owner, messages, tools, execute)
                 else -> throw GostexAgentException(GostexAgentError.AUTH)
             }
         } catch (_: GostexAgentNavigation) {
@@ -272,12 +310,19 @@ internal fun GostexAgentPanel(
     val installed = session.termuxInstalled
     LaunchedEffect(session) { session.load() }
     DisposableEffect(session) {
+        val prefs = activity.getSharedPreferences("orbit", Context.MODE_PRIVATE)
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == null || key == AgentAccessMode.KEY) session.refreshAccess()
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        session.refreshAccess()
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP) session.background()
             if (event == Lifecycle.Event.ON_RESUME) session.refreshTermux()
         }
         activity.lifecycle.addObserver(observer)
         onDispose {
+            prefs.unregisterOnSharedPreferenceChangeListener(listener)
             activity.lifecycle.removeObserver(observer)
             session.stop()
         }
@@ -313,10 +358,11 @@ internal fun GostexAgentPanel(
         } else {
             val connection = pi?.let { "Pi · ${it.provider} · ${it.model}" } ?: "OpenAI · ${session.model}"
             SettingRow(tr(R.string.gostex_agent_chat), connection, first) { session.editor = Editor.CHAT }
+            AgentAccessRow(session)
             if (session.history.isEmpty()) {
                 AgentNote(tr(if (pi != null) R.string.gostex_agent_pi_privacy else R.string.gostex_agent_privacy))
-                AgentNote(tr(R.string.gostex_agent_reads))
-                AgentNote(tr(R.string.gostex_agent_hint))
+                if (session.access == AgentAccessMode.CHAT) AgentNote(tr(R.string.gostex_agent_access_blocked))
+                else AgentNote(tr(R.string.gostex_agent_hint))
             } else {
                 if (pi != null && session.newPiContext) AgentNote(tr(R.string.gostex_agent_pi_new_context))
                 for ((question, reply) in session.history.chunked(2).asReversed()) {
@@ -341,13 +387,19 @@ internal fun GostexAgentPanel(
             PiRows(session, installed)
             if (session.history.isNotEmpty()) AgentMessage(tr(R.string.gostex_agent_privacy), Color(0xFFCCCCCC))
         }
+        if (session.needsPiRecovery || (owner == null && pi == null)) AgentAccessRow(session)
     }
     // Fast local operations can finish within one frame, skipping the busy composition.
     val focusTarget = if (!session.busy && session.needsSetup) session.setupFocus else initialFocus
     LaunchedEffect(session.busy, session.cancellable, session.history, owner, session.model, pi, installed,
-        session.needsPiRecovery, focusTarget) {
+        session.needsPiRecovery, focusTarget, session.editor == Editor.ACCESS) {
         withFrameNanos { }
-        if (session.route == null) focusTarget.requestFocus()
+        if (session.route == null && session.editor == null) {
+            if (session.restoreAccessFocus && !session.busy) {
+                session.restoreAccessFocus = false
+                session.accessFocus.requestFocus()
+            } else focusTarget.requestFocus()
+        }
     }
     PiDialogs(session, installed)
     session.approval?.let { pending ->
@@ -359,12 +411,19 @@ internal fun GostexAgentPanel(
     }
     when (val editor = session.editor) {
         null -> Unit
+        Editor.ACCESS -> AgentAccessDialog(session.access, session::closeAccess)
         Editor.DISCONNECT -> AgentConfirm(R.string.gostex_agent_forget, "", R.string.gostex_agent_disconnect) {
             session.editor = null
             if (it) session.disconnect()
         }
         else -> AgentEditor(editor, session)
     }
+}
+
+@Composable
+private fun AgentAccessRow(session: AgentSession) {
+    SettingRow(tr(R.string.gostex_agent_access), tr(session.access.title),
+        Modifier.focusRequester(session.accessFocus)) { session.editor = Editor.ACCESS }
 }
 
 @Composable

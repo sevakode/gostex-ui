@@ -13,7 +13,7 @@
     <string name="gostex_agent_connect">Direct OpenAI API</string>
     <string name="gostex_agent_replace">Replace API key</string>
     <string name="gostex_agent_key">OpenAI API key</string>
-    <string name="gostex_agent_paste">Enter the key or paste it using a paired phone keyboard. It will be saved only after verification.</string>
+    <string name="gostex_agent_paste">Type the key or paste it from a paired phone. GOSTEX sends the key and model ID to OpenAI for verification before saving.</string>
     <string name="gostex_agent_model">Model</string>
     <string name="gostex_agent_verify">Verify and save</string>
     <string name="gostex_agent_apply">Use this model</string>
@@ -21,11 +21,11 @@
     <string name="gostex_agent_checking">Checking connection…</string>
     <string name="gostex_agent_ok">Connection verified</string>
     <string name="gostex_agent_disconnect">Disconnect</string>
-    <string name="gostex_agent_forget">Remove the key from this device and clear the chat?</string>
+    <string name="gostex_agent_forget">Remove the key and chat from this TV? The key stays valid at OpenAI.</string>
     <string name="gostex_agent_chat">Ask the assistant</string>
     <string name="gostex_agent_hint">Try “Open my library”. You confirm device controls. Closing the panel clears this chat.</string>
     <string name="gostex_agent_send">Send</string>
-    <string name="gostex_agent_clear">Clear chat</string>
+    <string name="gostex_agent_clear">Clear chat on TV</string>
     <string name="gostex_agent_waiting">Waiting for a reply…</string>
     <string name="gostex_agent_stopped">Request stopped</string>
     <string name="gostex_agent_launch_requested">Launch requested.</string>
@@ -70,6 +70,22 @@
     <string name="gostex_agent_pi_ready">For accounts already connected in Pi.</string>
     <string name="gostex_agent_pi_invalid">Cannot read the saved Pi selection. Chat is paused. Choose a Pi model again or reset the Pi selection.</string>
     <string name="gostex_agent_pi_reset">Reset Pi selection</string>
-    <string name="gostex_agent_reads">Without another prompt, the provider may receive app, game and video titles, download names and progress, and the player name and status.</string>
+    <string name="gostex_agent_reads">The provider may receive app names with Android games marked, game titles and platforms, video titles, download names, sizes and progress, and player name and status.</string>
     <string name="gostex_agent_pi_switch">Clear this chat and use the saved OpenAI key for future questions with %1$s? API usage is billed separately from ChatGPT. You will stay signed in to Pi.</string>
+    <string name="gostex_agent_access">TV data access</string>
+    <string name="gostex_agent_access_chat">Chat only</string>
+    <string name="gostex_agent_access_ask">Ask each time</string>
+    <string name="gostex_agent_access_allow">Allow reads</string>
+    <string name="gostex_agent_access_chat_detail">Get answers without tools or access to TV content.</string>
+    <string name="gostex_agent_access_ask_detail">Approve each read on the TV before sharing data.</string>
+    <string name="gostex_agent_access_allow_detail">The provider can receive data from this TV automatically.</string>
+    <string name="gostex_agent_access_note">Applies to Pi and the direct API. TV actions still need approval. Changing modes clears the chat on this TV.</string>
+    <string name="gostex_agent_access_history">The provider receives your question and up to 6 previous messages. Clearing the chat removes only local history.</string>
+    <string name="gostex_agent_read_apps">Send the provider up to 12 app names and indicate which are Android games?</string>
+    <string name="gostex_agent_read_games">Send the provider titles and platforms for up to 12 games?</string>
+    <string name="gostex_agent_read_movies">Send the provider up to 12 video titles?</string>
+    <string name="gostex_agent_read_downloads">Send the provider names, sizes, status and progress for up to 12 downloads?</string>
+    <string name="gostex_agent_read_player">Send the provider the player name and playback status?</string>
+    <string name="gostex_agent_read_provider">Provider · %1$s</string>
+    <string name="gostex_agent_access_blocked">Ask a question. In chat only mode, the assistant cannot read TV data or control the TV.</string>
 </resources>

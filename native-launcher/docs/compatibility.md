@@ -20,6 +20,7 @@ The rows below identify the environment and scenario tested. A result applies to
 
 The following checks used builds outside the 0.33.282 release. The public 282 APK does not include the assistant.
 
+- **Assistant permissions on rc.21** — The signed ARM64 APK updated public 0.33.282 in place on an Android TV API 31 emulator. The UID was retained. Remote navigation, keyboard and locale checks passed. Without Termux or an account, **TV data access** kept the selected mode after a cold start. On a separate AOSP API 31 emulator with Termux and Pi 1.12.0, an offline test provider received the download result only after approval in **Ask each time**. **Chat only** removed all 13 tools and rejected an unsolicited request. **Allow reads** returned download status without a prompt.
 - **Pi setup on rc.20** — On the Android TV API 31 ARM64 emulator, the Termux download reached 24% before the test throttled the network and cancelled. Focus returned to **Install Termux**, a new attempt started at 0%, and the confirmed installation matched the F-Droid digest. Back restored the selected provider in four subscription previews and two API key previews. Both public device sign-in QR codes decoded offline and matched the vectors packaged in the signed APK. No account or live sign-in code was used.
 - **Setup focus on rc.19** — A second clean Android TV API 31 ARM64 run passed 47 navigation, keyboard and locale checks. After the first F-Droid installation, Back returned from Termux to **Continue to setup**. The user could open both sign-in lists. Leaving setup highlighted **Set up Pi and sign in** on both the first and subsequent visits. The installed Termux APK matched the pinned digest. This run stopped before sign-in.
 - **First Pi installation on rc.18** — A clean Android TV API 31 ARM64 emulator at 1280×720 downloaded Termux 0.118.3 directly from F-Droid. Denial, offline retry, download cancellation and declining Android installation returned focus to **Install Termux**. After confirmation, the installed APK matched the F-Droid index. A pointer was required for the first paste. GOSTEX then launched Node.js and Pi 1.12.0 installation. With networking disabled, the SDK check succeeded and both provider lists opened. No account was used.
@@ -76,8 +77,10 @@ Use an isolated provider fixture and count requests and prior turns without reco
 
 1. Ask a question. Reopen the provider and model list and select the checked model. The answer should remain visible and the next question should include the previous exchange.
 2. Request Android Settings. Decline once, then repeat and approve. Check the focused button before pressing OK. Only approval should open Settings. After approval the provider should receive no further request for that turn.
-3. Press Back. Check the acknowledgement, focus on **Ask the assistant** and the notice about previous messages. The next Pi request should contain just the new question. Ask for download progress and verify the result still reaches the model.
-4. Change to another model, check that the conversation clears and restart GOSTEX. The new selection should persist.
+3. Press Back. Check the acknowledgement, focus on **Ask the assistant** and the notice about previous messages. The next Pi request should contain just the new question.
+4. In **TV data access → Ask each time**, ask about downloads. Decline once, then ask again and approve. Only the approved request should return a download page. Check that selecting the same mode keeps the chat.
+5. Change to **Chat only**. Check that the conversation clears and a new request contains no TV tools. An unsolicited tool call from the fixture should return no TV data. Try **Allow reads** and verify that reading download status works while opening a screen still needs confirmation.
+6. Change to another model, check that the conversation clears and restart GOSTEX. The new selection and access mode should persist.
 
 ### Checking playback during a server outage
 

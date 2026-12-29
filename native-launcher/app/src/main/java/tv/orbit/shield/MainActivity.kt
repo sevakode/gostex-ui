@@ -1,5 +1,6 @@
 package tv.orbit.shield
 
+import android.content.ClipData
 import android.content.Intent
 import android.content.res.Configuration
 import android.net.Uri
@@ -370,11 +371,53 @@ class MainActivity : ComponentActivity() {
         else chooseTorrDestination(entry, listOf(file), backend, playWhenReady = true)
     }
 
+    // Keep neither the old window nor the HTTP origin. A growing URI stays bound to
+    // the same writer even when the completed document receives a different name.
+    private class DownloadChoice(job: TorrDownloadJob, private val uri: Uri, growing: Boolean = false) : VideoChoiceSource {
+        private val id = job.id
+        private val http = job.http != null
+        private val backend = job.backend
+        private val hash = job.hash
+        private val index = job.index
+        private val total = job.total
+        private val name = job.finalName
+        private val tree = job.tree
+        private val parentId = job.parentId
+        private val partial = job.document.takeIf { growing }
+
+        override fun reopen(owner: ComponentActivity) {
+            if (owner !is MainActivity || PortableMaintenance.running) return
+            if (partial != null && !TorrGrowingVideo.reservedFor(id, uri)) return
+            val now = TorrDownloadStore.jobs.value.singleOrNull { it.id == id } ?: return
+            if ((now.http != null) != http || now.backend != backend || now.hash != hash || now.index != index ||
+                now.total != total || now.finalName != name || now.tree != tree || now.parentId != parentId ||
+                now.error == "video_invalid") return
+            if (now.state == "done") {
+                if (now.offset != total || (partial == null && now.document != uri.toString())) return
+            } else if (partial == null || now.document != partial ||
+                now.state !in setOf("running", "finalizing", "queued")) return
+            open(owner)
+        }
+
+        fun open(owner: MainActivity) {
+            val intent = Intent(Intent.ACTION_VIEW).setDataAndType(uri, "video/*")
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            if (http) intent.clipData = ClipData.newRawUri("", uri)
+            owner.videoPlayer.open(intent, askResume = true,
+                resumeIdentity = if (http) "download:$id" else TorrPlayback.url(hash, index),
+                onError = { owner.torrDownloadMessage = owner.getString(
+                    if (http) R.string.http_download_open_failed else R.string.torr_play_failed) },
+                reopen = this, onClosed = { if (!http) TorrGrowingVideo.close(owner, uri) })
+        }
+    }
+
     internal fun openDownloadedVideo(intent: Intent, jobId: String) {
-        if (videoPlayer.isOpen) return
+        if (videoPlayer.isOpen || PortableMaintenance.running) return
+        val uri = intent.data ?: return
+        val job = TorrDownloadStore.jobs.value.singleOrNull { it.id == jobId } ?: return
+        if (job.http == null || job.state != "done" || job.document != uri.toString() || !TorrPlayback.isVideo(job.finalName)) return
         torrDownloadMessage = ""
-        videoPlayer.open(intent, askResume = true, resumeIdentity = "download:$jobId",
-            onError = { torrDownloadMessage = getString(R.string.http_download_open_failed) })
+        DownloadChoice(job, uri).open(this)
     }
 
     internal fun playTorrentJob(job: TorrDownloadJob, allowAutoOpen: Boolean = true) {
@@ -386,11 +429,11 @@ class MainActivity : ComponentActivity() {
             if (torrentPlaybackDialog === dialog) updateRecoveryFocus()
         }
         dialog = TorrPreparationDialog.showGrowing(this, job, allowAutoOpen = allowAutoOpen, onOpen = { uri ->
-            videoPlayer.open(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "video/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
-                onError = { torrDownloadMessage = getString(R.string.torr_play_failed) },
-                resumeIdentity = TorrPlayback.url(job.hash, job.index),
-                askResume = true,
-                onClosed = { TorrGrowingVideo.close(this, uri) })
+            val growing = uri.authority == "$packageName.growing-video"
+            val current = TorrDownloadStore.jobs.value.singleOrNull { it.id == job.id }
+            if (current == null || current.http != null || (!growing && current.document != uri.toString()))
+                TorrGrowingVideo.close(this, uri)
+            else DownloadChoice(current, uri, growing).open(this)
         }, onDismiss = {
             dialog?.window?.decorView?.viewTreeObserver?.takeIf { it.isAlive }
                 ?.removeOnWindowFocusChangeListener(focusListener)
@@ -402,6 +445,19 @@ class MainActivity : ComponentActivity() {
         torrentPlaybackDialog = dialog
         dialog.window?.decorView?.viewTreeObserver?.addOnWindowFocusChangeListener(focusListener)
         updateRecoveryFocus()
+    }
+
+    private class StreamChoice(private val hash: String, private val fileId: Int, private val fileSize: Long) : VideoChoiceSource {
+        override fun reopen(owner: ComponentActivity) {
+            if (owner !is MainActivity || PortableMaintenance.running) return
+            val url = Uri.parse(TorrPlayback.url(hash, fileId))
+            owner.videoPlayer.open(Intent(Intent.ACTION_VIEW).setDataAndType(url, "video/*"),
+                reopen = this, onError = { owner.torrDownloadMessage = owner.getString(R.string.torr_play_failed) },
+                onReturned = {
+                    if (!owner.isFinishing && !owner.isDestroyed && !PortableMaintenance.running)
+                        owner.prepareTorrPlayback(hash, fileId, fileSize, startPreload = false)
+                })
+        }
     }
 
     internal fun prepareTorrPlayback(hash: String, fileId: Int, fileSize: Long, startPreload: Boolean = true) {
@@ -421,12 +477,8 @@ class MainActivity : ComponentActivity() {
                 playTorrentJob(queued)
                 return@openPlayer
             }
-            runCatching {
-                val url = Uri.parse(TorrPlayback.url(hash, fileId))
-                videoPlayer.open(Intent(Intent.ACTION_VIEW).setDataAndType(url, "video/*"),
-                    onError = { torrDownloadMessage = getString(R.string.torr_play_failed) },
-                    onReturned = { if (!isFinishing && !isDestroyed && !PortableMaintenance.running) prepareTorrPlayback(hash, fileId, fileSize, startPreload = false) })
-            }.onFailure { torrDownloadMessage = getString(R.string.torr_play_failed) }
+            runCatching { StreamChoice(hash, fileId, fileSize).reopen(this) }
+                .onFailure { torrDownloadMessage = getString(R.string.torr_play_failed) }
         }, onDismiss = { if (torrentPlaybackDialog === dialog) torrentPlaybackDialog = null }, startPreload = startPreload)
         torrentPlaybackDialog = dialog
     }

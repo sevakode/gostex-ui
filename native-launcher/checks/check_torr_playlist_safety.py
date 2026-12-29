@@ -58,24 +58,42 @@ growing = (sources / 'TorrPreparationDialog.kt').read_text(encoding='utf-8')
 assert 'TorrPreparationDialog.showGrowing(this, job, allowAutoOpen = allowAutoOpen,' in main
 assert 'if (allowAutoOpen && readable && TorrPlaybackPreferences.autoPlay(activity))' in growing
 assert 'if (canRead(now)) open(now)' in growing
-route = main[main.index('    internal fun prepareTorrPlayback('):main.index('    internal fun findTorrentCover(')]
+local_route = main[main.index('    private class DownloadChoice('):main.index('    internal fun playTorrentJob(')]
+local_open = main[main.index('onOpen = { uri ->', main.index('    internal fun playTorrentJob(')) + len('onOpen = { uri ->'):
+                  main.index('        }, onDismiss = {', main.index('    internal fun playTorrentJob('))]
+route = main[main.index('    private class StreamChoice('):main.index('    internal fun findTorrentCover(')]
 route = route.replace('android.app.AlertDialog', 'Dialog')
 fixture = r'''
-private object PortableMaintenance { const val running = false }
+private object PortableMaintenance { var running = false }
 private object R { object string {
     const val torr_play_failed = 1
+    const val http_download_open_failed = 6
     const val movies_recover_video_off = 2
     const val movies_recover_video_forced = 3
     const val movies_recover_video_required = 4
     const val movies_recover_video_on = 5
 } }
 ''' + recovery_hint + r'''
-private object TorrPlayback { fun url(hash: String, id: Int) = hash + id }
-private object Uri { fun parse(value: String) = value }
+private object TorrPlayback {
+    fun url(hash: String, id: Int) = hash + id
+    fun isVideo(name: String) = name.endsWith(".mkv")
+}
+private data class Uri(private val text: String) {
+    companion object { fun parse(value: String) = Uri(value) }
+    val authority get() = text.substringAfter("://").substringBefore('/')
+    override fun toString() = text
+}
+private object ClipData { fun newRawUri(label: String, uri: Uri) = uri }
 private class Intent(action: String) {
-    companion object { const val ACTION_VIEW = "view" }
-    fun setDataAndType(url: String, type: String) = this
-    var data: String? = null
+    companion object {
+        const val ACTION_VIEW = "view"
+        const val FLAG_GRANT_READ_URI_PERMISSION = 1
+    }
+    fun setDataAndType(url: Uri, type: String) = apply { check(type == "video/*"); data = url }
+    fun addFlags(value: Int) = apply { flags = flags or value }
+    var flags = 0
+    var clipData: Uri? = null
+    var data: Uri? = null
     val extras = mutableMapOf<String, Boolean>()
     fun putExtra(key: String, value: Boolean) { extras[key] = value }
 }
@@ -90,8 +108,12 @@ class Context(val values: Map<String, Any>) {
 ''' + decoder_preferences + r'''
 }
 private object TorrGrowingVideo {
-    fun metadata(source: String) = source.takeIf { it == "active" || it == "complete" }
-    fun playbackSourceComplete(activity: Context, source: String) = source == "complete"
+    val closed = mutableListOf<Pair<MainActivity, Uri>>()
+    var expired = false
+    fun reservedFor(id: String, uri: Uri) = !expired && id == "episode3" && uri.toString().endsWith("/lease")
+    fun close(owner: MainActivity, uri: Uri) { closed.add(owner to uri) }
+    fun metadata(source: Uri) = source.toString().takeIf { it == "active" || it == "complete" }
+    fun playbackSourceComplete(activity: Context, source: Uri) = source.toString() == "complete"
 }
 private fun checkDecoder(packageName: String, uri: String?, software: Any?, recover: Any?, canOpenDirectly: Boolean) {
     val activity = Context(buildMap {
@@ -99,7 +121,7 @@ private fun checkDecoder(packageName: String, uri: String?, software: Any?, reco
         if (recover != null) put("movies.video.recoverWhileDownloading", recover)
     })
     val player = object { val component = object { val packageName = packageName } }
-    val intent = Intent(Intent.ACTION_VIEW).apply { data = uri }
+    val intent = Intent(Intent.ACTION_VIEW).apply { data = uri?.let(::Uri) }
 ''' + decoder + r'''
     val eligible = canOpenDirectly && uri == "active" &&
         packageName in setOf("tv.gostex.vlc", "tv.gostex.vlc.debug")
@@ -112,37 +134,63 @@ private fun checkDecoder(packageName: String, uri: String?, software: Any?, reco
     }
     check(intent.extras == expected) { "Decoder extras mismatch: $packageName $uri $software $recover $canOpenDirectly" }
 }
+private open class ComponentActivity
+private sealed interface VideoChoiceSource { fun reopen(owner: ComponentActivity) }
+private data class TorrDownloadJob(
+    val id: String = "episode3", val document: String = "content://drive/3", val http: String? = null,
+    val backend: String = "external", val hash: String = "hash", val index: Int = 3, val total: Long = 123,
+    val finalName: String = "3.mkv", val tree: String = "drive", val parentId: String = "season",
+    val state: String = "done", val offset: Long = total, val error: String = "",
+)
+private object TorrDownloadStore { object jobs { var value = emptyList<TorrDownloadJob>() } }
 private class Dialog(val preload: Boolean, val open: () -> Unit, val dismiss: () -> Unit)
 private object TorrPreparationDialog {
-    fun matchingDownload(owner: Downloads, hash: String, id: Int, size: Long): String? {
+    fun matchingDownload(owner: MainActivity, hash: String, id: Int, size: Long): String? {
         check(hash == "hash" && id == 3 && size == 123L)
         return owner.local
     }
-    fun show(owner: Downloads, hash: String, id: Int, onOpen: () -> Unit, onDismiss: () -> Unit,
+    fun show(owner: MainActivity, hash: String, id: Int, onOpen: () -> Unit, onDismiss: () -> Unit,
              startPreload: Boolean) = Dialog(startPreload, onOpen, onDismiss)
 }
-private class Downloads {
+private class MainActivity : ComponentActivity() {
+    val packageName = "provider"
     val isFinishing = false
     val isDestroyed = false
-    var torrDownloadMessage = 0
-    fun getString(id: Int) = id
+    var torrDownloadMessage = ""
+    fun getString(id: Int) = id.toString()
     var torrentPlaybackDialog: Dialog? = null
     var local: String? = null
     var localDialog: Pair<String, Boolean>? = null
     var streamStarts = 0
     lateinit var back: () -> Unit
+    lateinit var closed: () -> Unit
+    lateinit var failed: () -> Unit
+    lateinit var choice: VideoChoiceSource
+    lateinit var request: Intent
+    var identity: String? = null
+    val isOpen = false
     val videoPlayer = this
-    fun open(intent: Intent, onError: () -> Unit, onReturned: () -> Unit) {
+    fun open(intent: Intent, onError: () -> Unit, onReturned: () -> Unit = {}, askResume: Boolean = false,
+             resumeIdentity: String? = null, reopen: VideoChoiceSource, onClosed: () -> Unit = {}) {
         streamStarts++
         back = onReturned
+        failed = onError
+        choice = reopen
+        request = intent
+        identity = resumeIdentity
+        closed = onClosed
+        check(askResume == (resumeIdentity != null))
     }
     fun playTorrentJob(job: String, allowAutoOpen: Boolean = true) {
         localDialog = job to allowAutoOpen
     }
-''' + route + r'''
+    fun prepared(job: TorrDownloadJob, uri: Uri) {
+''' + local_open + r'''
+    }
+''' + local_route + route + r'''
 }
 private fun checkPlayerReturn() {
-    fun stream() = Downloads().apply {
+    fun stream() = MainActivity().apply {
         prepareTorrPlayback("hash", 3, 123)
         check(torrentPlaybackDialog!!.preload)
         torrentPlaybackDialog!!.open()
@@ -166,18 +214,83 @@ private fun checkPlayerReturn() {
         torrentPlaybackDialog!!.open()
         check(streamStarts == 2) // explicit replay without a local job
     }
-    Downloads().apply {
+    MainActivity().apply {
         local = "episode3"
         prepareTorrPlayback("hash", 3, 123)
         check(localDialog == ("episode3" to true)) // fresh selection respects the autoplay preference
     }
     println("PASS: Back keeps the new local job manual, explicit replay rechecks the queue")
+    val old = stream()
+    val fresh = MainActivity().apply { local = "episode3" }
+    old.choice.reopen(fresh)
+    check(fresh.request.data == Uri("hash3") && fresh.request.flags == 0 && fresh.request.clipData == null)
+    check(fresh.streamStarts == 1 && fresh.torrentPlaybackDialog == null && fresh.localDialog == null)
+    fresh.back()
+    check(fresh.localDialog == ("episode3" to false) && old.localDialog == null)
+    println("PASS: restoring the stream reuses the exact selection and only Back checks the new queue")
+}
+private fun checkDownloadChoices() {
+    fun restore(source: VideoChoiceSource, vararg rows: TorrDownloadJob) = MainActivity().apply {
+        TorrDownloadStore.jobs.value = rows.toList()
+        source.reopen(this)
+        check(torrentPlaybackDialog == null && localDialog == null)
+    }
+    val saved = TorrDownloadJob()
+    TorrDownloadStore.jobs.value = listOf(saved)
+    val local = MainActivity().apply { prepared(saved, Uri(saved.document)) }
+    val restored = restore(local.choice, saved)
+    check(restored.request.data == Uri(saved.document) && restored.identity == "hash3")
+    check(restored.request.flags == 1 && restored.request.clipData == null)
+    check(restore(local.choice).streamStarts == 0 && restore(local.choice, saved, saved).streamStarts == 0)
+    for (changed in listOf(saved.copy(id = "other"), saved.copy(document = "other"), saved.copy(index = 4),
+            saved.copy(hash = "other"), saved.copy(tree = "other"), saved.copy(parentId = "other"),
+            saved.copy(finalName = "other.mkv"), saved.copy(backend = "bundled"), saved.copy(error = "video_invalid"),
+            saved.copy(total = 456), saved.copy(offset = 2), saved.copy(http = "other"), saved.copy(state = "paused")))
+        check(restore(local.choice, changed).streamStarts == 0)
+    val part = saved.copy(state = "running", offset = 30, document = "content://drive/temp")
+    val lease = Uri("content://provider.growing-video/lease")
+    TorrDownloadStore.jobs.value = listOf(part)
+    val transfer = MainActivity().apply { prepared(part, lease) }
+    TorrGrowingVideo.expired = true
+    check(restore(transfer.choice, part).streamStarts == 0)
+    TorrGrowingVideo.expired = false
+    check(restore(transfer.choice, part.copy(document = "other")).streamStarts == 0)
+    check(restore(transfer.choice, part.copy(state = "error")).streamStarts == 0)
+    val downloading = restore(transfer.choice, part.copy(offset = 104))
+    val renamed = restore(downloading.choice, saved)
+    check(renamed.request.data === lease && renamed.identity == "hash3" && renamed.request.flags == 1)
+    check(TorrGrowingVideo.closed.isEmpty())
+    renamed.closed()
+    check(TorrGrowingVideo.closed.single() == (renamed to lease))
+    val http = saved.copy(http = "private-origin", hash = "", index = 0)
+    TorrDownloadStore.jobs.value = listOf(http)
+    val original = MainActivity().apply {
+        openDownloadedVideo(Intent(Intent.ACTION_VIEW).apply { data = Uri(http.document) }, http.id)
+    }
+    val next = restore(original.choice, http)
+    check(next.request !== original.request && next.request.data == Uri(http.document) && next.identity == "download:episode3")
+    check(next.request.clipData == Uri(http.document) && next.request.flags == 1)
+    for (field in original.choice.javaClass.declaredFields) {
+        field.isAccessible = true
+        val value = field.get(original.choice)
+        check(value !is MainActivity && value !is Intent && value !is TorrDownloadJob && value !is Function<*>)
+        check(value != http.http)
+    }
+    next.failed()
+    check(next.torrDownloadMessage == "6" && original.torrDownloadMessage.isEmpty())
+    check(restore(original.choice, http.copy(document = "other")).streamStarts == 0)
+    check(restore(original.choice, http.copy(http = null)).streamStarts == 0)
+    PortableMaintenance.running = true
+    check(restore(original.choice, http).streamStarts == 0)
+    PortableMaintenance.running = false
+    println("PASS: local and HTTP choices check the current record and preserve the growing lease across rename")
 }
 '''
 
 checks = r'''
 fun main() {
     checkPlayerReturn()
+    checkDownloadChoices()
     // Absent, published .3, .4, first supported .5, .6, local .8, then removed on return.
     for ((version, supported) in listOf(0L to false, 13070220L to false, 13070230L to false,
             13070240L to true, 13070250L to true, 13070270L to true, 0L to false)) {

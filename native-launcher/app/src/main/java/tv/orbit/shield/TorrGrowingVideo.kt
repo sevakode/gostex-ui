@@ -184,6 +184,12 @@ internal object TorrGrowingVideo {
         expire(context, uri, session)
     }
 
+    /** A recreated chooser can inherit only the original, still private reservation. */
+    fun reservedFor(jobId: String, uri: Uri): Boolean {
+        val session = sessions[uri] ?: return false
+        return session.transfer.id == jobId && session.pending && session.usable()
+    }
+
     /** Only the chooser can activate a reservation, after the final resume decision. Do not
      * take the transfer lock here: a different reader may be in pread on a slow disk. */
     fun activateForLaunch(context: Context, uri: Uri): Boolean {

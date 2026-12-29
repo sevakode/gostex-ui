@@ -148,12 +148,15 @@ fun main() = FileInputStream("video").use { writer ->
 
     val choosing = reserve()
     val oldChoiceTimer = Handler.tasks.keys.single()
+    check(registry.reservedFor(job.id, choosing))
+    check(!registry.reservedFor("another", choosing))
     check(Handler.tasks[oldChoiceTimer] == SystemClock.now + 1_800_000L)
     privateChoice(choosing)
     check(!activate(choosing.copy(path = "/lost")))
     SystemClock.now += 1_799_999L
     privateChoice(choosing)
     check(activate(choosing) && can(choosing))
+    check(!registry.reservedFor(job.id, choosing))
     check(!activate(choosing) && registry.metadata(choosing)?.total == job.total)
     check(Handler.tasks.values.single() == SystemClock.now + 300_000L)
     SystemClock.now++
@@ -175,6 +178,7 @@ fun main() = FileInputStream("video").use { writer ->
     check(File("video").renameTo(File("finished.mp4")))
     registry.finish(job.id, true)
     privateChoice(pending)
+    check(registry.reservedFor(job.id, pending))
     File("video").writeText("replacement")
     FileInputStream("video").use { replacement ->
         check(registry.bind(job, replacement.fd))
@@ -196,6 +200,7 @@ fun main() = FileInputStream("video").use { writer ->
     val selectionTimeout = Handler.tasks.keys.single()
     registry.finish(job.id, true)
     SystemClock.now += 1_800_000L
+    check(!registry.reservedFor(job.id, expired))
     privateChoice(expired)
     check(!activate(expired))
     selectionTimeout.run()

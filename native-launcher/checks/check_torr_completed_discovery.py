@@ -36,16 +36,22 @@ assert "videos.size == 1 && order.savedRows.isEmpty()" in prepare
 assert "val row = order.savedRows.getOrNull(index)" in prepare and "val requestedJobId = row?.id ?: exactJobId" in prepare
 assert "exactJobId == null && order.savedRows.isEmpty()" in prepare
 handoff = prepare[prepare.index("fun launchPlayer(localUri:"):prepare.index("startMovieIntent(intent, identified")]
-assert "localUri == null && movieId != null" in handoff
-assert handoff.index("TorrPrefetch.activeBeforeStream(") < handoff.index("showTorrentGrowing(active, ::launchPlayer)")
+assert handoff.index("if (localUri == null)") < handoff.index("TorrPrefetch.activeBeforeStream(")
+assert handoff.index("TorrPrefetch.activeBeforeStream(") < handoff.index("showTorrentGrowing(active, { launchPlayer(it, active.id) })")
+restore = prepare[prepare.index("private data class TorrentVideo("):prepare.index("private fun offerTorrentVideo(")]
+assert "activity.selected?.id != movieId" in restore and "currentVideoDocument(jobId, localUri)" in restore
+assert "activity.offerTorrentVideo(this," in restore and "choosePlayer = true" in restore
+assert "prepareTorrent(" not in restore and "TorrPrefetch.start(" not in restore
+assert "reopen = choice.copy(localUri = localUri, jobId = jobId)" in prepare
 exact = prepare[prepare.index("if (requestedJobId != null) {"):prepare.index("val existingExternal")]
 assert "TorrPrefetch.exactPlaybackJob" in exact and "TorrPrefetch.start(" not in exact
 assert "current.document == row.document" in exact and 'current.state == "done"' in exact
 assert prepare.index("requestedJobId != null -> error") < prepare.index("backend == TorrBackend.BUNDLED -> {")
 selection = prepare[prepare.index("val existingExternal"):prepare.index("else -> showTorrentBuffer(")]
 assert selection.index("TorrPrefetch.existingExternalPlaybackJob(") < selection.index("val savedEpisode = job?.takeIf")
-assert selection.index("TorrPrefetch.savedStatus(") < selection.index("integrity == SavedVideoIntegrity.Result.VALID") < selection.index("launchPlayer(Uri.parse(savedEpisode.document))")
-offline = prepare[prepare.index("// Preserve offline playback"):]
+assert selection.index("TorrPrefetch.savedStatus(") < selection.index("integrity == SavedVideoIntegrity.Result.VALID") < selection.index("offer(Uri.parse(savedEpisode.document), savedEpisode.id)")
+assert "showTorrentGrowing(job, { offer(it, job.id) })" in selection
+offline = prepare[prepare.index("// Preserve offline playback"):prepare.index("private class MovieVideo(")]
 assert "TorrPrefetch.exactPlaybackJob" in offline and "exactJobId == null && exactFileId != null" in offline
 assert "showTorrentGrowing(saved, ::openSaved)" in offline and "showTorrentBuffer(" not in offline
 json_candidates = list((CACHE / "org.json/json").glob("*/*/*.jar"))

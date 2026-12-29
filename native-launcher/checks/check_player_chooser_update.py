@@ -10,6 +10,8 @@ from kotlin_toolchain import COMPILER, JAVA, ROOT
 main = ROOT / "native-launcher/app/src/main"
 sources = main / "java/tv/orbit/shield"
 source = (sources / "VideoPlayerChooser.kt").read_text()
+memory = (sources / "VideoChoiceMemory.kt").read_text()
+memory = memory[memory.index("internal sealed interface VideoChoiceSource"):].replace("internal ", "private ")
 settings = (sources / "VlcGostexInstall.kt").read_text()
 catalog = (sources / "InstallableAppCatalogUi.kt").read_text()
 preferences = (sources / "TorrPlaybackPreferences.kt").read_text()
@@ -37,15 +39,23 @@ def part(start, end):
 
 
 policy = part("private fun vlcInstallTitle(", "internal class VideoPlayerChooser(")
+observer = part("    init {\n        activity.lifecycle.addObserver(", "    private data class Player(")
+is_open = part("    val isOpen:", "    private var onPlayerReturned:")
 models = part("    private data class Player(", "    fun takeCompletedPlayerPackage(")
 opening = part("    private fun vlcStatus(", "    private fun launch(")
 resume = part("            fun decide(choice:", "            return\n        }")
-assert "if (event == Lifecycle.Event.ON_DESTROY) clearPending()" in source
+save_default = part("            if (rememberDefault == true)", "            req.onStarted()")
+player_closed = part("        onPlayerClosed.also", "        val navigate =")
+dialog_state = part("        var waitingForInstall by remember(current)", "        val defaultFocus =")
+dialog_state = dialog_state.replace(" by remember(current) { mutableStateOf(", " = ").replace(") }\n", "\n")
+dialog_state = dialog_state.replace("var choices =", "private var choices =")
+toggle = part("isSelected = rememberDefault, trailing =", "\n                    }").split(") {", 1)[1]
+play = part("                            if (dismiss(cancelled = false))", "\n                        }")
 for locale in ("values", "values-en", "values-es", "values-ru"):
     assert ET.parse(main / "res" / locale / "movies.xml").findtext("string[@name='movies_growing_retry_open']")
 dismiss = part("        fun dismiss(cancelled:", "        Dialog(onDismissRequest")
 offer = part("                val offeredStatus = choices.vlcStatus", "                if (actionTitle != null")
-click = part("                        if (request !== current) return@SettingRow", "\n                    }")
+click = part("SettingRow(tr(title), hint, Modifier.focusRequester(installFocus)) {", "\n                    }").split("{", 1)[1]
 cancel = part("                    SettingRow(tr(R.string.cancel), modifier = Modifier.focusRequester(closeFocus)) {",
               "\n                    }").split("{", 1)[1]
 settings_click = settings.split("SettingRow(tr(title), hint, modifier.focusRequester(focus)) {", 1)[1].split("\n    }", 1)[0]
@@ -56,7 +66,6 @@ settings_focus = settings.split("LaunchedEffect(returnFocus, revision, resultRev
 refresh = part("                if (request !== current || (busy", "\n            }\n        }\n    }")
 assert "val returning = waitingForInstall && !busy" in source
 assert "LaunchedEffect(current, revision, busy, returning)" in source
-assert "if (dismiss(cancelled = false)) launch(current, player, rememberDefault)" in source
 assert "Dialog(onDismissRequest = { dismiss() })" in source
 
 checks = r'''
@@ -120,8 +129,39 @@ private object OfficialEmulatorApk {
     }
 }
 private typealias Status = OfficialEmulatorApk.InstallStatus
+private class Lifecycle {
+    enum class Event { ON_RESUME, ON_STOP, ON_DESTROY }
+    private lateinit var observer: LifecycleEventObserver
+    fun addObserver(value: LifecycleEventObserver) { observer = value }
+    fun send(event: Event) = observer.onStateChanged(this, event)
+}
+private fun interface LifecycleEventObserver { fun onStateChanged(owner: Lifecycle, event: Lifecycle.Event) }
+private typealias ComponentActivity = Device
+private object PortableRestoreStartup { var ready = true }
+private object PortableMaintenance { var running = false }
+private open class ViewModel { open fun onCleared() {} }
+private class Uri(val scheme: String)
+private class Application { val closed = mutableListOf<Uri>() }
+private object TorrGrowingVideo {
+    fun close(app: Application, uri: Uri) { app.closed += uri }
+}
+''' + memory + r'''
+// Only an immutable description crosses windows. All actions bind to the replacement.
+private class Video(val uri: Uri = Uri("content"), val resume: Boolean = false) : VideoChoiceSource {
+    override fun reopen(owner: ComponentActivity) {
+        owner.reopened += this
+        if (owner.valid) owner.chooser.begin(force = false, video = this)
+    }
+}
 private class Launch(val component: ComponentName?, val `package`: String? = null)
 private class Device(var status: Status) {
+    val lifecycle = Lifecycle()
+    var isChangingConfigurations = false
+    var isFinishing = false
+    var isDestroyed = false
+    var valid = true
+    val reopened = mutableListOf<Video>()
+    lateinit var chooser: Fixture
     var lookups = 0
     var notice = 0
     fun getString(id: Int, vararg values: Int): Int {
@@ -141,7 +181,9 @@ private class Device(var status: Status) {
     fun startActivity(intent: Launch) { check(!launchFails); opened += intent }
 }
 ''' + package_state + r'''
-private class Intent(val type: String?) { constructor(other: Intent) : this(other.type) }
+private class Intent(val type: String?, val data: Uri? = null) {
+    constructor(other: Intent) : this(other.type, other.data)
+}
 private class ComponentName(val packageName: String) { fun flattenToString() = packageName }
 private class Installer {
     var revision = 0
@@ -186,17 +228,40 @@ private class Settings(val status: Status = Status.CURRENT) {
     private val lifecycle get() = this
 }
 ''' + policy + r'''
-private class Fixture(status: Status = Status.UPDATE_AVAILABLE) {
-''' + models + r'''
-    val activity = Device(status)
-    val pkg = OfficialEmulatorApk.VLC_PACKAGE
+private class Windows {
+    val app = Application()
+    val memory = VideoChoiceMemory(app)
     val install = Installer()
+}
+private class Fixture(status: Status = Status.UPDATE_AVAILABLE, val windows: Windows = Windows()) {
+''' + models + r'''
+    val activity = Device(status).also { it.chooser = this }
+    val pkg = OfficialEmulatorApk.VLC_PACKAGE
+    val install = windows.install
     var preferred: String? = pkg
-    private val prefs = object { fun getString(key: String, fallback: String?) = preferred }
+    private val prefs = object {
+        fun getString(key: String, fallback: String?) = preferred
+        fun edit() = this
+        fun putString(key: String, value: String?) = apply { check(key == "video.default_player"); preferred = value }
+        fun remove(key: String) = putString(key, null)
+        fun apply() {}
+    }
+    private val memory = windows.memory
+    private var restoring: VideoChoiceState? = null
     private var request: Request? = null
     private var resumePrompt: Pair<AlertDialog, Request>? = null
+    private var onPlayerClosed: (() -> Unit)? = null
+''' + is_open + observer + r'''
     fun prompt() = checkNotNull(resumePrompt).first
-    fun destroy() = clearPending()
+    fun resume() = activity.lifecycle.send(Lifecycle.Event.ON_RESUME)
+    fun destroy(changing: Boolean = false) {
+        activity.isChangingConfigurations = changing
+        activity.isDestroyed = true
+        activity.lifecycle.send(Lifecycle.Event.ON_DESTROY)
+    }
+    fun finishPlayer() {
+''' + player_closed + r'''
+    }
     private var players = listOf(Player(ComponentName("other"), "Other"), Player(ComponentName(pkg), "VLC"))
     private fun resolvePlayers(intent: Intent, fromStart: Boolean) = players
     val events = mutableListOf<String>()
@@ -207,21 +272,23 @@ private class Fixture(status: Status = Status.UPDATE_AVAILABLE) {
         }
         if (req.fromStart) events += "from-start"
         events += "launch:" + player.label
+        onPlayerClosed = req.onClosed
+''' + save_default + r'''
         req.onStarted()
     }
 ''' + opening + r'''
-    fun begin(force: Boolean = true, type: String = "video/*", resume: Boolean = false) {
-        open(Intent(type), force, askResume = resume, onStarted = { events += "started" }, onClosed = { events += "closed" },
-            onError = { events += "error" })
+    fun begin(force: Boolean = true, type: String = "video/*", video: Video? = null, resume: Boolean = video?.resume == true) {
+        open(Intent(type, video?.uri), force, askResume = resume, reopen = video,
+            onStarted = { events += "started" }, onError = { events += "error" }, onClosed = {
+                events += "closed"
+                if (video?.uri?.scheme == "content") TorrGrowingVideo.close(windows.app, video.uri)
+            })
     }
     fun withoutPlayers() { players = emptyList() }
     fun dialog() = Dialog()
     inner class Dialog {
         private val current = checkNotNull(request)
-        private var choices = current.choices
-        private var installRequested = false
-        var waitingForInstall = false
-        var initiallyFocused = false
+''' + dialog_state + r'''
         var focus = ""
         var frame: () -> Unit = {}
         private fun withFrameNanos(block: () -> Unit) { frame() }
@@ -238,9 +305,12 @@ private class Fixture(status: Status = Status.UPDATE_AVAILABLE) {
         val installing get() = install.installing
         val permission get() = install.permission
 ''' + dismiss + r'''
+        fun toggleDefault() = run SettingRow@ {
+''' + toggle + r'''
+        }
         fun play() {
             val player = choices.players.first { it.component.packageName == pkg }
-            if (dismiss(cancelled = false)) launch(current, player, false)
+''' + play + r'''
         }
         fun cancel() {
 ''' + cancel + r'''
@@ -266,7 +336,144 @@ private class Fixture(status: Status = Status.UPDATE_AVAILABLE) {
     }
 }
 
+private fun checkWindowTransfer() {
+    val video = Video()
+    val windows = Windows()
+    val first = Fixture(windows = windows)
+    first.begin(video = video)
+    val old = first.dialog()
+    old.toggleDefault()
+    old.clickInstall()
+    first.activity.lifecycle.send(Lifecycle.Event.ON_STOP)
+    check(first.isOpen && windows.memory.take() == null && windows.app.closed.isEmpty())
+    first.destroy(changing = true)
+    old.toggleDefault()
+    old.play()
+    old.cancel()
+    old.clickInstall()
+    check(!first.isOpen && first.events.isEmpty() && windows.app.closed.isEmpty())
+    check(windows.install.downloading && windows.install.requests == 1)
+
+    // A transient window destroyed before RESUME must leave the handoff intact.
+    Fixture(windows = windows).destroy(changing = true)
+    val second = Fixture(windows = windows)
+    second.resume()
+    second.resume()
+    check(second.activity.reopened == listOf(video) && second.isOpen && second.events.isEmpty())
+    val restored = second.dialog()
+    check(restored.rememberDefault && restored.waitingForInstall && restored.installRequested)
+    restored.refresh()
+    check(restored.waitingForInstall)
+    windows.install.downloading = false
+    windows.install.revision++
+    second.activity.status = Status.CURRENT
+    restored.refresh()
+    check(restored.focus == "player" && !restored.waitingForInstall && second.events.isEmpty())
+    second.destroy(changing = true)
+
+    val third = Fixture(Status.CURRENT, windows)
+    third.preferred = "other"
+    third.resume()
+    val latest = third.dialog()
+    check(latest.rememberDefault && !latest.waitingForInstall && !latest.installRequested)
+    restored.play()
+    restored.dismiss()
+    check(first.events.isEmpty() && second.events.isEmpty() && third.events.isEmpty())
+    check(third.preferred == "other" && windows.app.closed.isEmpty())
+    latest.play()
+    third.resume()
+    check(!third.isOpen && third.activity.reopened == listOf(video))
+    check(third.events == listOf("launch:VLC", "started") && third.preferred == third.pkg)
+    windows.memory.onCleared()
+    check(windows.app.closed.isEmpty())
+    third.finishPlayer()
+    third.finishPlayer()
+    check(third.events == listOf("launch:VLC", "started", "closed"))
+    check(windows.app.closed == listOf(video.uri))
+
+    // A prompt may be showing even when a default player skipped the first chooser.
+    val previous = Fixture()
+    val episode = Video(resume = true)
+    previous.begin(force = false, video = episode)
+    val stale = previous.prompt()
+    previous.destroy(changing = true)
+    val current = Fixture(windows = previous.windows)
+    current.resume()
+    val dialog = current.dialog()
+    check(stale.dismissed && !dialog.rememberDefault && current.events.isEmpty())
+    dialog.play()
+    stale.resume()
+    stale.start()
+    stale.cancel()
+    check(previous.events.isEmpty() && current.windows.app.closed.isEmpty() && current.preferred == current.pkg)
+    current.prompt().start()
+    check(current.events == listOf("from-start", "launch:VLC", "started") && current.preferred == null)
+    current.finishPlayer()
+    check(current.windows.app.closed == listOf(episode.uri))
+    println("PASS: single chooser handoff across rotations, stale actions, installer focus, default and resume prompt")
+}
+
+private fun checkGrantCleanup() {
+    val video = Video()
+    for (finishing in listOf(false, true)) {
+        val window = Fixture()
+        window.begin(video = video)
+        window.activity.isFinishing = finishing
+        window.destroy(changing = finishing)
+        check(window.events == listOf("closed") && window.windows.memory.take() == null)
+        check(window.windows.app.closed == listOf(video.uri))
+    }
+    for (reason in listOf("cancel", "invalid", "busy", "startup", "newer", "unavailable", "cleared")) {
+        val previous = Fixture()
+        previous.begin(video = video)
+        previous.destroy(changing = true)
+        val windows = previous.windows
+        val next = Fixture(Status.CURRENT, windows)
+        when (reason) {
+            "invalid" -> next.activity.valid = false
+            "busy" -> PortableMaintenance.running = true
+            "startup" -> PortableRestoreStartup.ready = false
+            "newer" -> next.begin()
+            "unavailable" -> next.withoutPlayers()
+            "cleared" -> windows.memory.onCleared()
+        }
+        next.resume()
+        PortableMaintenance.running = false
+        PortableRestoreStartup.ready = true
+        if (reason == "cancel") {
+            check(windows.app.closed.isEmpty())
+            val ui = next.dialog()
+            ui.cancel()
+            ui.cancel()
+        }
+        next.activity.valid = true
+        next.resume()
+        check(next.isOpen == (reason == "newer"))
+        val reopened = reason in listOf("invalid", "unavailable", "cancel")
+        check(next.activity.reopened == if (reopened) listOf(video) else emptyList<Video>())
+        check(previous.events.isEmpty())
+        check(next.events == when (reason) {
+            "unavailable" -> listOf("closed", "error")
+            "cancel" -> listOf("closed")
+            else -> emptyList()
+        })
+        windows.memory.onCleared()
+        check(windows.app.closed == listOf(video.uri)) { reason }
+    }
+    val windows = Windows()
+    val stream = Video(Uri("https"))
+    val replacement = VideoChoiceState(stream)
+    windows.memory.hold(VideoChoiceState(video), video.uri)
+    windows.memory.hold(replacement, stream.uri)
+    check(windows.memory.take() === replacement && windows.memory.take() == null)
+    windows.memory.onCleared()
+    check(windows.app.closed == listOf(video.uri))
+    println("PASS: exactly one release on finish, rejection, cancellation, supersession or ViewModel clearance")
+}
+
 fun main() {
+    checkWindowTransfer()
+    checkGrantCleanup()
     tv.orbit.shield.checkHttpOpening()
     for (status in listOf(Status.MISSING, Status.UPDATE_AVAILABLE)) {
         fun offer() = Hints.vlcInstallHint(status, false, false, false)

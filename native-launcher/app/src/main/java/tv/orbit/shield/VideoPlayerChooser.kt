@@ -21,7 +21,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import androidx.activity.ComponentActivity
+import androidx.activity.viewModels
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -72,6 +75,10 @@ internal class VideoPlayerChooser(private val activity: ComponentActivity, priva
     private val pendingUriKey = "$pendingKey.uri"
     private val pendingPlayerKey = "$pendingKey.player"
     private var request by mutableStateOf<Request?>(null)
+    private val memory by activity.viewModels<VideoChoiceMemory> {
+        viewModelFactory { initializer { VideoChoiceMemory(activity.application) } }
+    }
+    private var restoring: VideoChoiceState? = null
     private var resumePrompt by mutableStateOf<Pair<AlertDialog, Request>?>(null)
     val isOpen: Boolean get() = request != null || resumePrompt != null
     private var onPlayerReturned: (() -> Unit)? = null
@@ -144,9 +151,34 @@ internal class VideoPlayerChooser(private val activity: ComponentActivity, priva
     }
     init {
         activity.lifecycle.addObserver(LifecycleEventObserver { _, event ->
-            // The system installer can pause or stop us without cancelling the choice.
-            if (event == Lifecycle.Event.ON_DESTROY) clearPending()
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> restoreChoice()
+                Lifecycle.Event.ON_DESTROY -> {
+                    val pending = request ?: resumePrompt?.second
+                    val state = pending?.selection
+                    if (state != null && activity.isChangingConfigurations && !activity.isFinishing) {
+                        memory.hold(state, pending.intent.data)
+                        request = null
+                        resumePrompt.also { resumePrompt = null }?.first?.dismiss()
+                    } else clearPending()
+                }
+                else -> Unit
+            }
         })
+    }
+
+    private fun restoreChoice() {
+        val state = memory.take() ?: return
+        try {
+            if (isOpen || activity.isFinishing || activity.isDestroyed ||
+                !PortableRestoreStartup.ready || PortableMaintenance.running) return
+            restoring = state
+            state.source.reopen(activity)
+            if (request?.selection === state) memory.handedOff()
+        } finally {
+            restoring = null
+            memory.discard()
+        }
     }
 
     private data class Player(val component: ComponentName, val label: String)
@@ -164,6 +196,7 @@ internal class VideoPlayerChooser(private val activity: ComponentActivity, priva
         val askResume: Boolean,
         val onNavigate: ((Int) -> Unit)?,
         val onClosed: () -> Unit,
+        val selection: VideoChoiceState?,
     )
 
     fun takeCompletedPlayerPackage(): String? = completedPlayerPackage.also { completedPlayerPackage = null }
@@ -203,18 +236,29 @@ internal class VideoPlayerChooser(private val activity: ComponentActivity, priva
         askResume: Boolean = false,
         preferredPackage: String? = null,
         onNavigate: ((Int) -> Unit)? = null,
+        reopen: VideoChoiceSource? = null,
         onClosed: () -> Unit = {},
     ) {
         val players = resolvePlayers(intent, fromStart)
         val preferred = prefs.getString("video.default_player", null)
-        val selected = if (preferredPackage != null) players.firstOrNull { it.component.packageName == preferredPackage }
-            else players.firstOrNull { it.component.flattenToString() == preferred }
-        val status = if (force || selected == null) vlcStatus(intent) else null
-        if (players.isEmpty() && vlcInstallTitle(status) == null) { onClosed(); onError(); return }
+        val selected = when {
+            // Neither installing a player nor rotating the display is consent to play.
+            force || restoring != null -> null
+            preferredPackage != null -> players.firstOrNull { it.component.packageName == preferredPackage }
+            else -> players.firstOrNull { it.component.flattenToString() == preferred }
+        }
+        val status = if (selected == null) vlcStatus(intent) else null
+        if (players.isEmpty() && vlcInstallTitle(status) == null) {
+            if (restoring != null) memory.handedOff()
+            onClosed()
+            onError()
+            return
+        }
         clearPending()
         val next = Request(Intent(intent), Choices(players, status), onStarted, onError, onReturned, onCompleted,
-            episodeOrderUnknown, resumeIdentity, fromStart, askResume, onNavigate, onClosed)
-        if (!force && selected != null) launch(next, selected, null) else request = next
+            episodeOrderUnknown, resumeIdentity, fromStart, askResume, onNavigate, onClosed,
+            restoring ?: reopen?.let(::VideoChoiceState))
+        if (selected != null) launch(next, selected, null) else request = next
     }
 
     private fun launch(req: Request, player: Player, rememberDefault: Boolean?) {
@@ -398,11 +442,11 @@ internal class VideoPlayerChooser(private val activity: ComponentActivity, priva
         val install = installer()
         val pkg = OfficialEmulatorApk.VLC_PACKAGE
         val revision = install.revision
-        var waitingForInstall by remember(current) { mutableStateOf(false) }
+        var waitingForInstall by remember(current) { mutableStateOf(current.selection?.waitingForInstall == true) }
         var choices by remember(current) { mutableStateOf(current.choices) }
-        var installRequested by remember(current) { mutableStateOf(false) }
+        var installRequested by remember(current) { mutableStateOf(waitingForInstall) }
         var initiallyFocused by remember(current) { mutableStateOf(false) }
-        var rememberDefault by remember(current) { mutableStateOf(false) }
+        var rememberDefault by remember(current) { mutableStateOf(current.selection?.rememberDefault == true) }
         val defaultFocus = remember(current) { FocusRequester() }
         val installFocus = remember(current) { FocusRequester() }
         val installedPlayerFocus = remember(current) { FocusRequester() }
@@ -431,7 +475,11 @@ internal class VideoPlayerChooser(private val activity: ComponentActivity, priva
                 Spacer(Modifier.height(12.dp))
                 if (choices.players.isNotEmpty()) {
                     SettingRow(activity.getString(R.string.video_remember_player), modifier = Modifier.focusRequester(defaultFocus),
-                        isSelected = rememberDefault, trailing = if (rememberDefault) "☑" else "☐") { rememberDefault = !rememberDefault }
+                        isSelected = rememberDefault, trailing = if (rememberDefault) "☑" else "☐") {
+                        if (request !== current) return@SettingRow
+                        rememberDefault = !rememberDefault
+                        current.selection?.rememberDefault = rememberDefault
+                    }
                     Spacer(Modifier.height(8.dp))
                 }
                 val offeredStatus = choices.vlcStatus
@@ -454,6 +502,7 @@ internal class VideoPlayerChooser(private val activity: ComponentActivity, priva
                         }
                         installRequested = true
                         waitingForInstall = true
+                        current.selection?.waitingForInstall = true
                     }
                     Spacer(Modifier.height(8.dp))
                 } else if (choices.players.isEmpty()) {
@@ -506,6 +555,7 @@ internal class VideoPlayerChooser(private val activity: ComponentActivity, priva
                     runCatching { fallbackFocus.requestFocus() }.getOrDefault(false)
                 if (initiallyFocused && returning) {
                     waitingForInstall = false
+                    current.selection?.waitingForInstall = false
                     install.clearReturnFocus(pkg)
                 }
             }

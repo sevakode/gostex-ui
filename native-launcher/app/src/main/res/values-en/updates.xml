@@ -11,7 +11,10 @@
     <string name="updates_ready">Verified update is ready to install.</string>
     <string name="updates_check_failed">Could not check this channel. Try again manually.</string>
     <string name="updates_download_failed">Could not download or verify the update.</string>
-    <string name="updates_permission_required">Allow GOSTEX to install apps in Android settings, then choose Install again.</string>
+    <string name="updates_permission_required">Allow GOSTEX to install apps. Return and press OK again to install.</string>
+    <string name="updates_permission_granted">Permission granted. Press OK again to start installation.</string>
+    <string name="updates_permission_action">Allow installation</string>
+    <string name="updates_permission_hint">Press OK to open Android settings.</string>
     <string name="updates_installing">Preparing the Android installer…</string>
     <string name="updates_confirm_install">Confirm the update in the Android installer.</string>
     <string name="updates_install_success">GOSTEX was updated successfully.</string>

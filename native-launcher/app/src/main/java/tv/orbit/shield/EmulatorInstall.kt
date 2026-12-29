@@ -2,6 +2,7 @@ package tv.orbit.shield
 
 import android.app.Activity
 import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -60,6 +61,42 @@ internal fun MainActivity.offerMissingEmulator(spec: PlatformSpec): Boolean {
 }
 
 internal fun MainActivity.downloadOfficialEmulator(pkg: String) = emulatorInstall.download(pkg)
+
+/** A first-run reminder belongs to this Termux install only. It is never exported. */
+internal object TermuxFirstRun {
+    private const val KEY = "agent.termux.pendingFirstInstall"
+    private const val OPENED = "agent.termux.openedFirstInstall"
+    private fun prefs(context: Context) = context.getSharedPreferences("orbit", Context.MODE_PRIVATE)
+    private fun installedAt(context: Context): Long? = try {
+        context.packageManager.getPackageInfo(OfficialApkPolicy.TERMUX_PACKAGE, 0).firstInstallTime.takeIf { it > 0L }
+    } catch (_: PackageManager.NameNotFoundException) { null }
+    catch (_: SecurityException) { null }
+
+    fun begin(context: Context) {
+        val stamp = installedAt(context) ?: return
+        prefs(context).edit().putLong(KEY, stamp).apply()
+    }
+
+    private fun matches(context: Context, key: String): Boolean {
+        val stamp = try { prefs(context).getLong(key, 0L) } catch (_: ClassCastException) { 0L }
+        return stamp > 0L && stamp == installedAt(context)
+    }
+
+    fun pending(context: Context) = matches(context, KEY)
+
+    // Android TV may reclaim the launcher while the user waits for the shell.
+    // Launching the app never implies that command access has been granted.
+    fun opened(context: Context) = matches(context, OPENED)
+
+    fun markOpened(context: Context) {
+        val stamp = installedAt(context) ?: return
+        prefs(context).edit().putLong(KEY, stamp).putLong(OPENED, stamp).apply()
+    }
+
+    fun done(context: Context) {
+        prefs(context).edit().remove(KEY).remove(OPENED).apply()
+    }
+}
 
 /** Owns the install request and its Android results for the activity that opened it. */
 internal class EmulatorInstall(
@@ -283,6 +320,7 @@ internal class EmulatorInstall(
         if (pkg != null) returnFocusPackage = pkg
         if (pkg == OfficialApkPolicy.TERMUX_PACKAGE) {
             val installed = OfficialEmulatorApk.installStatus(activity, pkg) == OfficialEmulatorApk.InstallStatus.CURRENT
+            if (installed) TermuxFirstRun.begin(activity)
             showMessage(activity.getString(if (installed) R.string.pi_termux_installed else R.string.pi_termux_failed))
         } else if (pkg == OfficialEmulatorApk.VLC_PACKAGE && OfficialEmulatorApk.installStatus(activity, pkg) == OfficialEmulatorApk.InstallStatus.CURRENT) {
             showMessage(activity.getString(R.string.vlc_install_installed))

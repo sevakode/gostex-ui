@@ -11,7 +11,10 @@
     <string name="updates_ready">La actualización verificada está lista para instalar.</string>
     <string name="updates_check_failed">No se pudo comprobar este canal. Inténtalo de nuevo.</string>
     <string name="updates_download_failed">No se pudo descargar o verificar la actualización.</string>
-    <string name="updates_permission_required">Permite a GOSTEX instalar aplicaciones en Android y vuelve a elegir Instalar.</string>
+    <string name="updates_permission_required">Permite a GOSTEX instalar aplicaciones. Vuelve y pulsa OK de nuevo para instalar.</string>
+    <string name="updates_permission_granted">Permiso concedido. Pulsa OK de nuevo para iniciar la instalación.</string>
+    <string name="updates_permission_action">Permitir la instalación</string>
+    <string name="updates_permission_hint">Pulsa OK para abrir los ajustes de Android.</string>
     <string name="updates_installing">Preparando el instalador de Android…</string>
     <string name="updates_confirm_install">Confirma la actualización en el instalador de Android.</string>
     <string name="updates_install_success">GOSTEX se actualizó correctamente.</string>

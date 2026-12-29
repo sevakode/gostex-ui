@@ -141,6 +141,7 @@
     <string name="movies_download_decoder_on">On · Only while downloading. 4K may stutter.</string>
     <string name="movies_recover_video">Recover video</string>
     <string name="movies_recover_video_on">On · If only audio plays during a download, VLC · GOSTEX .5 retries once with software decoding.</string>
+    <string name="movies_recover_video_required">Selected · Requires VLC · GOSTEX 3.7.2-gostex.5 or later.</string>
     <string name="movies_recover_video_off">Off · No automatic retry during downloads.</string>
     <string name="movies_recover_video_forced">On · No retry while software decoding is forced.</string>
     <string name="movies_next_not_ordered">Autoplay is unavailable for this torrent’s file list or episode order.</string>

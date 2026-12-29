@@ -5,6 +5,11 @@ import android.content.SharedPreferences
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.util.Locale
 
 /** Local playback choices. File paths are scoped to a title and torrent. */
@@ -35,6 +40,16 @@ internal object TorrPlaybackPreferences {
     }
 }
 
+// First universal build with RECOVER_VIDEO. The public installer may still offer an older build.
+private const val VLC_RECOVERY_VERSION = 13070240L
+
+private fun videoRecoveryHint(recover: Boolean, software: Boolean, vlcVersion: Long): Int = when {
+    !recover -> R.string.movies_recover_video_off
+    software -> R.string.movies_recover_video_forced
+    vlcVersion < VLC_RECOVERY_VERSION -> R.string.movies_recover_video_required
+    else -> R.string.movies_recover_video_on
+}
+
 @Composable internal fun VideoDownloadDecoderSetting() {
     val context = LocalContext.current
     val prefs = remember(context) { context.getSharedPreferences("orbit", Context.MODE_PRIVATE) }
@@ -58,13 +73,21 @@ internal object TorrPlaybackPreferences {
         isSelected = enabled, trailing = if (enabled) "✓" else "—",
         onClick = { prefs.edit().putBoolean(key, !enabled).apply() },
     )
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val vlcVersion by produceState(0L, context, lifecycle, recover && !enabled) {
+        if (recover && !enabled) lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            value = withContext(Dispatchers.IO) {
+                runCatching {
+                    @Suppress("DEPRECATION")
+                    val info = context.packageManager.getPackageInfo(OfficialEmulatorApk.VLC_PACKAGE, 0)
+                    if (info.applicationInfo?.enabled == true) info.longVersionCode else 0L
+                }.getOrDefault(0L)
+            }
+        }
+    }
     SettingRow(
         tr(R.string.movies_recover_video),
-        tr(when {
-            !recover -> R.string.movies_recover_video_off
-            enabled -> R.string.movies_recover_video_forced
-            else -> R.string.movies_recover_video_on
-        }),
+        tr(videoRecoveryHint(recover, enabled, vlcVersion)),
         isSelected = recover, trailing = if (recover) "✓" else "—",
         onClick = { prefs.edit().putBoolean(recoveryKey, !recover).apply() },
     )

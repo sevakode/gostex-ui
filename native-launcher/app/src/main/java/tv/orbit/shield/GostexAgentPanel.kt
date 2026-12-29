@@ -98,11 +98,16 @@ private class AgentSession(
     val pi get() = (selection as? GostexPiSelection.Active)?.item
     val needsPiRecovery get() = selection == GostexPiSelection.Invalid
     val setupFocus = FocusRequester()
+    val catalogFocus = FocusRequester()
     val accessFocus = FocusRequester()
     var restoreAccessFocus = false
     var access by mutableStateOf(AgentAccessMode.read(activity))
         private set
-    val needsSetup get() = status == R.string.gostex_agent_pi_empty ||
+    val needsLogin get() = status == R.string.gostex_agent_pi_empty || status == R.string.gostex_agent_pi_reconnect
+    val needsModel get() = termuxInstalled && termuxPermitted && status == R.string.gostex_agent_pi_reselect
+    var reconnectProvider by mutableStateOf<String?>(null)
+        private set
+    val needsSetup get() = needsLogin ||
         status == R.string.gostex_agent_pi_failed || status == R.string.gostex_agent_pi_denied
     var catalog by mutableStateOf(emptyList<GostexPiModel>())
     var route by mutableStateOf<PiRoute?>(null)
@@ -124,7 +129,8 @@ private class AgentSession(
     fun refreshTermux() {
         termuxInstalled = GostexPiTransport.installed(activity)
         termuxPermitted = GostexPiTransport.permitted(activity)
-        if ((!termuxInstalled || !termuxPermitted) && status == R.string.gostex_agent_pi_empty) status = 0
+        if ((!termuxInstalled || !termuxPermitted) &&
+            (needsLogin || status == R.string.gostex_agent_pi_reselect)) status = 0
         if ((!termuxInstalled || termuxPermitted) && status == R.string.gostex_agent_pi_denied) status = 0
     }
 
@@ -167,10 +173,16 @@ private class AgentSession(
         if (pi != null && history.isNotEmpty()) newPiContext = true
     }
 
-    private fun runTask(progress: Int, task: suspend () -> Unit) {
+    private fun runTask(
+        progress: Int,
+        piRequest: Boolean = false,
+        provider: String? = null,
+        task: suspend () -> Unit,
+    ) {
         if (busy) return
         busy = true
         status = progress
+        reconnectProvider = null
         cancellable = progress != 0
         request = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
@@ -179,7 +191,15 @@ private class AgentSession(
                 status = R.string.gostex_agent_stopped
                 throw e
             } catch (e: GostexAgentException) {
-                status = errorText(e.reason)
+                val recovery = if (piRequest) piRecovery(e.reason, provider != null) else null
+                status = when (recovery) {
+                    PiRecovery.ACCOUNT -> {
+                        reconnectProvider = provider
+                        R.string.gostex_agent_pi_reconnect
+                    }
+                    PiRecovery.MODELS -> R.string.gostex_agent_pi_reselect
+                    null -> errorText(e.reason)
+                }
             } catch (_: Exception) {
                 status = R.string.gostex_agent_error
             } finally {
@@ -223,7 +243,7 @@ private class AgentSession(
         commit { GostexAgentConnection.disconnect(activity) }
     }
 
-    fun fetchCatalog() = runTask(R.string.gostex_agent_pi_loading) {
+    fun fetchCatalog() = runTask(R.string.gostex_agent_pi_loading, piRequest = true) {
         val items = GostexAgentPi.catalog(activity)
         currentCoroutineContext().ensureActive()
         catalog = items.sortedWith(compareBy({ it.provider != pi?.provider }, { it.provider },
@@ -231,7 +251,9 @@ private class AgentSession(
         status = if (items.isEmpty()) R.string.gostex_agent_pi_empty else 0
     }
 
-    fun verifyPi(item: GostexPiModel, save: Boolean) = runTask(R.string.gostex_agent_checking) {
+    fun verifyPi(item: GostexPiModel, save: Boolean) = runTask(
+        R.string.gostex_agent_checking, piRequest = true, provider = item.provider,
+    ) {
         GostexAgentPi.verify(activity, item)
         currentCoroutineContext().ensureActive()
         if (save && item != pi) commit { GostexAgentPi.select(activity, item) }
@@ -252,7 +274,7 @@ private class AgentSession(
         approval = null
     }
 
-    fun ask(text: String) = runTask(R.string.gostex_agent_waiting) {
+    fun ask(text: String) = runTask(R.string.gostex_agent_waiting, piRequest = pi != null, provider = pi?.provider) {
         if (!safeMessage(text)) throw GostexAgentException(GostexAgentError.INPUT)
         val mode = access
         if (mode != AgentAccessMode.read(activity)) throw CancellationException()
@@ -332,7 +354,7 @@ internal fun GostexAgentPanel(
     // The drawer also requests initialFocus, so attach it to setup before the first grant.
     val firstGrant = installed && !session.termuxPermitted && owner == null && pi == null
     val first = Modifier.focusRequester(initialFocus)
-    if (session.status != 0 && !session.needsSetup) {
+    if (session.status != 0 && !session.needsSetup && !session.needsModel) {
         Text(tr(session.status), Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = agentAccent)
     }
     if (session.busy) {
@@ -390,7 +412,11 @@ internal fun GostexAgentPanel(
         if (session.needsPiRecovery || (owner == null && pi == null)) AgentAccessRow(session)
     }
     // Fast local operations can finish within one frame, skipping the busy composition.
-    val focusTarget = if (!session.busy && session.needsSetup) session.setupFocus else initialFocus
+    val focusTarget = when {
+        !session.busy && session.needsSetup -> session.setupFocus
+        !session.busy && session.needsModel -> session.catalogFocus
+        else -> initialFocus
+    }
     LaunchedEffect(session.busy, session.cancellable, session.history, owner, session.model, pi, installed,
         session.needsPiRecovery, focusTarget, session.editor == Editor.ACCESS) {
         withFrameNanos { }
@@ -462,17 +488,19 @@ private fun PiRows(
 ) {
     fun open(route: PiRoute) {
         session.refreshTermux()
-        // An empty catalog means Pi already responded. Keep that hint across Back.
-        if (route != PiRoute.SETUP || session.status != R.string.gostex_agent_pi_empty) session.status = 0
+        // Keep the sign-in hint across Back, even with a previously selected model.
+        if (route != PiRoute.SETUP || !session.needsLogin) session.status = 0
         when {
-            !session.termuxInstalled -> session.route = PiRoute.SETUP
+            !session.termuxInstalled || (!session.termuxPermitted && TermuxFirstRun.pending(session.activity)) ->
+                session.route = PiRoute.SETUP
             route == PiRoute.CATALOG && session.termuxPermitted -> session.fetchCatalog()
             else -> session.route = route
         }
     }
     if (installed) {
-        SettingRow(tr(R.string.gostex_agent_pi_choose), tr(R.string.gostex_agent_pi_ready),
-            if (firstGrant) Modifier else modifier) {
+        SettingRow(tr(R.string.gostex_agent_pi_choose),
+            tr(if (session.needsModel) session.status else R.string.gostex_agent_pi_ready),
+            (if (firstGrant) Modifier else modifier).focusRequester(session.catalogFocus)) {
             open(PiRoute.CATALOG)
         }
         SettingRow(tr(R.string.gostex_agent_pi_setup),
@@ -532,9 +560,15 @@ private fun PiDialogs(session: AgentSession, installed: Boolean) {
     }
     // Entering the wizard without Termux is different from opening an existing
     // installation. Let Android finish first, then let the owner start Termux.
-    var firstLaunch by remember(route) { mutableStateOf(route == PiRoute.SETUP && !installed) }
+    var firstLaunch by remember(route) {
+        mutableStateOf(route == PiRoute.SETUP && (!installed ||
+            (!session.termuxPermitted && TermuxFirstRun.pending(context))))
+    }
     if (installed && firstLaunch) {
-        TermuxFirstLaunch(context, dismiss) { firstLaunch = false }
+        TermuxFirstLaunch(context, dismiss) {
+            TermuxFirstRun.done(context)
+            firstLaunch = false
+        }
     } else if (installed && !session.termuxPermitted) {
         AgentConfirm(R.string.gostex_agent_pi_access, tr(R.string.gostex_agent_pi_permission),
             R.string.gostex_agent_pi_access) {
@@ -551,7 +585,8 @@ private fun PiDialogs(session: AgentSession, installed: Boolean) {
     } else if (route == PiRoute.SETUP) {
         GostexPiSetup(
             context, installed,
-            preferLogin = session.status == R.string.gostex_agent_pi_empty,
+            preferLogin = session.needsLogin,
+            preferredProvider = if (session.needsLogin) session.reconnectProvider ?: session.pi?.provider else null,
             onAccountChange = { provider ->
                 if (session.pi?.provider == provider) session.history = emptyList()
             },
@@ -566,7 +601,7 @@ private fun PiDialogs(session: AgentSession, installed: Boolean) {
 
 @Composable
 private fun TermuxFirstLaunch(activity: MainActivity, dismiss: () -> Unit, proceed: () -> Unit) {
-    var opened by remember { mutableStateOf(false) }
+    var opened by remember { mutableStateOf(TermuxFirstRun.opened(activity)) }
     var failed by remember { mutableStateOf(false) }
     AgentDialog(dismiss) {
         val first = remember { FocusRequester() }
@@ -574,12 +609,16 @@ private fun TermuxFirstLaunch(activity: MainActivity, dismiss: () -> Unit, proce
         Text(tr(R.string.pi_termux_installed), color = Color.White, fontSize = 18.sp)
         AgentNote(tr(if (failed) R.string.pi_termux_unavailable else R.string.pi_termux_first_launch))
         SettingRow(tr(R.string.pi_terminal), modifier = Modifier.focusRequester(first)) {
-            opened = activity.openTermux()
-            failed = !opened
+            failed = !activity.openTermux()
+            if (!failed) {
+                TermuxFirstRun.markOpened(activity)
+                opened = true
+            }
         }
-        SettingRow(tr(R.string.pi_termux_continue), modifier = Modifier.focusRequester(next), onClick = proceed)
+        if (opened) SettingRow(tr(R.string.pi_termux_continue), modifier = Modifier.focusRequester(next), onClick = proceed)
         SettingRow(tr(R.string.close), onClick = dismiss)
         LaunchedEffect(opened) {
+            if (!opened) TermuxFirstRun.begin(activity)
             activity.emulatorInstall.clearReturnFocus(OfficialApkPolicy.TERMUX_PACKAGE)
             withFrameNanos { }
             if (opened) next.requestFocus() else first.requestFocus()

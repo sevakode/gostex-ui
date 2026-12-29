@@ -195,6 +195,36 @@ private suspend fun navigation(script: String) {
     println("PASS: Pi navigation closes the socket without output, errors and controls continue")
 }
 
+private suspend fun recovery(script: String) {
+    for (hasProvider in listOf(false, true)) {
+        check(piRecovery(GostexAgentError.AUTH, hasProvider) == PiRecovery.ACCOUNT)
+        check(piRecovery(GostexAgentError.MODEL, hasProvider) == if (hasProvider) PiRecovery.MODELS else null)
+        for (error in GostexAgentError.entries - setOf(GostexAgentError.AUTH, GostexAgentError.MODEL)) {
+            check(piRecovery(error, hasProvider) == null)
+        }
+    }
+    val direct = GostexAgentCredentials("synthetic", "unchanged")
+    for (error in listOf(GostexAgentError.AUTH, GostexAgentError.MODEL)) {
+        for (op in listOf("verify", "chat")) {
+            exchange(script, reply = { request ->
+                check(request.getString("op") == op && request.getString("provider") == model.provider)
+                check(request.getString("model") == model.model)
+                send("""{"type":"error","code":"${error.name}"}""")
+            }) { context ->
+                GostexAgentPi.select(context, model)
+                val selected = GostexAgentPi.selected(context) as GostexPiSelection.Active
+                expect(error) {
+                    if (op == "verify") GostexAgentPi.verify(context, selected.item)
+                    else GostexAgentPi.respond(context, selected.item, messages, tools) { _, _ -> error("Unexpected tool") }
+                }
+                val restored = GostexAgentPi.selected(context)
+                check(restored == selected && restored.directIfAllowed(direct) == null)
+            }
+        }
+    }
+    println("PASS: Pi recovery preserves the selected model and blocks direct fallback")
+}
+
 private suspend fun failures(script: String) {
     suspend fun reject(
         reason: GostexAgentError = GostexAgentError.RESPONSE,
@@ -260,6 +290,7 @@ fun main(args: Array<String>) = runBlocking {
     selectionAndSetup(script)
     normal(script)
     navigation(script)
+    recovery(script)
     failures(script)
     cancellation(script)
     println("PASS Pi selection, catalog, verify, chat, fixed stdin, loopback auth, frames, errors, tools, cancellation")

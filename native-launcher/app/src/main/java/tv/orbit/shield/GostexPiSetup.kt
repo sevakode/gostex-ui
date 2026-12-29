@@ -338,6 +338,7 @@ internal fun GostexPiSetup(
     activity: MainActivity,
     installed: Boolean,
     preferLogin: Boolean,
+    preferredProvider: String?,
     onAccountChange: (String) -> Unit,
     onChooseModel: () -> Unit,
     onDone: () -> Unit,
@@ -347,7 +348,13 @@ internal fun GostexPiSetup(
         return
     }
     var page by remember { mutableStateOf(SetupPage.MAIN) }
-    var mainRow by remember { mutableStateOf(if (preferLogin) SetupPage.LOGIN else SetupPage.INSTALL) }
+    var mainRow by remember {
+        mutableStateOf(when {
+            !preferLogin -> SetupPage.INSTALL
+            preferredProvider in apiProviders && preferredProvider !in plans -> SetupPage.KEY
+            else -> SetupPage.LOGIN
+        })
+    }
     var installRow by remember { mutableIntStateOf(R.string.pi_access) }
     var providerRow by remember { mutableStateOf<String?>(null) }
     var pending by remember { mutableStateOf<String?>(null) }
@@ -358,7 +365,7 @@ internal fun GostexPiSetup(
     fun open(target: SetupPage) {
         if (page == SetupPage.MAIN) {
             mainRow = target
-            providerRow = null
+            providerRow = preferredProvider?.takeIf { target != SetupPage.REMOVE && it in target.providers }
         }
         pending = null
         sent = null

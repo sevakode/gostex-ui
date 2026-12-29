@@ -41,6 +41,8 @@ In **0.33.282-rc.14**, **Play** and **Save for offline** in Media use the select
 
 When **Choose player** lists **Update VLC · GOSTEX**, you can still select the installed player directly. Updating leaves the default player unchanged. The built-in installer targets the published .3 player. Install the separate .5 APK supplied with the preview for recovery and the earlier fix for videos closing on Android TV.
 
+In local rc.36, **Recover video** shows the minimum player version if the feature is selected and the required player is unavailable. Return to the playback settings after installing VLC · GOSTEX .5 to refresh the message. Your recovery preference stays selected.
+
 If you prefer software decoding from the start, enable **Settings → Media & library → Video playback → Software decoding in VLC · GOSTEX** and reopen the unfinished episode. This option takes precedence over recovery and is off by default. Finished files and other players keep their usual decoding settings. Turn it off again if high-resolution video stutters.
 
 Playback and picture-in-picture depend on Android and the chosen player. The optional Grafana screensaver needs access to the configured server.
@@ -69,7 +71,7 @@ The assistant is absent from [public build 282](https://github.com/sevakode/gost
 
 Pi and Node.js run in a separate Termux app. GOSTEX supplies the TV menu and device controls. If Termux is missing, open **Subscriptions and API keys via Pi → Install Termux**. This downloads [Termux 0.118.3 from F-Droid](https://f-droid.org/en/packages/com.termux/) (114 MB). Android asks for confirmation. The installer checks the file size, SHA-256, package, version and signer. It skips existing installations. Keep Termux and its plugins [from the same source](https://github.com/termux/termux-app#installation). The QR code and guide are available for manual installation.
 
-Choose **Open Termux**. Wait for a shell prompt, return to GOSTEX and choose **Continue to setup**. Open an existing Termux installation once before setup. If you agree, grant GOSTEX the [Android permission to run Termux commands](https://github.com/termux/termux-app/wiki/RUN_COMMAND-Intent). Open **Set up Pi and sign in → Set up Pi in Termux → Command access in Termux**. If external commands already work, skip to **Check access**.
+Choose **Open Termux**. Wait for a shell prompt, return to GOSTEX and choose **Continue to setup**. Starting with local rc.36, the wizard remembers this step across launcher restarts for the same Termux installation. Open an existing Termux installation once before setup. If you agree, grant GOSTEX the [Android permission to run Termux commands](https://github.com/termux/termux-app/wiki/RUN_COMMAND-Intent). Open **Set up Pi and sign in → Set up Pi in Termux → Command access in Termux**. If external commands already work, skip to **Check access**.
 
 The setup command enables external commands for **all apps with that permission** and reloads Termux settings. The permission covers all of GOSTEX, including Remote auto-start if enabled.
 
@@ -88,7 +90,9 @@ After either method, wait for the prompt to return. In GOSTEX choose **Check acc
 
 Choose **Check installation**. The launcher checks command access, the Node.js version, the npm executable, the Pi CLI file and the pinned SDKs. Follow the highlighted step. After each installation, wait for Termux to finish before checking again. After an interruption, first choose **Open Termux** in the wizard. Check whether a prompt is waiting for **OK** before retrying the installation. A successful check takes you to sign-in. You can also add an API key or choose a model for an existing account.
 
-Pi checks the selected model locally. With a direct OpenAI connection, saving a key, changing the model with a saved key or checking the connection sends OpenAI the API key and model ID, even before the first question. This check excludes chat messages.
+Pi checks the selected model locally. If Pi asks you to sign in again, press **OK** on **Set up Pi and sign in**. For providers that only support API keys in this menu, the wizard highlights **Add an API key**. Where both methods are available, choose the method used for your account. Check the highlighted provider before replacing its login. If only the model is unavailable, use **Pi · choose provider and model**. GOSTEX keeps the previous selection until a new one passes the local check.
+
+With a direct OpenAI connection, saving a key, changing the model with a saved key or checking the connection sends OpenAI the API key and model ID, even before the first question. This check excludes chat messages.
 
 Anyone with the remote can use a connected account. Charges may apply. One question can trigger up to four tool calls and five model requests. GOSTEX can send up to six earlier messages and resend the conversation with tool results, including playback and download control requests.
 

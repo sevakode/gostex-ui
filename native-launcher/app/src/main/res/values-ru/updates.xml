@@ -11,7 +11,10 @@
     <string name="updates_ready">Проверенное обновление готово к установке.</string>
     <string name="updates_check_failed">Не удалось проверить канал. Повторите проверку вручную.</string>
     <string name="updates_download_failed">Не удалось скачать или проверить обновление.</string>
-    <string name="updates_permission_required">Разрешите GOSTEX установку приложений в настройках Android, затем снова выберите «Установить».</string>
+    <string name="updates_permission_required">Разрешите GOSTEX устанавливать приложения. Вернитесь и снова нажмите ОК для установки.</string>
+    <string name="updates_permission_granted">Разрешение получено. Нажмите ОК ещё раз, чтобы начать установку.</string>
+    <string name="updates_permission_action">Разрешить установку</string>
+    <string name="updates_permission_hint">ОК откроет настройки Android.</string>
     <string name="updates_installing">Готовим установку через Android…</string>
     <string name="updates_confirm_install">Подтвердите обновление в установщике Android.</string>
     <string name="updates_install_success">GOSTEX успешно обновлён.</string>

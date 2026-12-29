@@ -55,6 +55,8 @@
     <string name="gostex_agent_pi_denied">Нет доступа к Termux. Разрешите его в настройках приложения Android и повторите.</string>
     <string name="gostex_agent_pi_failed">Pi недоступен. Проверьте настройку в Termux и войдите в аккаунт провайдера.</string>
     <string name="gostex_agent_pi_loading">Загружаю модели из Pi…</string>
+    <string name="gostex_agent_pi_reconnect">Войдите в аккаунт ещё раз или обновите ключ API в Pi.</string>
+    <string name="gostex_agent_pi_reselect">Модель недоступна. Выберите другую модель в Pi.</string>
     <string name="gostex_agent_pi_empty">В Pi нет доступных моделей. Войдите в аккаунт или добавьте ключ API в Pi и повторите.</string>
     <string name="gostex_agent_pi_provider">Выберите провайдера</string>
     <string name="gostex_agent_pi_next">Следующая страница</string>

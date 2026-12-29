@@ -4,6 +4,7 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+import xml.etree.ElementTree as ET
 
 from kotlin_toolchain import COMPILER, JAVA, ROOT
 
@@ -36,6 +37,15 @@ decoder = chooser[start:chooser.index('        if (isVlc(', start)]
 preferences = (sources / 'TorrPlaybackPreferences.kt').read_text(encoding='utf-8')
 decoder_preferences = preferences[preferences.index('internal object TorrPlaybackPreferences'):preferences.index('    private fun fileKey(')]
 
+recovery_hint = preferences[preferences.index('private const val VLC_RECOVERY_VERSION'):preferences.index('@Composable internal fun VideoDownloadDecoderSetting')]
+decoder_setting = preferences[preferences.index('@Composable internal fun VideoDownloadDecoderSetting'):preferences.index('@Composable internal fun VideoRestartNearEndSetting')]
+assert 'tr(videoRecoveryHint(recover, enabled, vlcVersion))' in decoder_setting
+assert decoder_setting.index('repeatOnLifecycle(Lifecycle.State.RESUMED)') < decoder_setting.index('withContext(Dispatchers.IO)') < decoder_setting.index('getPackageInfo(OfficialEmulatorApk.VLC_PACKAGE, 0)')
+for locale in ('values', 'values-en', 'values-es', 'values-ru'):
+    movies = ET.parse(ROOT / 'native-launcher/app/src/main/res' / locale / 'movies.xml')
+    hints = movies.findall("string[@name='movies_recover_video_required']")
+    assert len(hints) == 1 and 'VLC · GOSTEX 3.7.2-gostex.5' in hints[0].text, locale
+
 # Run the actual Downloads navigation code with a synthetic player and dialogs.
 # The next episode can enter the queue while VLC still owns its direct HTTP stream.
 main = (sources / 'MainActivity.kt').read_text(encoding='utf-8')
@@ -47,7 +57,14 @@ route = main[main.index('    internal fun prepareTorrPlayback('):main.index('   
 route = route.replace('android.app.AlertDialog', 'Dialog')
 fixture = r'''
 private object PortableMaintenance { const val running = false }
-private object R { object string { const val torr_play_failed = 1 } }
+private object R { object string {
+    const val torr_play_failed = 1
+    const val movies_recover_video_off = 2
+    const val movies_recover_video_forced = 3
+    const val movies_recover_video_required = 4
+    const val movies_recover_video_on = 5
+} }
+''' + recovery_hint + r'''
 private object TorrPlayback { fun url(hash: String, id: Int) = hash + id }
 private object Uri { fun parse(value: String) = value }
 private class Intent(action: String) {
@@ -156,6 +173,16 @@ private fun checkPlayerReturn() {
 checks = r'''
 fun main() {
     checkPlayerReturn()
+    // Absent, published .3, .4, first supported .5, later, then removed on return.
+    for ((version, supported) in listOf(0L to false, 13070220L to false, 13070230L to false,
+            13070240L to true, 13070250L to true, 0L to false)) {
+        check(videoRecoveryHint(true, false, version) ==
+            if (supported) R.string.movies_recover_video_on else R.string.movies_recover_video_required)
+        check(videoRecoveryHint(true, true, version) == R.string.movies_recover_video_forced)
+        for (software in listOf(false, true))
+            check(videoRecoveryHint(false, software, version) == R.string.movies_recover_video_off)
+    }
+    println("PASS: recovery hint respects installed VLC version and forced software decoding")
     val patched = "tv.gostex.vlc"
     val debug = "tv.gostex.vlc.debug"
     val stock = "org.videolan.vlc"

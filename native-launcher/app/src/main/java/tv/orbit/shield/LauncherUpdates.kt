@@ -144,6 +144,30 @@ internal object AndroidUpdateCache {
         }.getOrDefault(false)
 }
 
+/** Permission affects the next explicit action, never the outcome of a previous operation. */
+internal data class UpdatePrompt(val status: Int, val title: Int, val hint: Int)
+
+internal fun updatePrompt(status: Int, ready: Boolean, busy: Boolean, allowed: Boolean, requested: Boolean): UpdatePrompt {
+    val message = when {
+        busy || !ready || status != R.string.updates_ready -> status
+        !allowed -> R.string.updates_permission_required
+        requested -> R.string.updates_permission_granted
+        else -> status
+    }
+    val title = when {
+        !ready -> R.string.updates_download
+        !allowed -> R.string.updates_permission_action
+        else -> R.string.updates_install
+    }
+    val hint = when {
+        busy -> R.string.updates_busy
+        !ready -> R.string.updates_download_hint
+        !allowed -> R.string.updates_permission_hint
+        else -> R.string.updates_confirm_hint
+    }
+    return UpdatePrompt(message, title, hint)
+}
+
 /** App-owned bounded diagnostics; payloads deliberately contain no titles, URIs or preference dumps. */
 internal object AndroidDiagnostics {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -191,6 +215,13 @@ internal class LauncherUpdates(private val activity: MainActivity) {
         private set
     var ready by mutableStateOf(false)
         private set
+    private var installAllowed by mutableStateOf(false)
+    private var permissionRequestedFor by mutableStateOf<Release?>(null)
+    val prompt get() = updatePrompt(status, ready, busy, installAllowed, permissionRequestedFor == release)
+    private fun refreshInstallPermission() {
+        installAllowed = try { activity.packageManager.canRequestPackageInstalls() }
+        catch (_: SecurityException) { false }
+    }
     val versionName: String get() = installedInfo().versionName.orEmpty()
     private val preferenceListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == null || key in OPTION_KEYS) {
@@ -199,6 +230,7 @@ internal class LauncherUpdates(private val activity: MainActivity) {
             diagnostics.enabled = options.debugEnabled
             if (previous.feedUrl != options.feedUrl) {
                 stopOperation()
+                permissionRequestedFor = null
                 clearCachedRelease()
                 cacheRestored = true
                 release = null; download = null; ready = false
@@ -219,6 +251,7 @@ internal class LauncherUpdates(private val activity: MainActivity) {
 
     fun onResume() {
         foreground = true
+        refreshInstallPermission()
         installGate.resume(installOwner)
         AndroidDiagnostics.event("launcher.resume")
         consumeInstallResult()
@@ -237,7 +270,10 @@ internal class LauncherUpdates(private val activity: MainActivity) {
     private fun stopOperation() {
         operationId++
         installGate.cancel(installOwner)
-        operation?.cancel(); operation = null; busy = false
+        operation?.cancel(); operation = null
+        if (!busy && (status == R.string.updates_install_failed || status == R.string.updates_check_failed ||
+                status == R.string.updates_download_failed || status == R.string.updates_download_again)) return
+        busy = false
         status = when {
             ready -> R.string.updates_ready
             release != null -> R.string.updates_available_status
@@ -324,7 +360,7 @@ internal class LauncherUpdates(private val activity: MainActivity) {
                 cacheRestored = true
                 val alreadyVerified = result != null && result == release && ready && download?.isFile == true
                 release = result
-                if (!alreadyVerified) { ready = false; download = null }
+                if (!alreadyVerified) { ready = false; download = null; permissionRequestedFor = null }
                 if (result == null) status = R.string.updates_current
                 else if (alreadyVerified) status = R.string.updates_ready
                 else {
@@ -430,12 +466,19 @@ internal class LauncherUpdates(private val activity: MainActivity) {
         val apk = download ?: return
         if (!ready || busy || !foreground || closed) return
         if (!installGate.canStart(installOwner)) { status = R.string.updates_confirm_install; return }
-        if (!activity.packageManager.canRequestPackageInstalls()) {
-            status = R.string.updates_permission_required
+        refreshInstallPermission()
+        if (!installAllowed) {
+            status = R.string.updates_ready
+            permissionRequestedFor = target
             try { activity.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${activity.packageName}"))) }
-            catch (error: Exception) { status = R.string.updates_install_failed; AndroidDiagnostics.failure("update.permission", error) }
+            catch (error: Exception) {
+                permissionRequestedFor = null
+                status = R.string.updates_install_failed
+                AndroidDiagnostics.failure("update.permission", error)
+            }
             return
         }
+        permissionRequestedFor = null
         val generation = ++operationId
         busy = true; status = R.string.updates_installing
         operation = scope.launch {

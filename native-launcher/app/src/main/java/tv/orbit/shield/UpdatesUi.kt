@@ -19,7 +19,7 @@ import androidx.tv.material3.Text
 @Composable internal fun UpdateAvailableAction(activity: MainActivity, modifier: Modifier = Modifier, onOpen: () -> Unit) {
     val release = activity.updates.release ?: return
     SettingRow(
-        if (activity.updates.ready) tr(R.string.updates_install) else tr(R.string.updates_available_version, release.versionName),
+        if (activity.updates.ready) tr(activity.updates.prompt.title) else tr(R.string.updates_available_version, release.versionName),
         if (activity.updates.ready) tr(R.string.updates_available_version, release.versionName) else tr(R.string.updates_open_settings),
         modifier, onClick = onOpen
     )
@@ -33,12 +33,12 @@ import androidx.tv.material3.Text
     var editUrl by remember { mutableStateOf(false) }
     var returnToUrl by remember { mutableStateOf(false) }
     Text(tr(R.string.updates_current_version, updates.versionName), color = Color(0xFFCCFF00), fontSize = 14.sp)
-    Text(tr(updates.status), color = Color(0xFFADADB0), fontSize = 13.sp)
+    val prompt = updates.prompt
+    Text(tr(prompt.status), color = Color(0xFFADADB0), fontSize = 13.sp)
     updates.release?.let { Text(tr(R.string.updates_available_version, it.versionName), color = Color.White, fontSize = 14.sp) }
     // When an update exists, put its primary action first and give it initial D-pad focus.
     // Keep this row present while downloading so focus survives the ready transition.
-    if (updates.release != null) SettingRow(tr(if (updates.ready) R.string.updates_install else R.string.updates_download),
-        tr(when { updates.busy -> R.string.updates_busy; updates.ready -> R.string.updates_confirm_hint; else -> R.string.updates_download_hint }),
+    if (updates.release != null) SettingRow(tr(prompt.title), tr(prompt.hint),
         modifier = Modifier.focusRequester(initialFocus),
         onClick = { if (updates.ready) updates.installUpdate() else updates.downloadUpdate() })
     SettingRow(tr(R.string.updates_check_now), tr(if (updates.busy) R.string.updates_busy else R.string.updates_manual_hint),

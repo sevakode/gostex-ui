@@ -141,6 +141,7 @@
     <string name="movies_download_decoder_on">Sí · Solo al descargar. El vídeo 4K puede sufrir cortes.</string>
     <string name="movies_recover_video">Recuperar la imagen</string>
     <string name="movies_recover_video_on">Sí · Si solo hay audio durante la descarga, VLC · GOSTEX .5 reintenta una vez con decodificación por software.</string>
+    <string name="movies_recover_video_required">Activado · Requiere VLC · GOSTEX 3.7.2-gostex.5 o posterior.</string>
     <string name="movies_recover_video_off">No · Sin reintentos automáticos durante la descarga.</string>
     <string name="movies_recover_video_forced">Sí · Sin reintentos si se fuerza la decodificación por software.</string>
     <string name="movies_next_not_ordered">La reproducción automática no está disponible para los archivos o el orden de este torrent.</string>

@@ -90,3 +90,11 @@ internal object GostexAgentPi {
         return (result.opt("text") as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: invalid()
     }
 }
+
+internal enum class PiRecovery { ACCOUNT, MODELS }
+
+internal fun piRecovery(error: GostexAgentError, hasProvider: Boolean): PiRecovery? = when (error) {
+    GostexAgentError.AUTH -> PiRecovery.ACCOUNT
+    GostexAgentError.MODEL -> if (hasProvider) PiRecovery.MODELS else null
+    else -> null
+}

@@ -102,7 +102,6 @@ internal class GostexAgentActions(
             if (offset !in 0..maxOffset) return@withContext error("invalid_arguments")
             if (name == "download_status") {
                 if (arguments.length() != 1) return@withContext error("invalid_arguments")
-                withContext(Dispatchers.IO) { TorrDownloadStore.init(activity) }
                 downloads(offset)
             } else {
                 val collection = arguments.opt("collection") as? String
@@ -173,10 +172,16 @@ internal class GostexAgentActions(
         }
     }
 
-    private fun downloads(offset: Int): JSONObject {
-        val jobs = TorrDownloadStore.jobs.value
+    private suspend fun downloads(offset: Int): JSONObject {
+        val jobs = withContext(Dispatchers.IO) {
+            TorrDownloadStore.init(activity)
+            val hidden = TorrDownloadHistory.read(activity)
+            TorrDownloadStore.jobs.value.asSequence()
+                .filterNot { it.state == "done" && it.id in hidden }
+                .drop(offset).take(pageSize + 1).toList()
+        }
         val items = JSONArray()
-        jobs.drop(offset).take(pageSize).forEach { job ->
+        jobs.take(pageSize).forEach { job ->
             val row = JSONObject().put("state", job.state).put("bytes", job.offset).put("total_bytes", job.total)
             title(job.name)?.let { label ->
                 row.put("title", label)
@@ -186,7 +191,7 @@ internal class GostexAgentActions(
             }
             items.put(row)
         }
-        return page(offset, items, jobs.size > offset + pageSize)
+        return page(offset, items, jobs.size > pageSize)
     }
 
     // A visible snapshot can lag callbacks. Verify the same active controller and its live capabilities.

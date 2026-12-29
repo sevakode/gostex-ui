@@ -46,8 +46,18 @@ internal object GostexPiAccess {
             try {
                 const sdk = await import('$SDK')
                 const ai = await import('@earendil-works/pi-ai')
+                // Mirror the worker's pinned imports without opening credentials or a model cache.
+                const entry = import.meta.resolve('$SDK')
+                const { AuthStorage } = await import(new URL('./core/auth-storage.js', entry))
+                const { FileModelsStore } = await import(new URL('./core/models-store.js', entry))
+                const supports = (type, ...methods) => typeof type === 'function' &&
+                    methods.every(name => typeof type.prototype?.[name] === 'function')
                 process.exit(sdk.VERSION === '$VERSION' && ai.PI_AI_VERSION === sdk.VERSION &&
-                    typeof sdk.ModelRuntime === 'function' && typeof sdk.ModelRegistry === 'function' &&
+                    typeof sdk.readStoredCredential === 'function' &&
+                    typeof AuthStorage?.create === 'function' && supports(AuthStorage, 'list', 'modify') &&
+                    supports(FileModelsStore, 'read', 'write', 'delete') &&
+                    typeof sdk.ModelRuntime?.create === 'function' && supports(sdk.ModelRuntime, 'dispose') &&
+                    supports(sdk.ModelRegistry, 'getAvailable', 'streamSimple') &&
                     typeof ai.validateToolCall === 'function' ? 0 : 1)
             } catch { process.exit(1) }
         """.trimIndent(), ROOT),

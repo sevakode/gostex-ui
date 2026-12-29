@@ -6,7 +6,66 @@ import tempfile
 
 from kotlin_toolchain import COMPILER, JAVA, ROOT
 
+src = ROOT / 'native-launcher/app/src/main/java/tv/orbit/shield/TorrDownloadRetry.kt'
+service = src.with_name('TorrDownloadService.kt').read_text()
+# Compile the worker's lease handoff against a counted fake process.
+start = service.index('        private var server: ManagedTorrServer.Lease?')
+owner = service[start:service.index('        private val notificationPause', start)]
+
 checks = '''package tv.orbit.shield
+
+private class TorrDownloadService {
+    inner class Transfer {
+''' + owner + '''
+    }
+}
+
+private object ManagedTorrServer {
+    class Process(var clients: Int = 0, var alive: Boolean = true)
+    class Lease(val process: Process) {
+        private var closed = false
+        fun close() {
+            check(!closed && process.clients > 0)
+            closed = true
+            if (--process.clients == 0) process.alive = false
+        }
+    }
+    private var current = Process()
+    var unavailable = false
+    fun acquire(context: TorrDownloadService): Lease {
+        if (unavailable) throw java.io.IOException()
+        if (!current.alive) current = Process()
+        current.clients++
+        return Lease(current)
+    }
+}
+
+private fun checkLeaseHandoff() {
+    val service = TorrDownloadService()
+    val transfer = service.Transfer()
+    val original = transfer.acquireServer().process
+    repeat(2) {
+        check(transfer.acquireServer().process === original)
+        check(original.alive && original.clients == 1)
+    }
+    original.alive = false
+    val replacement = transfer.acquireServer().process
+    check(replacement !== original && original.clients == 0)
+    val other = service.Transfer()
+    check(other.acquireServer().process === replacement)
+    transfer.releaseServer()
+    transfer.releaseServer()
+    check(replacement.alive && replacement.clients == 1)
+    ManagedTorrServer.unavailable = true
+    try {
+        check(runCatching { other.acquireServer() }.exceptionOrNull() is java.io.IOException)
+    } finally {
+        other.releaseServer()
+        ManagedTorrServer.unavailable = false
+    }
+    check(!replacement.alive && replacement.clients == 0)
+    println("PASS: short retries retain one live server, replace a dead one and release owned clients")
+}
 
 internal data class TorrDownloadJob(
     val id: String, val prefetchMovieId: String = "", val pinned: Boolean = false,
@@ -72,6 +131,7 @@ private fun checkDeferredRetries() {
 }
 
 fun main() {
+  checkLeaseHandoff()
   for (reason in listOf("source_timeout", "source_connect", "source_io", "source_incomplete")) {
     val retry = TorrDownloadRetry(100)
     check(retry.delayAfterFailure(reason, 100, enabled = false) == null)
@@ -95,7 +155,7 @@ fun main() {
 '''
 with tempfile.TemporaryDirectory(prefix='gostex-recovery-test-') as td:
     folder = Path(td); (folder / 'Checks.kt').write_text(checks)
-    cp = str(COMPILER[1]); src = ROOT / 'native-launcher/app/src/main/java/tv/orbit/shield/TorrDownloadRetry.kt'
+    cp = str(COMPILER[1])
     result = subprocess.run([str(JAVA), '-cp', os.pathsep.join(map(str, COMPILER)), 'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler',
         '-no-stdlib', '-no-reflect', '-classpath', cp, '-d', str(folder / 'classes'), str(src),
         str(src.with_name('TorrDownloadDeferredRetry.kt')), str(folder / 'Checks.kt')], capture_output=True, text=True)

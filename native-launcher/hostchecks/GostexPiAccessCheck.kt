@@ -114,7 +114,8 @@ private class Inspection(scope: CoroutineScope) {
         if (step.args.isNotEmpty()) check((extras.remove("${COMMAND}_ARGUMENTS") as Array<*>).toList() == step.args)
         if (step.fixture != null) {
             val input = extras.remove("${COMMAND}_STDIN") as String
-            check(!Regex("""\b(login|logout|auth|install|readline|prompt|child_process|stdin)\b""").containsMatchIn(input))
+            val checkedInput = input.replace("import(new URL('./core/auth-storage.js', entry))", "")
+            check(!Regex("""\b(login|logout|auth|install|readline|prompt|child_process|stdin)\b""").containsMatchIn(checkedInput))
             if (step.fixture == "node.mjs") {
                 check("process.versions.node" in input && "accessSync('$BIN/npm', constants.X_OK)" in input)
             } else {

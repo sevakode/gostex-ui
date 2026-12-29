@@ -1,4 +1,4 @@
-"""Run the production Responses client against synthetic HTTPS replies in an isolated JVM."""
+"""Exercise the production Responses client and download_status paging on a host JVM."""
 import hashlib
 import os
 from pathlib import Path
@@ -10,6 +10,82 @@ from kotlin_toolchain import COMPILER, JAVA, ROOT, jar
 
 def classpath(entries):
     return os.pathsep.join(map(str, entries))
+
+
+def download_check(src):
+    """Run the real page builder against a synthetic journal and history preference."""
+    actions = (src / 'GostexAgentActions.kt').read_text()
+
+    def section(start, end):
+        pos = actions.index(start)
+        return actions[pos:actions.index(end, pos)]
+
+    methods = (section('private val pageSize', 'private fun choice') +
+               section('private val unsafe', 'private suspend fun browse') +
+               section('private fun allowed(', 'private fun player('))
+    return '''package tv.orbit.shield
+import kotlinx.coroutines.*
+import org.json.JSONArray
+import org.json.JSONObject
+
+private object TorrDownloadStore {
+    val jobs = kotlinx.coroutines.flow.MutableStateFlow(emptyList<TorrDownloadJob>())
+    fun init(activity: Unit) = Unit
+}
+private object TorrDownloadHistory {
+    var hidden = emptySet<String>()
+    fun read(activity: Unit) = hidden
+}
+private data class Http(val sessionBound: Boolean, val expectedEtag: String)
+private fun isStrongHttpEtag(value: String) = value.isNotEmpty()
+private data class TorrDownloadJob(
+    val id: String, val state: String = "done", val name: String = id,
+    val prefetchMovieId: String = "", val offset: Long = 0, val total: Long = 100,
+    val requiresHttpSession: Boolean = false, val requiresHttpRestart: Boolean = false,
+    val http: Http? = null, val etag: String = "",
+)
+private val activity = Unit
+private data class Target(val action: String, val key: String, val label: String)
+private fun remember(target: Target) = "target-" + target.key
+
+''' + methods + '''
+fun main() = runBlocking {
+    val hidden = listOf("first", "middle", "last").map { TorrDownloadJob(it, prefetchMovieId = "card") }
+    val visible = List(pageSize) { TorrDownloadJob("visible-$it") }
+    val rows = listOf(hidden.first()) + visible.dropLast(1) + hidden[1] + visible.last() + hidden.last()
+    val jobs = TorrDownloadStore.jobs
+    TorrDownloadHistory.hidden = hidden.map { it.id }.toSet()
+    suspend fun expect(offset: Int, expected: List<TorrDownloadJob>, next: Int? = null): JSONArray {
+        val result = downloads(offset)
+        check(result.opt("next_offset") == next)
+        val items = result.getJSONArray("items")
+        check(items.length() == expected.size)
+        expected.forEachIndexed { i, job ->
+            val item = items.getJSONObject(i)
+            check(item.getString("title") == job.name && item.getString("state") == job.state)
+        }
+        return items
+    }
+    jobs.value = hidden
+    expect(0, emptyList())
+    jobs.value = rows
+    expect(0, visible)
+    expect(pageSize, emptyList())
+    check(jobs.value == rows)
+    val extra = TorrDownloadJob("extra", state = "queued")
+    jobs.value = rows + extra
+    expect(0, visible, pageSize)
+    check(expect(pageSize, listOf(extra)).getJSONObject(0).getString("action") == "pause_download")
+    expect(pageSize - 1, listOf(visible.last(), extra))
+    expect(maxOffset, emptyList())
+    val active = hidden.first().copy(state = "running")
+    jobs.value = listOf(active, hidden[1])
+    check(!expect(0, listOf(active)).getJSONObject(0).has("action"))
+    TorrDownloadHistory.hidden = emptySet()
+    expect(0, jobs.value)
+    println("PASS: hidden completed downloads, page boundaries, state changes and visible actions")
+}
+'''
 
 
 def main():
@@ -30,10 +106,14 @@ def main():
     # The JDK needs real org.json classes ahead of the Android SDK stubs.
     dependencies = [COMPILER[1], COMPILER[-2], COMPILER[-1], test_json, android]
     with tempfile.TemporaryDirectory(prefix='gostex-agent-') as classes:
+        paging = Path(classes) / 'DownloadStatusCheck.kt'
+        paging.write_text(download_check(src))
         subprocess.run([JAVA, '-cp', classpath(COMPILER), 'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler',
                         '-no-stdlib', '-no-reflect', '-classpath', classpath(dependencies), '-d', classes,
-                        src / 'GostexAgentConnection.kt', src / 'GostexAgentRuntime.kt',
+                        src / 'GostexAgentConnection.kt', src / 'GostexAgentRuntime.kt', paging,
                         project / 'hostchecks/GostexAgentRuntimeCheck.kt'], check=True)
+        subprocess.run([JAVA, '-cp', classpath([classes, *dependencies]),
+                        'tv.orbit.shield.DownloadStatusCheckKt'], check=True, timeout=30)
         subprocess.run([JAVA, '-cp', classpath([classes, *dependencies]),
                         'tv.orbit.shield.GostexAgentRuntimeCheckKt'], check=True, timeout=30)
 

@@ -36,6 +36,24 @@ internal class TorrDownloadService : Service() {
         val pauseToken: String = UUID.randomUUID().toString()
         val paused = AtomicBoolean(false)
         @Volatile var retryWait: TorrDownloadRetryWait? = null
+        // Worker only. A short retry should keep the engine's peers and in-memory pieces.
+        private var server: ManagedTorrServer.Lease? = null
+
+        fun acquireServer(): ManagedTorrServer.Lease {
+            // Acquire first so a live process retains a client. A dead process gets a fresh endpoint.
+            val next = ManagedTorrServer.acquire(this@TorrDownloadService)
+            val previous = server
+            server = next
+            previous?.close()
+            return next
+        }
+
+        fun releaseServer() {
+            val held = server
+            server = null
+            held?.close()
+        }
+
         private val notificationPause = lazy(LazyThreadSafetyMode.NONE) {
             val identity = Uri.Builder().scheme("gostex-download").authority(packageName)
                 .appendPath(id).appendPath(pauseToken).build()
@@ -243,22 +261,20 @@ internal class TorrDownloadService : Service() {
                                                 TorrGrowingVideo.update(job, prefix, tail)
                                             } else null
                                             if (http == null) {
-                                                val lease = if (job.backend == TorrBackend.BUNDLED) {
-                                                    try { ManagedTorrServer.acquire(this@TorrDownloadService) }
+                                                val server = if (job.backend == TorrBackend.BUNDLED) {
+                                                    try { transfer.acquireServer() }
                                                     catch (_: java.io.IOException) {
                                                         if (cancelled()) throw kotlinx.coroutines.CancellationException()
                                                         throw TorrSourceFailure("source_connect")
                                                     }
                                                 } else null
-                                                lease.use { server ->
-                                                    TorrDownloadEngine.transfer(
-                                                        TorrDownloadSource(job.hash, job.index, job.total), target, checkpoint,
-                                                        port = server?.port ?: 8090,
-                                                        cancelled = cancelled, saveCheckpoint = save, spaceAllowance = space,
-                                                        beforeWrite = beforeWrite, reportProgress = progress, readable = readable,
-                                                        playbackRetry = playbackRetry, authorize = server?.let { it::authorize },
-                                                    )
-                                                }
+                                                TorrDownloadEngine.transfer(
+                                                    TorrDownloadSource(job.hash, job.index, job.total), target, checkpoint,
+                                                    port = server?.port ?: 8090,
+                                                    cancelled = cancelled, saveCheckpoint = save, spaceAllowance = space,
+                                                    beforeWrite = beforeWrite, reportProgress = progress, readable = readable,
+                                                    playbackRetry = playbackRetry, authorize = server?.let { it::authorize },
+                                                )
                                             } else TorrDownloadEngine.transfer(
                                                 http, job.total, target, checkpoint, cancelled = cancelled,
                                                 saveCheckpoint = save, spaceAllowance = space, beforeWrite = beforeWrite,
@@ -273,6 +289,8 @@ internal class TorrDownloadService : Service() {
                                     }
                                 } catch (error: TorrSourceFailure) {
                                     if (cancelled()) break
+                                    // A refused loopback connection needs a fresh server on the next attempt.
+                                    if (error.reason == "source_connect") transfer.releaseServer()
                                     // A source that cannot resume must never silently start over.
                                     if (job.http?.let { it.expectedEtag == null } == true) throw error
                                     val autoRetry = TorrDownloadRetryOptions.read(this)
@@ -312,6 +330,7 @@ internal class TorrDownloadService : Service() {
                                     if (cancelled()) break else throw error
                                 }
                             }
+                            transfer.releaseServer()
                             if (end?.offset != job.total || cancelled()) {
                                 TorrDownloadStore.update(this, job.id) { if (it.state == "running") it.asPaused() else it }
                                 continue
@@ -353,6 +372,7 @@ internal class TorrDownloadService : Service() {
                         if (reason == "source_auth" && next.http?.sessionBound == true) TorrDownloadStore.invalidateSession(next.id)
                         runCatching { TorrDownloadStore.update(this, next.id) { if (it.state == "running" || it.state == "finalizing") it.copy(state = "error", error = reason) else it } }
                     } finally {
+                        transfer.releaseServer()
                         if (!waitingForServer) {
                             deferredRetry.forget(next.id)
                             if (!growingCompleted) TorrGrowingVideo.finish(next.id, success = false)

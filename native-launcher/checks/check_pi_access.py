@@ -1,6 +1,7 @@
 """Exercise the unmodified setup probe against an in-memory Termux callback."""
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import xml.etree.ElementTree as ET
@@ -64,6 +65,59 @@ def cp(items):
     return os.pathsep.join(map(str, items))
 
 
+def check_sdk_probe(script, home):
+    # The SDK can import successfully while individual worker dependencies are missing.
+    # Supply only local ES modules. Any attempt to open a store or start a runtime fails.
+    node = shutil.which("node")
+    assert node, "Node.js is required for the Pi readiness check"
+    root = home / ".gostex-pi"
+    modules = root / "node_modules/@earendil-works"
+    sdk = modules / "pi-coding-agent"
+    ai = modules / "pi-ai"
+    for package in (sdk, ai):
+        package.mkdir(parents=True)
+        (package / "package.json").write_text('{"type":"module","exports":"./index.js"}')
+    (sdk / "core").mkdir()
+    fixtures = {
+        sdk / "index.js": """
+            export const VERSION = '1.12.0'
+            export function readStoredCredential() { process.exit(2) }
+            export class ModelRuntime { static create() { process.exit(2) } dispose() {} }
+            export class ModelRegistry { constructor() { process.exit(2) } getAvailable() {} streamSimple() {} }
+        """,
+        ai / "index.js": "export const PI_AI_VERSION = '1.12.0'; export function validateToolCall() {}",
+        sdk / "core/auth-storage.js": """
+            export class AuthStorage { static create() { process.exit(2) } list() {} modify() {} }
+        """,
+        sdk / "core/models-store.js": """
+            export class FileModelsStore { constructor() { process.exit(2) } read() {} write() {} delete() {} }
+        """,
+    }
+
+    def expect(code, label):
+        result = subprocess.run([node, "--input-type=module", "-"], input=script, cwd=root,
+                                env={"HOME": str(home), "TMPDIR": str(home)}, timeout=15)
+        assert result.returncode == code, (label, result.returncode)
+        assert not (root / "agent").exists()
+
+    for path, source in fixtures.items():
+        path.write_text(source)
+    expect(0, "complete SDK")
+    for path, source in fixtures.items():
+        if path.parent == sdk / "core":
+            path.unlink()
+            expect(1, path.name)
+            path.write_text(source)
+        for symbol in ("readStoredCredential", "create", "dispose", "getAvailable", "streamSimple",
+                       "validateToolCall", "AuthStorage", "list", "modify", "FileModelsStore", "read", "write", "delete"):
+            if symbol + "(" not in source and "class " + symbol not in source:
+                continue
+            path.write_text(source.replace(symbol, "missing" + symbol))
+            expect(1, symbol)
+            path.write_text(source)
+    print("PASS: Pi SDK probe rejects incomplete worker imports and APIs without opening a profile")
+
+
 with tempfile.TemporaryDirectory(prefix="gostex-pi-access-") as tmp:
     out = Path(tmp)
     for name, source in platform.items():
@@ -77,8 +131,10 @@ with tempfile.TemporaryDirectory(prefix="gostex-pi-access-") as tmp:
                     main / "java/tv/orbit/shield/GostexPiAccess.kt",
                     main / "java/tv/orbit/shield/GostexPiTermux.kt", *out.glob("*.kt"),
                     project / "hostchecks/GostexPiAccessCheck.kt"], check=True)
+    scripts = Path(os.environ.get("GOSTEX_PROBE_FIXTURES") or out)
     subprocess.run([JAVA, "-cp", cp([out, *dependencies]), "tv.orbit.shield.GostexPiAccessCheckKt"],
-                   check=True, timeout=15)
+                   check=True, timeout=15, env=dict(os.environ, GOSTEX_PROBE_FIXTURES=str(scripts)))
+    check_sdk_probe((scripts / "pi.mjs").read_bytes(), out)
     line = subprocess.check_output([JAVA, "-cp", cp([out, *dependencies]), "PreviewKt"], text=True)
     assert line.isascii() and line.isprintable() and line == line.strip()
     assert "Text(TERMUX_ACCESS_LINE," in setup

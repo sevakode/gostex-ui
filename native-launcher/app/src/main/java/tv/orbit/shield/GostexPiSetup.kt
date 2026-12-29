@@ -1,6 +1,7 @@
 package tv.orbit.shield
 
-import android.content.ComponentName
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import androidx.core.net.toUri
 import androidx.compose.foundation.Image
@@ -13,17 +14,19 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Text
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import tv.orbit.shield.GostexPiTermux.BIN
+import tv.orbit.shield.GostexPiTermux.HOME
+import tv.orbit.shield.GostexPiTermux.ROOT
 
 private const val TERMUX_GUIDE = "https://github.com/termux/termux-app#installation"
-private const val PREFIX = "/data/data/com.termux/files/usr/bin"
-private const val HOME = "/data/data/com.termux/files/home"
-private const val ROOT = "$HOME/.gostex-pi"
 private const val SDK = "@earendil-works/pi-coding-agent"
 private const val VERSION = "1.12.0"
 
 private enum class SetupPage(val title: Int) {
     MAIN(R.string.gostex_agent_pi_setup), LOGIN(R.string.pi_account), KEY(R.string.pi_api),
-    REMOVE(R.string.pi_logout), INSTALL(R.string.pi_install)
+    REMOVE(R.string.pi_logout), INSTALL(R.string.pi_install), ACCESS(R.string.pi_access)
 }
 
 // Shortcuts to Pi's interactive login. The model catalog is discovered from the SDK.
@@ -60,15 +63,15 @@ private fun MainActivity.startPiSetup(page: SetupPage, provider: String): Boolea
                 SetupPage.KEY -> listOf("login", provider, "--api-key")
                 else -> listOf("logout", provider)
             }
-            listOf("env", "PI_CODING_AGENT_DIR=$ROOT/agent", "$PREFIX/node",
+            listOf("env", "PI_CODING_AGENT_DIR=$ROOT/agent", "$BIN/node",
                 "$ROOT/node_modules/$SDK/dist/bundle/cli.js", "auth") + auth
         }
-        SetupPage.MAIN -> return false
+        SetupPage.MAIN, SetupPage.ACCESS -> return false
     }
-    val service = ComponentName("com.termux", "com.termux.app.RunCommandService")
+    val service = GostexPiTermux.service
     val intent = Intent("com.termux.RUN_COMMAND").apply {
         component = service
-        putExtra("com.termux.RUN_COMMAND_PATH", "$PREFIX/${command.first()}")
+        putExtra("com.termux.RUN_COMMAND_PATH", "$BIN/${command.first()}")
         putExtra("com.termux.RUN_COMMAND_ARGUMENTS", command.drop(1).toTypedArray())
         putExtra("com.termux.RUN_COMMAND_WORKDIR", HOME)
         putExtra("com.termux.RUN_COMMAND_BACKGROUND", false)
@@ -80,32 +83,99 @@ private fun MainActivity.startPiSetup(page: SetupPage, provider: String): Boolea
     return sent
 }
 
+private fun MainActivity.copyAccessLine(): Boolean = runCatching {
+    getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Termux", TERMUX_ACCESS_LINE))
+    openTermux()
+}.getOrDefault(false)
+
+@Composable
+private fun AccessStep(activity: MainActivity, focus: FocusRequester, onReady: () -> Unit) {
+    var checking by remember { mutableStateOf(false) }
+    var status by remember { mutableIntStateOf(0) }
+    DisposableEffect(activity) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) checking = false
+        }
+        activity.lifecycle.addObserver(observer)
+        onDispose { activity.lifecycle.removeObserver(observer) }
+    }
+    if (checking) LaunchedEffect(Unit) {
+        if (GostexPiAccess.check(activity)) onReady()
+        else status = R.string.pi_access_failed
+        checking = false
+    }
+    Text(tr(R.string.pi_access_help), color = Color.White, fontSize = 14.sp, lineHeight = 19.sp)
+    Text(TERMUX_ACCESS_LINE, color = Color(0xFFC1C1C6), fontSize = 13.sp, lineHeight = 17.sp)
+    if (status != 0) Text(tr(status), color = Color(0xFFCCFF00), fontSize = 14.sp, lineHeight = 18.sp)
+    SettingRow(tr(if (checking) R.string.cancel else R.string.pi_test_access),
+        if (checking) tr(R.string.gostex_agent_checking) else "", Modifier.focusRequester(focus)) {
+        status = 0
+        checking = !checking
+    }
+    if (!checking) {
+        SettingRow(tr(R.string.pi_copy_open)) {
+            status = if (activity.copyAccessLine()) R.string.pi_paste else R.string.pi_copy_failed
+        }
+        SettingRow(tr(R.string.pi_terminal)) {
+            if (!activity.openTermux()) status = R.string.gostex_agent_pi_failed
+        }
+    }
+    LaunchedEffect(status) {
+        if (status != 0) {
+            withFrameNanos { }
+            focus.requestFocus()
+        }
+    }
+}
+
 @Composable
 internal fun GostexPiSetup(
     activity: MainActivity,
     installed: Boolean,
     onAccountChange: (String) -> Unit,
+    onChooseModel: () -> Unit,
     onDone: () -> Unit,
 ) {
     var page by remember { mutableStateOf(SetupPage.MAIN) }
+    var mainRow by remember { mutableStateOf(SetupPage.INSTALL) }
+    var installRow by remember { mutableIntStateOf(R.string.pi_access) }
+    var providerRow by remember { mutableStateOf<String?>(null) }
     var pending by remember { mutableStateOf<String?>(null) }
+    var sent by remember { mutableStateOf<String?>(null) }
     var status by remember { mutableIntStateOf(0) }
-    fun open(target: SetupPage) { pending = null; status = 0; page = target }
-    fun run(id: String) {
-        val started = activity.startPiSetup(page, id)
-        // The CLI may replace a login without changing the selected provider/model.
-        if (started && page != SetupPage.INSTALL) onAccountChange(id)
-        status = if (started) R.string.pi_requested else R.string.gostex_agent_pi_failed
+    fun open(target: SetupPage) {
+        if (page == SetupPage.MAIN) {
+            mainRow = target
+            providerRow = null
+        }
         pending = null
+        sent = null
+        status = 0
+        page = target
+    }
+    fun run(id: String) {
+        if (sent != null) return
+        pending = null
+        if (!activity.startPiSetup(page, id)) {
+            status = R.string.gostex_agent_pi_failed
+            return
+        }
+        // Sending a request does not prove success. On return, focus a safe
+        // continuation instead of repeating the interactive command.
+        if (page != SetupPage.INSTALL) onAccountChange(id)
+        status = 0
+        sent = id
     }
     val back: () -> Unit = {
         when {
             pending != null -> pending = null
+            sent != null -> sent = null
+            page == SetupPage.ACCESS -> open(SetupPage.INSTALL)
             page != SetupPage.MAIN -> open(SetupPage.MAIN)
             else -> onDone()
         }
     }
-    key(page, pending, installed) {
+    key(page, pending, sent, installed) {
         AgentDialog(back) {
             val initialFocus = remember { FocusRequester() }
             val first = Modifier.focusRequester(initialFocus)
@@ -122,25 +192,60 @@ internal fun GostexPiSetup(
                             .onFailure { status = R.string.pi_guide_failed }
                     }
                 }
+                sent != null -> {
+                    Text(tr(R.string.pi_requested), color = Color.White, fontSize = 14.sp, lineHeight = 19.sp)
+                    if (page == SetupPage.LOGIN || page == SetupPage.KEY) {
+                        SettingRow(tr(R.string.gostex_agent_pi_choose), modifier = first, onClick = onChooseModel)
+                    } else {
+                        SettingRow(tr(R.string.pi_continue), modifier = first) {
+                            if (page == SetupPage.INSTALL && sent == "node") {
+                                installRow = R.string.pi_package
+                                open(SetupPage.INSTALL)
+                            } else {
+                                mainRow = SetupPage.LOGIN
+                                open(SetupPage.MAIN)
+                            }
+                        }
+                    }
+                    SettingRow(tr(R.string.pi_terminal)) {
+                        if (!activity.openTermux()) status = R.string.gostex_agent_pi_failed
+                    }
+                }
                 page == SetupPage.MAIN -> {
                     Text(tr(R.string.pi_setup_intro), color = Color.White, fontSize = 14.sp)
-                    SettingRow(tr(R.string.pi_install), modifier = first) { open(SetupPage.INSTALL) }
-                    SettingRow(tr(R.string.pi_account)) { open(SetupPage.LOGIN) }
-                    SettingRow(tr(R.string.pi_api)) { open(SetupPage.KEY) }
-                    SettingRow(tr(R.string.pi_logout)) { open(SetupPage.REMOVE) }
+                    for (target in listOf(SetupPage.INSTALL, SetupPage.LOGIN, SetupPage.KEY)) {
+                        SettingRow(tr(target.title), modifier = if (target == mainRow) first else Modifier) { open(target) }
+                    }
+                    SettingRow(tr(R.string.gostex_agent_pi_choose), onClick = onChooseModel)
+                    SettingRow(tr(R.string.pi_logout), modifier = if (mainRow == SetupPage.REMOVE) first else Modifier) {
+                        open(SetupPage.REMOVE)
+                    }
+                }
+                page == SetupPage.ACCESS -> AccessStep(activity, initialFocus) {
+                    installRow = R.string.pi_node
+                    open(SetupPage.INSTALL)
+                    status = R.string.pi_access_ready
                 }
                 page == SetupPage.INSTALL -> {
                     Text(tr(R.string.pi_setup_steps), color = Color.White, fontSize = 14.sp)
-                    SettingRow(tr(R.string.pi_terminal), modifier = first) {
-                        if (!activity.openTermux()) status = R.string.gostex_agent_pi_failed
+                    fun row(id: Int) = if (installRow == id) first else Modifier
+                    SettingRow(tr(R.string.pi_access), modifier = row(R.string.pi_access)) {
+                        installRow = R.string.pi_access
+                        open(SetupPage.ACCESS)
                     }
-                    SettingRow(tr(R.string.pi_node)) { run("node") }
-                    SettingRow(tr(R.string.pi_package, VERSION)) { run("pi") }
+                    SettingRow(tr(R.string.pi_node), modifier = row(R.string.pi_node)) {
+                        installRow = R.string.pi_node
+                        run("node")
+                    }
+                    SettingRow(tr(R.string.pi_package, VERSION), modifier = row(R.string.pi_package)) {
+                        installRow = R.string.pi_package
+                        run("pi")
+                    }
                 }
                 pending != null -> {
-                    val id = pending!!
+                    val id = requireNotNull(pending)
                     Text(tr(R.string.pi_remove_confirm, id), color = Color.White, fontSize = 14.sp)
-                    SettingRow(tr(R.string.cancel), modifier = first) { pending = null }
+                    SettingRow(tr(R.string.cancel), modifier = first, onClick = back)
                     SettingRow(tr(R.string.pi_logout)) { run(id) }
                 }
                 else -> {
@@ -150,14 +255,16 @@ internal fun GostexPiSetup(
                         SetupPage.KEY -> apiProviders
                         else -> plans + apiProviders
                     }
-                    providers.entries.forEachIndexed { index, (id, title) ->
-                        SettingRow(title, id, if (index == 0) first else Modifier) {
+                    val focus = providerRow ?: providers.keys.first()
+                    for ((id, title) in providers) {
+                        SettingRow(title, id, if (id == focus) first else Modifier) {
+                            providerRow = id
                             if (page == SetupPage.REMOVE) pending = id else run(id)
                         }
                     }
                 }
             }
-            if (installed && page != SetupPage.MAIN) SettingRow(tr(R.string.back)) { open(SetupPage.MAIN) }
+            if (installed && page != SetupPage.MAIN && pending == null) SettingRow(tr(R.string.back), onClick = back)
             SettingRow(tr(R.string.close), onClick = onDone)
             LaunchedEffect(Unit) {
                 withFrameNanos { }

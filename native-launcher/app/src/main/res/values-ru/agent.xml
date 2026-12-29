@@ -9,7 +9,7 @@
     <string name="gostex_agent_pause_media">Поставить на паузу?</string>
     <string name="gostex_agent_next_media">Перейти к следующей записи?</string>
     <string name="gostex_agent_previous_media">Перейти к предыдущей записи?</string>
-    <string name="gostex_agent_privacy">OpenAI получает переписку и нужные для запроса данные, например названия приложений и фильмов. Подключение доступно всем, у кого есть пульт.</string>
+    <string name="gostex_agent_privacy">Чат отправляется в OpenAI. Любой, у кого есть пульт, может использовать ваш ключ и тратить средства API.</string>
     <string name="gostex_agent_connect">OpenAI API напрямую</string>
     <string name="gostex_agent_replace">Заменить ключ API</string>
     <string name="gostex_agent_key">Ключ API OpenAI</string>
@@ -23,7 +23,7 @@
     <string name="gostex_agent_disconnect">Отключить</string>
     <string name="gostex_agent_forget">Удалить ключ с этой приставки и очистить чат?</string>
     <string name="gostex_agent_chat">Спросить помощника</string>
-    <string name="gostex_agent_hint">Например, «Открой мою библиотеку». Действия подтверждаются пультом. При выходе из панели чат очищается.</string>
+    <string name="gostex_agent_hint">Например, «Открой библиотеку». Управление приставкой требует подтверждения. При выходе чат очищается.</string>
     <string name="gostex_agent_send">Отправить</string>
     <string name="gostex_agent_clear">Очистить чат</string>
     <string name="gostex_agent_waiting">Жду ответ…</string>
@@ -49,7 +49,7 @@
     <string name="gostex_agent_pi_guide">Установите Pi или настройте подписки и ключи в Termux. Данные входа остаются в Pi.</string>
     <string name="gostex_agent_pi_missing">Отсканируйте код для инструкции. Установите Termux на приставку и откройте его один раз. Затем вернитесь сюда для настройки Pi.</string>
     <string name="gostex_agent_pi_access">Разрешить доступ к Termux</string>
-    <string name="gostex_agent_pi_permission">Для запуска Pi приложению GOSTEX нужен доступ к выполнению команд в Termux.</string>
+    <string name="gostex_agent_pi_permission">Android разрешит всему приложению GOSTEX выполнять команды в Termux и после настройки Pi. Доступ можно отозвать в настройках Android.</string>
     <string name="gostex_agent_pi_denied">Нет доступа к Termux. Разрешите его в настройках приложения Android и повторите.</string>
     <string name="gostex_agent_pi_failed">Pi недоступен. Проверьте настройку в Termux и войдите в аккаунт провайдера.</string>
     <string name="gostex_agent_pi_loading">Загружаю модели из Pi…</string>
@@ -59,8 +59,8 @@
     <string name="gostex_agent_pi_prev">Предыдущая страница</string>
     <string name="gostex_agent_pi_leave">Отключить Pi</string>
     <string name="gostex_agent_pi_direct">Перейти на прямой OpenAI API</string>
-    <string name="gostex_agent_pi_forget">Очистить чат и выбор Pi на ТВ? Сохранённый ключ OpenAI останется. Выйти из Pi можно отдельно в Termux.</string>
-    <string name="gostex_agent_pi_privacy">Pi отправляет чат и запрошенные данные приставки выбранному провайдеру. Аккаунт доступен всем, у кого есть пульт. Возможны расходы.</string>
+    <string name="gostex_agent_pi_forget">Очистить чат и сбросить выбор Pi на ТВ? Для выхода из аккаунта Pi используйте Termux.</string>
+    <string name="gostex_agent_pi_privacy">Pi отправляет чат выбранному провайдеру. Любой, у кого есть пульт, может пользоваться вашим тарифом. Возможны расходы.</string>
     <string name="gostex_agent_optional">Выберите способ подключения. GOSTEX работает и без помощника.</string>
     <string name="gostex_agent_enter">Ввести ключ API</string>
     <string name="gostex_agent_pi_start">Подписки и ключи через Pi</string>
@@ -68,4 +68,6 @@
     <string name="gostex_agent_pi_ready">Для аккаунтов, уже подключённых в Pi.</string>
     <string name="gostex_agent_pi_invalid">Не удалось прочитать выбор Pi. Чат приостановлен. Выберите модель Pi заново или сбросьте выбор Pi.</string>
     <string name="gostex_agent_pi_reset">Сбросить выбор Pi</string>
+    <string name="gostex_agent_reads">Без отдельного подтверждения провайдер может получить названия приложений, игр и видео, имена и ход загрузок, название и состояние плеера.</string>
+    <string name="gostex_agent_pi_switch">Очистить чат и отправлять следующие вопросы модели %1$s по сохранённому ключу OpenAI? API оплачивается отдельно от ChatGPT. Вход в Pi сохранится.</string>
 </resources>

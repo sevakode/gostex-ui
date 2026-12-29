@@ -37,11 +37,15 @@ Open **Settings → Updates and diagnostics → Check now**. Choose **Download u
 | Copy games and selected settings | **Settings → Media & library → Game library → Portable library copy → Choose destination**. Keep the originals until you have verified the copy. Back up emulator saves separately and reinstall apps separately. |
 | Restore a portable copy | Under **Portable library copy**, choose **Check a portable copy → Choose copy folder**. Select the copy, review conflicts and choose **Keep current** or **Use copy** for each group. Only **Restore library** and its confirmation apply the changes. Keep the copy drive connected because games remain in the selected folder. |
 
-## Optional assistant in local builds
+## Optional assistant
 
-The assistant was tested separately from [public build 282](https://github.com/sevakode/gostex-ui/releases/tag/build-282). In a build with **Settings → System → GOSTEX assistant**, choose a direct OpenAI API key or [Pi through Termux](tools/pi/README.md) (setup guide in Russian). Pi can keep separate provider connections. GOSTEX remembers the selected model. Checking Pi locally does not verify the provider's live quota or account access.
+The assistant is absent from [public build 282](https://github.com/sevakode/gostex-ui/releases/tag/build-282). In a build with **Settings → System → GOSTEX assistant**, choose a direct OpenAI API key or [Pi through Termux](tools/pi/README.md) (setup guide in Russian). Pi can keep separate provider connections. GOSTEX remembers the selected model. The launcher works without an account.
 
-The selected provider receives messages and requested tool results. Anyone with the remote can use the configured account and charges may apply. Keep credentials out of chat. The assistant can search local lists and read download or playback status. Opening a screen, launching a game or app, and controlling transfers or playback require confirmation on the TV.
+For Pi, install and open Termux once. In **Set up Pi and sign in → Set up Pi in Termux → Command access in Termux**, review the command before copying it. Paste it at an empty Termux prompt and press Enter if you agree. This enables external commands for apps with the [Android permission](https://github.com/termux/termux-app/wiki/RUN_COMMAND-Intent). The permission covers GOSTEX as a whole, including the separate Remote startup option if enabled. Return to **Check access**. This runs only the local `true` command. Install Node and Pi in order, then sign in and choose a model. The local model check does not verify your live quota or plan.
+
+Anyone with the remote can use a connected account. Charges may apply. Each question can send up to six earlier chat messages and requested tool results to the chosen provider. Read requests can share app, game, movie and download names, sizes and progress of downloads, and the active player and playback state without another prompt. Opening a screen, launching a game or app, and controlling transfers or playback require confirmation on the TV.
+
+Keep credentials out of chat. Clearing the chat removes local conversation history only. To switch from Pi to a saved direct OpenAI key, confirm the switch on the TV. That key is billed separately from a ChatGPT subscription. Disconnecting a local account does not revoke a provider key or cancel a subscription. To remove command access, revoke the Termux permission for GOSTEX in Android.
 
 ## Build
 

@@ -4,10 +4,10 @@
     <string name="pi_api">Add an API key</string>
     <string name="pi_logout">Sign out of a provider</string>
     <string name="pi_install">Set up Pi in Termux</string>
-    <string name="pi_requested">Request sent to Termux. Open it to finish, then return here.</string>
+    <string name="pi_requested">Finish the step in Termux. If it succeeded, continue here. Go back to retry.</string>
     <string name="pi_get">Open Termux installation guide</string>
-    <string name="pi_setup_intro">New to Pi? Install it first. Then sign in, close this window and choose a provider and model.</string>
-    <string name="pi_setup_steps">In ~/.termux/termux.properties enable allow-external-apps=true and restart Termux. Only grant command access to trusted apps. Run each step once and wait for it to finish. Skip Node if you already have Node 22.19+ and npm.</string>
+    <string name="pi_setup_intro">Install Pi, sign in and choose a model. Skip any steps you have already completed.</string>
+    <string name="pi_setup_steps">Check access first. Wait for each installation to finish in Termux. Skip Node if you have Node 22.19+ and npm.</string>
     <string name="pi_terminal">Open Termux</string>
     <string name="pi_node">Install Node.js, npm, Git and libraries</string>
     <string name="pi_package">Install Pi %1$s for GOSTEX</string>
@@ -16,4 +16,13 @@
     <string name="pi_configured">Model configured in Pi. Plan access is checked on the first request.</string>
     <string name="pi_check">Check Pi setup</string>
     <string name="pi_guide_failed">Could not open the guide here. Use the address below on your phone.</string>
+    <string name="pi_continue">Continue</string>
+    <string name="pi_access">Command access in Termux</string>
+    <string name="pi_test_access">Check access</string>
+    <string name="pi_access_help">This setting lets apps with Android permission run commands in Termux. Trust only apps you know. To enable it, copy the line below, paste it at an empty Termux prompt and press Enter. Return here to check access.</string>
+    <string name="pi_access_failed">Access could not be confirmed. Check the Termux setting and Android permission, then try again.</string>
+    <string name="pi_access_ready">Termux ran the test command.</string>
+    <string name="pi_copy_open">Copy command and open Termux</string>
+    <string name="pi_copy_failed">Could not copy and open Termux. Open it and enter the line manually.</string>
+    <string name="pi_paste">After running the line in Termux, check access here.</string>
 </resources>

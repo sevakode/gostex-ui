@@ -1,6 +1,5 @@
 package tv.orbit.shield
 
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -32,7 +31,7 @@ internal object GostexPiTransport {
     private const val START_MS = 20_000L
     private const val FRAME_MS = 120_000L
     private const val MAX_BYTES = 256 * 1024
-    private val service = ComponentName("com.termux", "com.termux.app.RunCommandService")
+    private val service = GostexPiTermux.service
 
     @Suppress("DEPRECATION")
     fun installed(context: Context): Boolean = try {
@@ -49,9 +48,9 @@ internal object GostexPiTransport {
         val script = context.resources.openRawResource(R.raw.gostex_pi).bufferedReader(Charsets.UTF_8).use { it.readText() }
         val intent = Intent("com.termux.RUN_COMMAND").apply {
             component = service
-            putExtra("com.termux.RUN_COMMAND_PATH", "/data/data/com.termux/files/usr/bin/node")
+            putExtra("com.termux.RUN_COMMAND_PATH", "${GostexPiTermux.BIN}/node")
             putExtra("com.termux.RUN_COMMAND_ARGUMENTS", arrayOf("--input-type=module", "-"))
-            putExtra("com.termux.RUN_COMMAND_WORKDIR", "/data/data/com.termux/files/home/.gostex-pi")
+            putExtra("com.termux.RUN_COMMAND_WORKDIR", GostexPiTermux.ROOT)
             putExtra("com.termux.RUN_COMMAND_BACKGROUND", true)
             putExtra("com.termux.RUN_COMMAND_STDIN", "const GOSTEX_PORT=$port;const GOSTEX_NONCE='$nonce';\n$script")
         }

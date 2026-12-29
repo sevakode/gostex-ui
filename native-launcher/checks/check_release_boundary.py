@@ -1,4 +1,4 @@
-"""Check the built release variant does not expose the experimental agent provider.
+"""Check TV compatibility declarations and the agent boundary in a built release.
 
 Run after :app:assembleRelease or :app:compileReleaseKotlin and
 :app:processReleaseManifest. This is not a general APK privacy audit.
@@ -15,7 +15,17 @@ if not manifest.is_file() or not classes.is_dir():
     raise SystemExit("Build the release manifest and Kotlin classes before checking the boundary")
 
 android = "{http://schemas.android.com/apk/res/android}"
-providers = ET.parse(manifest).findall("./application/provider")
+root = ET.parse(manifest)
+# ACCESS_WIFI_STATE would otherwise imply Wi-Fi hardware even on Ethernet TVs.
+for name in ("android.hardware.wifi", "android.hardware.touchscreen", "android.software.leanback"):
+    features = [f for f in root.findall("uses-feature") if f.get(android + "name") == name]
+    if not features or any(f.get(android + "required") != "false" for f in features):
+        raise SystemExit(f"TV release must mark {name} optional")
+if not any(c.get(android + "name") == "android.intent.category.LEANBACK_LAUNCHER"
+           for c in root.findall("./application/activity/intent-filter/category")):
+    raise SystemExit("TV launcher entry is missing from the merged manifest")
+print("Release has a TV entry and supports installations without Wi-Fi or a touchscreen")
+providers = root.findall("./application/provider")
 if any("AgentStateProvider" in provider.get(android + "name", "") for provider in providers):
     raise SystemExit("Experimental agent provider is present in the release manifest")
 if any(classes.rglob("AgentStateProvider*.class")):

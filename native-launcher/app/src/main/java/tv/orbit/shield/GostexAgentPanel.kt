@@ -91,6 +91,9 @@ private class AgentSession(
     private var selection by mutableStateOf<GostexPiSelection>(GostexPiSelection.None)
     val pi get() = (selection as? GostexPiSelection.Active)?.item
     val needsPiRecovery get() = selection == GostexPiSelection.Invalid
+    val setupFocus = FocusRequester()
+    val needsSetup get() = status == R.string.gostex_agent_pi_empty ||
+        status == R.string.gostex_agent_pi_failed || status == R.string.gostex_agent_pi_denied
     var catalog by mutableStateOf(emptyList<GostexPiModel>())
     var route by mutableStateOf<PiRoute?>(null)
     var history by mutableStateOf(emptyList<GostexAgentMessage>())
@@ -251,7 +254,7 @@ internal fun GostexAgentPanel(
     val owner = session.credentials
     val pi = session.pi
     val first = Modifier.focusRequester(initialFocus)
-    if (session.status != 0) {
+    if (session.status != 0 && !session.needsSetup) {
         Text(tr(session.status), Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = agentAccent)
     }
     if (session.busy) {
@@ -277,8 +280,11 @@ internal fun GostexAgentPanel(
         } else {
             val connection = pi?.let { "Pi · ${it.provider} · ${it.model}" } ?: "OpenAI · ${session.model}"
             SettingRow(tr(R.string.gostex_agent_chat), connection, first) { session.editor = Editor.CHAT }
-            if (session.history.isEmpty()) AgentNote(tr(R.string.gostex_agent_hint))
-            else {
+            if (session.history.isEmpty()) {
+                AgentNote(tr(if (pi != null) R.string.gostex_agent_pi_privacy else R.string.gostex_agent_privacy))
+                AgentNote(tr(R.string.gostex_agent_reads))
+                AgentNote(tr(R.string.gostex_agent_hint))
+            } else {
                 for ((question, reply) in session.history.chunked(2).asReversed()) {
                     AgentMessage(question.text, agentAccent)
                     AgentMessage(reply.text, Color.White)
@@ -292,20 +298,22 @@ internal fun GostexAgentPanel(
             SettingRow(tr(if (owner == null) R.string.gostex_agent_pi_leave else R.string.gostex_agent_pi_direct)) {
                 session.route = PiRoute.DISCONNECT
             }
-            AgentMessage(tr(R.string.gostex_agent_pi_privacy), Color(0xFFCCCCCC))
+            if (session.history.isNotEmpty()) AgentMessage(tr(R.string.gostex_agent_pi_privacy), Color(0xFFCCCCCC))
         } else if (owner != null && !session.needsPiRecovery) {
             SettingRow(tr(R.string.gostex_agent_model), session.model) { session.editor = Editor.MODEL }
             SettingRow(tr(R.string.gostex_agent_check)) { session.verify(owner, save = false) }
             SettingRow(tr(R.string.gostex_agent_replace)) { session.editor = Editor.KEY }
             SettingRow(tr(R.string.gostex_agent_disconnect)) { session.editor = Editor.DISCONNECT }
             PiRows(session, installed)
-            AgentMessage(tr(R.string.gostex_agent_privacy), Color(0xFFCCCCCC))
+            if (session.history.isNotEmpty()) AgentMessage(tr(R.string.gostex_agent_privacy), Color(0xFFCCCCCC))
         }
     }
     // Fast local operations can finish within one frame, skipping the busy composition.
-    LaunchedEffect(session.busy, session.cancellable, session.history, owner, session.model, pi, installed, session.needsPiRecovery) {
+    val focusTarget = if (!session.busy && session.needsSetup) session.setupFocus else initialFocus
+    LaunchedEffect(session.busy, session.cancellable, session.history, owner, session.model, pi, installed,
+        session.needsPiRecovery, focusTarget) {
         withFrameNanos { }
-        initialFocus.requestFocus()
+        if (session.route == null) focusTarget.requestFocus()
     }
     PiDialogs(session, installed)
     session.approval?.let { pending ->
@@ -367,9 +375,12 @@ private fun PiRows(session: AgentSession, installed: Boolean, modifier: Modifier
         SettingRow(tr(R.string.gostex_agent_pi_choose), tr(R.string.gostex_agent_pi_ready), modifier) {
             open(PiRoute.CATALOG)
         }
-        SettingRow(tr(R.string.gostex_agent_pi_setup), tr(R.string.gostex_agent_pi_guide)) { open(PiRoute.SETUP) }
+        SettingRow(tr(R.string.gostex_agent_pi_setup),
+            tr(if (session.needsSetup) session.status else R.string.gostex_agent_pi_guide),
+            Modifier.focusRequester(session.setupFocus)) { open(PiRoute.SETUP) }
     } else {
-        SettingRow(tr(R.string.gostex_agent_pi_start), tr(R.string.gostex_agent_pi_requires), modifier) {
+        SettingRow(tr(R.string.gostex_agent_pi_start), tr(R.string.gostex_agent_pi_requires),
+            modifier.focusRequester(session.setupFocus)) {
             open(PiRoute.SETUP)
         }
     }
@@ -384,11 +395,13 @@ private fun PiDialogs(session: AgentSession, installed: Boolean) {
     if (route == null) return
     if (route == PiRoute.DISCONNECT) {
         val action = when {
-            !session.needsPiRecovery -> R.string.gostex_agent_pi_leave
-            session.credentials == null -> R.string.gostex_agent_pi_reset
-            else -> R.string.gostex_agent_pi_direct
+            session.credentials != null -> R.string.gostex_agent_pi_direct
+            session.needsPiRecovery -> R.string.gostex_agent_pi_reset
+            else -> R.string.gostex_agent_pi_leave
         }
-        AgentConfirm(action, tr(R.string.gostex_agent_pi_forget), action) {
+        val detail = if (session.credentials != null) tr(R.string.gostex_agent_pi_switch, session.model)
+            else tr(R.string.gostex_agent_pi_forget)
+        AgentConfirm(action, detail, action) {
             dismiss()
             if (it) session.leavePi()
         }
@@ -437,6 +450,9 @@ private fun PiDialogs(session: AgentSession, installed: Boolean) {
     } else if (route == PiRoute.SETUP) {
         GostexPiSetup(context, installed, onAccountChange = { provider ->
             if (session.pi?.provider == provider) session.history = emptyList()
+        }, onChooseModel = {
+            dismiss()
+            session.fetchCatalog()
         }, onDone = dismiss)
     }
 }
@@ -445,6 +461,7 @@ private fun PiDialogs(session: AgentSession, installed: Boolean) {
 private fun PiCatalog(session: AgentSession) {
     val grouped = remember(session.catalog) { session.catalog.groupBy { it.provider } }
     var provider by remember { mutableStateOf<String?>(null) }
+    var returnProvider by remember { mutableStateOf<String?>(null) }
     var providersPage by remember { mutableIntStateOf(0) }
     var modelsPage by remember { mutableIntStateOf(0) }
     val back: () -> Unit = {
@@ -465,13 +482,16 @@ private fun PiCatalog(session: AgentSession) {
             color = Color.White, fontSize = 18.sp)
         if (page > 0) SettingRow(tr(R.string.gostex_agent_pi_prev)) { go(page - 1) }
         val offset = page * pageSize
-        labels.drop(offset).take(pageSize).forEachIndexed { index, label ->
+        val visibleLabels = labels.drop(offset).take(pageSize)
+        val focusIndex = if (items == null) visibleLabels.indexOfFirst { it == returnProvider }.coerceAtLeast(0) else 0
+        visibleLabels.forEachIndexed { index, label ->
             val item = items?.get(offset + index)
             val selected = if (item == null) label == session.pi?.provider else item == session.pi
-            SettingRow(label, modifier = if (index == 0) Modifier.focusRequester(first) else Modifier,
+            SettingRow(label, modifier = if (index == focusIndex) Modifier.focusRequester(first) else Modifier,
                 isSelected = selected, trailing = if (selected) "✓" else "›") {
                 if (item == null) {
                     modelsPage = 0
+                    returnProvider = label
                     provider = label
                 } else {
                     session.catalog = emptyList()
@@ -481,7 +501,10 @@ private fun PiCatalog(session: AgentSession) {
         }
         if (page < lastPage) SettingRow(tr(R.string.gostex_agent_pi_next)) { go(page + 1) }
         SettingRow(tr(if (items == null) R.string.cancel else R.string.back), onClick = back)
-        LaunchedEffect(provider, page) { first.requestFocus() }
+        LaunchedEffect(provider, page) {
+            withFrameNanos { }
+            first.requestFocus()
+        }
     }
 }
 

@@ -38,7 +38,7 @@ def main():
         subprocess.run([JAVA, '-cp', classpath(COMPILER), 'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler',
                         '-no-stdlib', '-no-reflect', '-classpath', classpath(dependencies), '-d', classes,
                         src / 'GostexAgentConnection.kt', src / 'GostexAgentRuntime.kt',
-                        src / 'GostexAgentPi.kt', src / 'GostexPiTransport.kt', *out.glob('*.kt'),
+                        src / 'GostexAgentPi.kt', src / 'GostexPiTransport.kt', src / 'GostexPiTermux.kt', *out.glob('*.kt'),
                         project / 'hostchecks/GostexPiCheck.kt'], check=True)
         subprocess.run([JAVA, '-cp', classpath([classes, *dependencies]),
                         'tv.orbit.shield.GostexPiCheckKt', project / 'app/src/main/res/raw/gostex_pi.mjs'], check=True, timeout=30)

@@ -140,6 +140,7 @@ jobs:
             native-launcher/checks/check_release_boundary.py \
             native-launcher/checks/check_gostex_agent.py \
             native-launcher/checks/check_pi_agent.py \
+            native-launcher/checks/check_pi_access.py \
             native-launcher/checks/check_translations.py \
             native-launcher/checks/check_archive_admission.py \
             native-launcher/checks/check_library_snapshot.py \
@@ -320,5 +321,6 @@ jobs:
           fi
           printf '%s\n' "$summary" \
             '' 'Android uses system installation confirmation.' \
+            '' "The optional [GOSTEX assistant](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/native-launcher/README.md#optional-assistant) sends chat and requested device information to your chosen provider. Anyone with the remote can use a connected account. Charges may apply." \
             '' 'The corresponding source archive for the optional TorrServer engine is attached below.' > "$RUNNER_TEMP/release-body.md"
           gh release create "build-$GITHUB_RUN_NUMBER" release-assets/* --target "$GITHUB_SHA" --title "GOSTEX 0.33.$GITHUB_RUN_NUMBER" --notes-file "$RUNNER_TEMP/release-body.md" --latest="$latest"

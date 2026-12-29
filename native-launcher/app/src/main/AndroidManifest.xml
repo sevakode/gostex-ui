@@ -1,6 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-feature android:name="android.software.leanback" android:required="false" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+    <uses-feature android:name="android.hardware.wifi" android:required="false" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
@@ -67,6 +68,7 @@
         <activity android:name=".MovieLibraryActivity" android:exported="false" />
         <activity android:name=".TvBrowserActivity" android:exported="false" android:label="@string/browser_title" />
         <receiver android:name=".MoviePlaybackReceipt" android:exported="false" />
+        <receiver android:name=".GostexPiAccessReceiver" android:exported="false" />
         <receiver android:name=".RemoteBootReceiver" android:exported="false">
             <intent-filter><action android:name="android.intent.action.BOOT_COMPLETED" /><action android:name="android.intent.action.MY_PACKAGE_REPLACED" /></intent-filter>
         </receiver>

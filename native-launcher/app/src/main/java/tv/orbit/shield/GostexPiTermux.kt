@@ -1,0 +1,17 @@
+package tv.orbit.shield
+
+import android.content.ComponentName
+
+/** Absolute paths inside stock Termux, passed to its service. These are never opened by GOSTEX. */
+internal object GostexPiTermux {
+    val service = ComponentName("com.termux", "com.termux.app.RunCommandService")
+    private const val FILES = "/data/data/com.termux/files"
+    const val BIN = "$FILES/usr/bin"
+    const val HOME = "$FILES/home"
+    const val ROOT = "$HOME/.gostex-pi"
+}
+
+// The user reviews and pastes exactly this text. No Enter, RUN_COMMAND or variable input.
+// Repeating the step leaves the same last property on a stock installation.
+internal const val TERMUX_ACCESS_LINE = "(cd ~/.termux && (tail -n1 termux.properties | grep -qx allow-external-apps=true" +
+    " || printf '\\nallow-external-apps=true\\n' >> termux.properties)) && termux-reload-settings"

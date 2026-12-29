@@ -27,6 +27,24 @@ internal class GostexAgentCredentials(val apiKey: String, val model: String) {
 private val modelId = Regex("[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")
 internal fun validAgentModel(value: String) = modelId.matches(value) && !value.startsWith("sk-", ignoreCase = true)
 
+// commit() updates the in-process preference even when persistence fails. Restore that
+// choice before the panel reloads, including the invalid state of a damaged Pi selection.
+@Synchronized
+internal fun commitAgentChoice(context: Context, name: String, value: String?) {
+    val prefs = context.getSharedPreferences("orbit", Context.MODE_PRIVATE)
+    val previous = try { prefs.getString(name, null) } catch (_: ClassCastException) { "" }
+    if (previous == value) return
+    fun write(choice: String?): Boolean {
+        val edit = prefs.edit()
+        if (choice == null) edit.remove(name) else edit.putString(name, choice)
+        return edit.commit()
+    }
+    if (!runCatching { write(value) }.getOrDefault(false)) {
+        runCatching { write(previous) }
+        throw GostexAgentException(GostexAgentError.STORAGE)
+    }
+}
+
 /** All calls perform disk or Keystore IO. Only the model preference belongs in orbit. */
 internal object GostexAgentConnection {
     const val DEFAULT_MODEL = "gpt-6.3-astra"
@@ -50,9 +68,7 @@ internal object GostexAgentConnection {
     @Synchronized
     fun selectModel(context: Context, model: String) {
         if (!validAgentModel(model)) throw GostexAgentException(GostexAgentError.INPUT)
-        if (!prefs(context).edit().putString(MODEL, model).commit()) {
-            throw GostexAgentException(GostexAgentError.STORAGE)
-        }
+        commitAgentChoice(context, MODEL, model)
     }
 
     private fun newKey(): SecretKey {
@@ -89,6 +105,15 @@ internal object GostexAgentConnection {
     fun save(context: Context, apiKey: String, model: String) {
         GostexAgentCredentials(apiKey, model).validate()
         try {
+            // Each editor changes one field. A model edit never replaces the key, and
+            // a stale edit must not replace both parts of a connection at once.
+            if (selectedModel(context) != model) {
+                check(read(context)?.apiKey == apiKey)
+                selectModel(context, model)
+                return
+            }
+            // Pin an implicit default on first use before touching the existing file.
+            selectModel(context, model)
             val key = store().getKey(ALIAS, null) as? SecretKey ?: newKey()
             val cipher = Cipher.getInstance(CIPHER)
             cipher.init(Cipher.ENCRYPT_MODE, key)
@@ -106,7 +131,6 @@ internal object GostexAgentConnection {
                 target.failWrite(output)
                 throw failure
             }
-            selectModel(context, model)
             check(read(context)?.let { it.apiKey == apiKey && it.model == model } == true)
         } catch (_: Exception) {
             throw GostexAgentException(GostexAgentError.STORAGE)

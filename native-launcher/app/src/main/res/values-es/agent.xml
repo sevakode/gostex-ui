@@ -66,4 +66,6 @@
     <string name="gostex_agent_pi_start">Suscripciones y claves con Pi</string>
     <string name="gostex_agent_pi_requires">Requiere Termux. Abre la guía de instalación para empezar.</string>
     <string name="gostex_agent_pi_ready">Para cuentas ya conectadas en Pi.</string>
+    <string name="gostex_agent_pi_invalid">No se pudo leer la selección de Pi. El chat está en pausa. Vuelve a elegir un modelo de Pi o restablece la selección de Pi.</string>
+    <string name="gostex_agent_pi_reset">Restablecer selección de Pi</string>
 </resources>

@@ -88,7 +88,9 @@ private class AgentSession(
 ) {
     var credentials by mutableStateOf<GostexAgentCredentials?>(null)
     var model by mutableStateOf(GostexAgentConnection.DEFAULT_MODEL)
-    var pi by mutableStateOf<GostexPiModel?>(null)
+    private var selection by mutableStateOf<GostexPiSelection>(GostexPiSelection.None)
+    val pi get() = (selection as? GostexPiSelection.Active)?.item
+    val needsPiRecovery get() = selection == GostexPiSelection.Invalid
     var catalog by mutableStateOf(emptyList<GostexPiModel>())
     var route by mutableStateOf<PiRoute?>(null)
     var history by mutableStateOf(emptyList<GostexAgentMessage>())
@@ -101,10 +103,10 @@ private class AgentSession(
     private var request: Job? = null
 
     suspend fun load() {
-        pi = withContext(Dispatchers.IO) { GostexAgentPi.selected(activity) }
+        selection = withContext(Dispatchers.IO) { GostexAgentPi.selected(activity) }
         credentials = withContext(Dispatchers.IO) { GostexAgentConnection.read(activity) }
         model = credentials?.model ?: withContext(Dispatchers.IO) { GostexAgentConnection.selectedModel(activity) }
-        if (credentials != null || pi != null) directSetup = false
+        if (credentials != null || selection != GostexPiSelection.None) directSetup = false
         busy = false
     }
 
@@ -187,13 +189,13 @@ private class AgentSession(
         commit { GostexAgentPi.select(activity, null) }
     }
 
-    fun safeMessage(text: String) = text.isNotBlank() && (pi != null || credentials != null) &&
+    fun safeMessage(text: String) = text.isNotBlank() && (pi != null || selection.directIfAllowed(credentials) != null) &&
         credentials?.let { text.contains(it.apiKey) } != true && !text.contains("sk-", true)
 
     fun ask(text: String) = runTask(R.string.gostex_agent_waiting) {
         if (!safeMessage(text)) throw GostexAgentException(GostexAgentError.INPUT)
         val item = pi
-        val owner = credentials
+        val owner = selection.directIfAllowed(credentials)
         val actions = GostexAgentActions(activity, playback)
         val messages = history.takeLast(6) + GostexAgentMessage("user", text)
         val execute: suspend (String, JSONObject) -> JSONObject = { name, args ->
@@ -218,7 +220,7 @@ private class AgentSession(
             else -> throw GostexAgentException(GostexAgentError.AUTH)
         }
         currentCoroutineContext().ensureActive()
-        val safeAnswer = if (owner == null) answer else answer.replace(owner.apiKey, "•••")
+        val safeAnswer = credentials?.let { answer.replace(it.apiKey, "•••") } ?: answer
         history = messages + GostexAgentMessage("assistant", boundedReply(safeAnswer))
         status = 0
     }
@@ -256,7 +258,13 @@ internal fun GostexAgentPanel(
         if (session.cancellable) SettingRow(tr(R.string.cancel), modifier = first, onClick = session::stop)
         else Text(tr(R.string.gostex_agent_title) + "…", first.focusable(), color = agentAccent)
     } else {
-        if (owner == null && pi == null) {
+        if (session.needsPiRecovery) {
+            AgentNote(tr(R.string.gostex_agent_pi_invalid))
+            PiRows(session, installed, first)
+            SettingRow(tr(if (owner == null) R.string.gostex_agent_pi_reset else R.string.gostex_agent_pi_direct)) {
+                session.route = PiRoute.DISCONNECT
+            }
+        } else if (owner == null && pi == null) {
             AgentNote(tr(R.string.gostex_agent_optional))
             if (installed) PiRows(session, installed, first)
             SettingRow(tr(R.string.gostex_agent_connect), tr(R.string.gostex_agent_billing),
@@ -285,7 +293,7 @@ internal fun GostexAgentPanel(
                 session.route = PiRoute.DISCONNECT
             }
             AgentMessage(tr(R.string.gostex_agent_pi_privacy), Color(0xFFCCCCCC))
-        } else if (owner != null) {
+        } else if (owner != null && !session.needsPiRecovery) {
             SettingRow(tr(R.string.gostex_agent_model), session.model) { session.editor = Editor.MODEL }
             SettingRow(tr(R.string.gostex_agent_check)) { session.verify(owner, save = false) }
             SettingRow(tr(R.string.gostex_agent_replace)) { session.editor = Editor.KEY }
@@ -295,7 +303,7 @@ internal fun GostexAgentPanel(
         }
     }
     // Fast local operations can finish within one frame, skipping the busy composition.
-    LaunchedEffect(session.busy, session.cancellable, session.history, owner, session.model, pi, installed) {
+    LaunchedEffect(session.busy, session.cancellable, session.history, owner, session.model, pi, installed, session.needsPiRecovery) {
         withFrameNanos { }
         initialFocus.requestFocus()
     }
@@ -375,7 +383,12 @@ private fun PiDialogs(session: AgentSession, installed: Boolean) {
     if (session.catalog.isNotEmpty()) PiCatalog(session)
     if (route == null) return
     if (route == PiRoute.DISCONNECT) {
-        AgentConfirm(R.string.gostex_agent_pi_leave, tr(R.string.gostex_agent_pi_forget), R.string.gostex_agent_pi_leave) {
+        val action = when {
+            !session.needsPiRecovery -> R.string.gostex_agent_pi_leave
+            session.credentials == null -> R.string.gostex_agent_pi_reset
+            else -> R.string.gostex_agent_pi_direct
+        }
+        AgentConfirm(action, tr(R.string.gostex_agent_pi_forget), action) {
             dismiss()
             if (it) session.leavePi()
         }

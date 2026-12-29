@@ -77,9 +77,9 @@ class Preferences {
         fun remove(key: String) = apply { updates[key] = null }
         fun putString(key: String, value: String) = apply { updates[key] = value }
         fun commit(): Boolean {
-            if (!writable) return false
+            // Android updates its in-memory map before reporting a disk write failure.
             updates.forEach { (key, value) -> if (value == null) values.remove(key) else values[key] = value }
-            return true
+            return writable
         }
     }
 }

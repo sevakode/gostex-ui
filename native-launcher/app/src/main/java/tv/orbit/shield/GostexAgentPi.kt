@@ -20,21 +20,33 @@ internal data class GostexPiModel(val provider: String, val model: String) {
     }
 }
 
+// A broken or newer selection must never silently switch billing to a saved direct API key.
+internal sealed interface GostexPiSelection {
+    data object None : GostexPiSelection
+    data object Invalid : GostexPiSelection
+    data class Active(val item: GostexPiModel) : GostexPiSelection
+
+    fun directIfAllowed(saved: GostexAgentCredentials?): GostexAgentCredentials? =
+        if (this == None) saved else null
+}
+
 internal object GostexAgentPi {
     private const val KEY = "agent.piSelection"
     private fun prefs(context: Context) = context.getSharedPreferences("orbit", Context.MODE_PRIVATE)
 
-    fun selected(context: Context): GostexPiModel? = try {
-        GostexPiModel.decode(prefs(context).getString(KEY, null))
-    } catch (_: ClassCastException) {
-        null
+    fun selected(context: Context): GostexPiSelection {
+        val value = try {
+            prefs(context).getString(KEY, null)
+        } catch (_: ClassCastException) {
+            return GostexPiSelection.Invalid
+        } ?: return GostexPiSelection.None
+        val item = GostexPiModel.decode(value) ?: return GostexPiSelection.Invalid
+        return GostexPiSelection.Active(item)
     }
 
     fun select(context: Context, item: GostexPiModel?) {
         if (item != null && !item.valid()) throw GostexAgentException(GostexAgentError.INPUT)
-        val edit = prefs(context).edit()
-        if (item == null) edit.remove(KEY) else edit.putString(KEY, item.provider + "/" + item.model)
-        if (!edit.commit()) throw GostexAgentException(GostexAgentError.STORAGE)
+        commitAgentChoice(context, KEY, item?.let { it.provider + "/" + it.model })
     }
 
     private fun invalid(): Nothing = throw GostexAgentException(GostexAgentError.RESPONSE)

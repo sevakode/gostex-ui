@@ -82,17 +82,40 @@ private suspend fun selectionAndSetup(script: String) {
     val context = Context(script) { error("Unexpected service invocation") }
     val prefs = context.prefs
     prefs.values["agent.model"] = "unchanged"
-    check(GostexAgentPi.selected(context) == null)
-    for (invalid in listOf(5, "no-separator", "example/sk-example", "bad provider/model")) {
+    val direct = GostexAgentCredentials("synthetic", "unchanged")
+    prefs.writable = false
+    expect(GostexAgentError.STORAGE) { GostexAgentConnection.selectModel(context, "replacement") }
+    check(GostexAgentConnection.selectedModel(context) == direct.model)
+    expect(GostexAgentError.STORAGE) { GostexAgentPi.select(context, model) }
+    check(GostexAgentPi.selected(context) == GostexPiSelection.None)
+    prefs.writable = true
+    check(GostexAgentPi.selected(context) == GostexPiSelection.None)
+    check(GostexAgentPi.selected(context).directIfAllowed(direct) === direct)
+    for (invalid in listOf(5, "", "no-separator", "example/sk-example", "bad provider/model", "p/" + "m".repeat(201))) {
         prefs.values["agent.piSelection"] = invalid
-        check(GostexAgentPi.selected(context) == null && prefs.values["agent.piSelection"] == invalid)
+        repeat(2) {
+            val restored = GostexAgentPi.selected(context)
+            check(restored == GostexPiSelection.Invalid)
+            check(restored.directIfAllowed(direct) == null && restored.directIfAllowed(null) == null)
+            check(prefs.values["agent.piSelection"] == invalid)
+        }
+        prefs.writable = false
+        expect(GostexAgentError.STORAGE) { GostexAgentPi.select(context, null) }
+        check(GostexAgentPi.selected(context).directIfAllowed(direct) == null)
+        prefs.writable = true
+        GostexAgentPi.select(context, null)
+        check(GostexAgentPi.selected(context).directIfAllowed(direct) === direct)
+        check(GostexAgentPi.selected(context).directIfAllowed(null) == null)
+        prefs.values["agent.piSelection"] = invalid
+        GostexAgentPi.select(context, model)
+        check(GostexAgentPi.selected(context) == GostexPiSelection.Active(model))
+        check(GostexAgentPi.selected(context).directIfAllowed(direct) == null)
+        check(prefs.values["agent.model"] == "unchanged")
     }
-    GostexAgentPi.select(context, model)
-    check(GostexAgentPi.selected(context) == model)
     expect(GostexAgentError.INPUT) { GostexAgentPi.select(context, model.copy(model = "x\ny")) }
     prefs.writable = false
     expect(GostexAgentError.STORAGE) { GostexAgentPi.select(context, null) }
-    check(GostexAgentPi.selected(context) == model)
+    check(GostexAgentPi.selected(context) == GostexPiSelection.Active(model))
     prefs.writable = true
     GostexAgentPi.select(context, null)
     check(prefs.values == mapOf("agent.model" to "unchanged"))

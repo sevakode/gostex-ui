@@ -66,4 +66,6 @@
     <string name="gostex_agent_pi_start">Подписки и ключи через Pi</string>
     <string name="gostex_agent_pi_requires">Нужен Termux. Здесь можно открыть инструкцию по установке.</string>
     <string name="gostex_agent_pi_ready">Для аккаунтов, уже подключённых в Pi.</string>
+    <string name="gostex_agent_pi_invalid">Не удалось прочитать выбор Pi. Чат приостановлен. Выберите модель Pi заново или сбросьте выбор Pi.</string>
+    <string name="gostex_agent_pi_reset">Сбросить выбор Pi</string>
 </resources>

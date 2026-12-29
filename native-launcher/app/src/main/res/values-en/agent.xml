@@ -66,4 +66,6 @@
     <string name="gostex_agent_pi_start">Subscriptions and API keys via Pi</string>
     <string name="gostex_agent_pi_requires">Requires Termux. Open the installation guide to get started.</string>
     <string name="gostex_agent_pi_ready">For accounts already connected in Pi.</string>
+    <string name="gostex_agent_pi_invalid">Cannot read the saved Pi selection. Chat is paused. Choose a Pi model again or reset the Pi selection.</string>
+    <string name="gostex_agent_pi_reset">Reset Pi selection</string>
 </resources>

@@ -75,7 +75,8 @@ class ContentResolver {
  val failedReads=mutableSetOf<String>()
  val unavailableBodies=mutableSetOf<String>()
  val persistedUriPermissions=mutableListOf<Permission>()
- fun takePersistableUriPermission(uri:Uri, flags:Int) {}
+ val requestedGrants=mutableListOf<Uri>()
+ fun takePersistableUriPermission(uri:Uri, flags:Int) { requestedGrants+=uri }
  fun openAssetFileDescriptor(uri:Uri,mode:String):FakeDescriptor? {
   check(mode=="r");opens++;return if(uri.raw.substringAfterLast('/') in documents) FakeDescriptor() else null
  }
@@ -203,8 +204,8 @@ internal object TorrDownloadStore {
  fun requireActiveCapacity(context:Context, additional:Int) { recover(context); require(jobs.value.count { it.state != "done" } + additional <= 100) }
  fun requireHttpAdmission(context:Context,tree:String,resourceKey:String) { check(allowHttpAdmission) { "Unexpected HTTP admission" } }
  @Synchronized fun add(context:Context,job:TorrDownloadJob,admission:HttpDownloadAdmissionResult?=null) { check(jobs.value.none { it.document==job.document });jobs.value=jobs.value+job }
- fun beginDeletePrefetch(context:Context,expected:TorrDownloadJob):TorrDownloadJob?=null
- fun finishDeletePrefetch(context:Context,id:String) {}
+ fun beginDeleteCompleted(context:Context,expected:TorrDownloadJob)=jobs.value.singleOrNull { it==expected && it.state=="done" }
+ fun finishDeleteCompleted(context:Context,expected:TorrDownloadJob) { check(expected in jobs.value);jobs.value=jobs.value-expected }
  fun endDiscard(id:String) {}
  fun beginDiscard(context:Context,id:String):TorrDownloadJob?=jobs.value.singleOrNull { it.id==id && it.state=="paused" }
  fun finishDiscard(context:Context,id:String) { jobs.value=jobs.value.filterNot { it.id==id } }
@@ -247,16 +248,17 @@ import android.provider.DocumentsContract as Docs
 import kotlinx.coroutines.*
 fun main()=runBlocking {
  val hash="a".repeat(40);val tree=Uri.parse("content://provider/tree/root")
- fun fixture():Context {
+ fun fixture(treeUri:Uri=tree):Context {
+  val tree=treeUri
   TorrDownloadStore.jobs.value=emptyList();TorrDownloadStore.broken=false
   TorrDownloadStore.allowHttpAdmission=false
   TorrServerCatalog.cachedRequests=0;TorrServerCatalog.peerRequests=0;PortableMaintenance.running=false
   TorrServerCatalog.allowPeerRequests=false;TorrDownloadActions.starts=0;TorrDownloadActions.lastStarted=emptyList();TorrDownloadActions.reject=false
-  val ctx=Context();ctx.contentResolver.persistedUriPermissions+=Permission(tree)
+  val ctx=Context();if(tree.toString()!=LOCAL_DOWNLOAD_TREE)ctx.contentResolver.persistedUriPermissions+=Permission(tree)
   ctx.prefs.values["downloads.folder"]=tree.toString()
   ctx.prefs.values["downloads.torrserver.groups"]="""[{"tree":"$tree","hash":"$hash","id":"group","name":"Managed"}]"""
   val docs=ctx.contentResolver.documents
-  docs["group"]=FakeDocument("group","root","Managed",null,"dir")
+  docs["group"]=FakeDocument("group",Docs.getTreeDocumentId(tree),"Managed",null,"dir")
   docs["season"]=FakeDocument("season","group","Season",null,"dir")
   docs["disc"]=FakeDocument("disc","season","Disc",null,"dir")
   TorrServerCatalog.entry=TorrCatalogEntry(hash,"Show",(1..40).map { id ->
@@ -394,6 +396,7 @@ fun main()=runBlocking {
  }
  ctx=downloadFixture()
  val queued=enqueueHttp(ctx)
+ check(ctx.contentResolver.requestedGrants==listOf(tree))
  check(queued.document==partialUri.toString() && TorrDownloadStore.jobs.value==listOf(queued))
  check(ctx.contentResolver.lists==mapOf("root" to 2)) { ctx.contentResolver.lists }
  check(ctx.contentResolver.documentQueries==listOf(partialUri) && ctx.contentResolver.writeOpens==1 && ctx.contentResolver.deletes==0)
@@ -683,6 +686,73 @@ fun main()=runBlocking {
  TorrPrefetch.refillAfterDelete(ctx,completed) { true }
  check(TorrServerCatalog.peerRequests==2)
  println("PASS: explicit playback reuses one exact local file across engines and enforces route, grants and free space")
+
+ val local=Uri.parse(LOCAL_DOWNLOAD_TREE)
+ ctx=fixture(local)
+ check(ctx.contentResolver.persistedUriPermissions.isEmpty() && TorrPrefetch.destinationAvailable(ctx))
+ for (other in listOf(tree.raw,LOCAL_DOWNLOAD_TREE+"-other",LOCAL_DOWNLOAD_TREE+"/",LOCAL_DOWNLOAD_TREE+"?q=1")) {
+  ctx.prefs.values["downloads.folder"]=other
+  check(!TorrPrefetch.destinationAvailable(ctx))
+ }
+ ctx.prefs.values["downloads.folder"]=LOCAL_DOWNLOAD_TREE
+ TorrPrefetch.recoverSaved(ctx,"movie",listOf(hash))
+ check(TorrDownloadStore.jobs.value.size==40)
+ val localEpisode=TorrDownloadStore.jobs.value.first { it.index==1 }
+ check(localEpisode.tree==LOCAL_DOWNLOAD_TREE && TorrPrefetch.playable(ctx,localEpisode))
+ check(explicit(TorrServerCatalog.entry,localEpisode.index)==localEpisode)
+ ctx.contentResolver.deniedDocuments+="file1"
+ check(!TorrPrefetch.playable(ctx,localEpisode))
+ ctx.contentResolver.deniedDocuments.clear()
+ ctx.contentResolver.allowDelete=true
+ TorrDownloadDocuments.deletePrefetch(ctx,localEpisode)
+ check("file1" !in ctx.contentResolver.documents && localEpisode !in TorrDownloadStore.jobs.value)
+ val nextLocal=TorrDownloadStore.jobs.value.first().copy(backend=bundled)
+ store(nextLocal)
+ TorrServerCatalog.allowPeerRequests=true
+ TorrPrefetch.continueAfter(ctx,nextLocal)
+ store()
+ TorrPrefetch.refillAfterDelete(ctx,nextLocal) { true }
+ check(TorrServerCatalog.peerRequests==2)
+ println("PASS: exact app tree discovery, cross-engine playback, missing reads and refill without persisted grants")
+
+ ctx=fixture(local)
+ TorrDownloadStore.allowHttpAdmission=true
+ val resolver=ctx.contentResolver
+ resolver.onCreate={ file -> resolver.documents[file.id]=file; Docs.buildDocumentUriUsingTree(local,file.id) }
+ val localHttp=TorrDownloadDocuments.enqueueHttp(ctx,local,admission,"movie.mkv")
+ check(localHttp.tree==LOCAL_DOWNLOAD_TREE && resolver.requestedGrants.isEmpty() && resolver.writeOpens==1)
+ check(runCatching { TorrDownloadDocuments.deleteLocal(ctx,localHttp) }.isFailure)
+ resolver.documents.remove("partial")
+ val localDone=localHttp.copy(state="done",offset=localHttp.total,document=Docs.buildDocumentUriUsingTree(local,"saved").toString(),
+     http=localHttp.http!!.copy(url=null))
+ val savedFile=FakeDocument("saved",LOCAL_DOWNLOAD_ROOT,localDone.finalName,localDone.total,"video")
+ resolver.documents["saved"]=savedFile
+ resolver.allowDelete=true
+ for (wrong in listOf(localDone.copy(tree=tree.raw),localDone.copy(tree=LOCAL_DOWNLOAD_TREE+"-other"),
+     localDone.copy(document=Docs.buildDocumentUriUsingTree(tree,"saved").toString()),
+     localDone.copy(document=LOCAL_DOWNLOAD_TREE+"-other/document/saved"))) {
+  store(wrong)
+  check(runCatching { TorrDownloadDocuments.deleteLocal(ctx,wrong) }.isFailure)
+  check(resolver.deletes==0 && TorrDownloadStore.jobs.value==listOf(wrong))
+ }
+ store(localDone)
+ check(runCatching { TorrDownloadDocuments.deletePrefetch(ctx,localDone) }.isFailure)
+ check(runCatching { TorrDownloadDocuments.deleteLocal(ctx,localDone.copy(total=1)) }.isFailure)
+ for (changed in listOf(savedFile.copy(size=1),savedFile.copy(name="changed"),savedFile.copy(parent="disc"))) {
+  resolver.documents["saved"]=changed
+  check(runCatching { TorrDownloadDocuments.deleteLocal(ctx,localDone) }.isFailure)
+  check(resolver.deletes==0 && TorrDownloadStore.jobs.value==listOf(localDone))
+ }
+ val localManual=localDone.copy(http=null,hash=hash,index=1)
+ for (record in listOf(localDone,localManual)) {
+  resolver.documents["saved"]=savedFile
+  store(record)
+  TorrDownloadDocuments.deleteLocal(ctx,record)
+  check("saved" !in resolver.documents && TorrDownloadStore.jobs.value.isEmpty())
+ }
+ check(resolver.deletes==2 && resolver.requestedGrants.isEmpty())
+ println("PASS: explicit HTTP and manual local deletion verifies tree, record, document, parent, name and size")
+
 }
 '''
 
@@ -696,7 +766,7 @@ with tempfile.TemporaryDirectory(prefix="gostex-completed-discovery-") as td:
     cp = ":".join(map(str, [COMPILER[1], COMPILER[4], jsonjar]))
     command = [str(JAVA), "-cp", ":".join(map(str, COMPILER)), "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler",
                "-no-stdlib", "-no-reflect", "-classpath", cp, "-d", str(folder / "classes")]
-    command += [str(base / name) for name in ("TorrPrefetch.kt", "TorrDownloadGroups.kt", "TorrDownloadDocuments.kt", "PortableSafContainment.kt", "TorrDownloadPaths.kt", "HttpDownloadAdmission.kt", "SavedVideoIntegrity.kt", "TorrPlayback.kt")]
+    command += [str(base / name) for name in ("LocalDownloadTree.kt", "TorrPrefetch.kt", "TorrDownloadGroups.kt", "TorrDownloadDocuments.kt", "PortableSafContainment.kt", "TorrDownloadPaths.kt", "HttpDownloadAdmission.kt", "SavedVideoIntegrity.kt", "TorrPlayback.kt")]
     command += [str(folder / name) for name in sources]
     result = subprocess.run(command, capture_output=True, text=True)
     if result.returncode:

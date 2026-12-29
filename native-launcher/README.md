@@ -6,7 +6,7 @@ GOSTEX UI is a TV launcher for apps, a local game library, downloads, and web br
 
 1. Download the Android ARM64 APK from [GitHub Releases](https://github.com/sevakode/gostex-ui/releases/latest). Open it in Android's installer and approve the installation source if prompted. Launch GOSTEX from Apps.
 2. Move with the D-pad, press **OK** to select, and press **Back** to return one level. Hold **OK** on a game or app tile for more actions. Select the gear in the top bar to open **Settings** on the right.
-3. Open **System → Initial setup** to choose a download folder and review apps and permissions. If Android has no compatible folder picker, enable or install one that supports folder selection. You can continue setting up apps in the meantime. If you see **Torrent engine for downloads** here, choose the built-in engine to skip external server setup. Access to other apps' media sessions is optional.
+3. Open **System → Initial setup** to choose a download folder and review apps and permissions. TVs without a compatible folder picker need one for external folders. In the local preview you can also use [GOSTEX storage](#downloads-and-video). If you see **Torrent engine for downloads** here, choose the built-in engine to skip external server setup. Access to other apps' media sessions is optional.
 4. To make Home open GOSTEX, choose **Settings → System → Default launcher** and select GOSTEX on the Android screen. Some devices restrict the Home app choice.
 
 ## Games and storage
@@ -22,6 +22,10 @@ Cover selection and provider order are configurable. Some online providers requi
 ## Downloads and video
 
 Open **Downloads** in the top bar. If the shortcut is hidden, enable **Settings → Home sections → Downloads icon**. The queue and its preferences are separate. For folder and resume options, open **Settings → Media & library → Downloads**.
+
+**Local preview rc.30** — On a TV without a folder picker, select **Choose download folder → GOSTEX storage** in Initial setup and confirm **Use storage**. This uses space on the device. **Uninstalling GOSTEX or clearing its data deletes those files.** Choosing **Stop using** later leaves existing transfers and files in place. You can also approve storage for a single direct download without changing the default.
+
+Under **Downloads → Completed**, press Down to select a file, then OK to open it. For files in GOSTEX storage, move right to the bin and confirm to delete the file. Cancel is selected first. For external folders the × action only removes the entry from this list.
 
 - **Direct file** — Choose **Add download link**, enter a URL and select **Check link**. Alternatively, choose **Browse the web**, select a file and review the download. If the site requires a session, use the same link in the browser and explicitly approve session use over HTTPS.
 - **Torrent** — In **Settings → System → Services and app installers → Torrent engine for downloads**, choose **Built into GOSTEX** to use the bundled TorrServer (MatriX.151-gostex.1 in the 0.33.282 ARM64 release). **External TorrServe** is the initial selection and requires a separate app and server. The server status in **Services and app installers** checks only the external server. Builds without the bundled engine can omit the selector. Return to **Downloads** and choose **Add torrent file**. For a magnet, choose **Add via magnet link**, paste the link and select **Add magnet**. Select the files and destination. Existing jobs keep their original engine.

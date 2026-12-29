@@ -292,6 +292,15 @@ fun main(args: Array<String>) {
     TorrDownloadStore.requireHttpAdmission(ctx, otherTree, origin.resourceKey)
     TorrDownloadStore.add(ctx, duplicate.copy(tree = otherTree, document = "$otherTree/document/partial"))
     TorrDownloadStore.removeRecord(ctx, duplicate.id)
+    val local = duplicate.copy(tree = LOCAL_DOWNLOAD_TREE, document = "$LOCAL_DOWNLOAD_TREE/document/download",
+        offset = duplicate.total, etag = tag, state = "done", http = origin.copy(url = null))
+    TorrDownloadStore.add(ctx, local)
+    check(runCatching { TorrDownloadStore.removeRecord(ctx, local.id) }.isFailure)
+    check(TorrDownloadStore.beginDeleteCompleted(ctx, local) == local)
+    TorrDownloadStore.finishDeleteCompleted(ctx, local)
+    TorrDownloadStore.endDiscard(local.id)
+    check(TorrDownloadStore.jobs.value.none { it.id == local.id })
+    println("PASS: local HTTP download can be deleted but not forgotten")
     TorrDownloadStore.add(ctx, finalize)
     TorrDownloadStore.queue(ctx, listOf(pending.id, finalize.id))
     check(TorrDownloadStore.claimWorker(ctx, pending.id))
@@ -412,7 +421,7 @@ fun main(args: Array<String>) {
 '''
 
 base = ROOT / 'native-launcher/app/src/main/java/tv/orbit/shield'
-production = [base / name for name in ('TorrDownloadStore.kt', 'TorrDownloadResumeOptions.kt', 'TorrDownloadRetryOptions.kt',
+production = [base / name for name in ('LocalDownloadTree.kt', 'TorrDownloadStore.kt', 'TorrDownloadResumeOptions.kt', 'TorrDownloadRetryOptions.kt',
                                        'TorrDownloadJournal.kt', 'TorrDownloadJournalCodec.kt', 'HttpDownloadAdmission.kt')]
 cp = ':'.join(map(str, [COMPILER[1], COMPILER[4], jsonjar]))
 with tempfile.TemporaryDirectory(prefix='gostex-http-queue-') as td:

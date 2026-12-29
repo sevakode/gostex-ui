@@ -77,6 +77,11 @@ fun main() {
   check(access.identity(invalid) == null) { "Invalid tree accepted: $invalid" }
  }
  check(!access.needsAccess(TREE, null)) // unknown snapshot is not proof of missing access
+ check(!access.needsAccess(LOCAL_DOWNLOAD_TREE, emptySet()))
+ check(!access.needsRestore("paused", "", LOCAL_DOWNLOAD_TREE, emptySet()))
+ check(!access.needsRestore("done", "", LOCAL_DOWNLOAD_TREE, emptySet(), emptySet()))
+ check(access.needsAccess(LOCAL_DOWNLOAD_TREE + "-other", emptySet()))
+ check(access.needsAccess("content://other.example/tree/local", emptySet()))
  check(access.needsAccess(TREE, emptySet()))
  check(!access.needsAccess(TREE, setOf(identity)))
  check(!access.needsAccess("broken URI", emptySet()))
@@ -193,6 +198,7 @@ with tempfile.TemporaryDirectory(prefix='gostex-folder-access-') as td:
     cp = str(COMPILER[1])
     result = subprocess.run([str(JAVA), '-cp', ':'.join(map(str, COMPILER)), 'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler',
                              '-no-stdlib', '-no-reflect', '-classpath', cp, '-d', str(folder / 'classes'), str(source),
+                             str(source.with_name("LocalDownloadTree.kt")),
                              *(str(folder / name) for name in sources)], capture_output=True, text=True, timeout=60)
     if result.returncode:
         raise SystemExit(result.stderr)
@@ -223,7 +229,7 @@ assert 'filter(::canResumeInBatch)' in ui and '!needsFolderAccess(job)' in ui
 assert 'if (needsFolderAccess(current)) restoreFolderAccess(current, false)' in ui
 # Completed game actions read the recorded file, so a known-missing read grant routes them to the same regrant.
 game = ui[ui.index('val gameAction = if (job.state == "done") downloadGameAction(job) else null'):]
-game = game[:game.index('if (job.state == "paused" || job.state == "error") SettingRow(')]
+game = game[:game.index('tr(R.string.torr_download_remove)')]
 assert 'if (needsFolderAccess(job) && downloadGameReadsFolder(job)) restoreFolderAccess(job, true)' in game
 assert 'else activity.addDownloadedGame(job)' in game
 reads = ui[ui.index('private fun downloadGameReadsFolder('):ui.index('private fun finishedFolderAccessHint(')]

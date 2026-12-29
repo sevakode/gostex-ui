@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="local_downloads_title">GOSTEX storage</string>
+    <string name="local_downloads_hint">No folder picker on this TV. You can use GOSTEX storage.</string>
+    <string name="local_downloads_note">Save new downloads on this device in GOSTEX? Clearing app data or uninstalling GOSTEX deletes these files. Existing downloads stay in their original folders.</string>
+    <string name="local_downloads_once_note">Save just this file in GOSTEX on this device? Clearing app data or uninstalling GOSTEX deletes the file. Your default folder stays the same.</string>
+    <string name="local_downloads_size">Download size · %1$s</string>
+    <string name="local_downloads_confirm">Use storage</string>
+    <string name="local_downloads_reset">Stop using</string>
+    <string name="local_downloads_reset_note">Stop using GOSTEX storage for new downloads? Existing files and transfers stay here. You can choose a folder again later.</string>
+    <string name="local_downloads_delete">Delete file</string>
+    <string name="local_downloads_delete_note">Permanently delete “%1$s” from GOSTEX storage? Any library entry that uses it will lose access.</string>
+    <string name="local_downloads_deleted">File deleted.</string>
+    <string name="local_downloads_failed">Could not delete the file. Try again.</string>
+</resources>

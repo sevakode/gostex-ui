@@ -102,13 +102,14 @@ def main():
     keys(DOWN, DOWN, DOWN, DOWN, DOWN, OK)
     expect('system', 'Initial setup')
     keys(OK)
-    picker_hint = ('This device has no compatible Android file picker. '
-                   'Install or enable a document picker, then try again.' if no_picker else
+    picker_hint = ('No folder picker on this TV. You can use GOSTEX storage.' if no_picker else
                    'Open or create a folder on the drive, then choose “Use this folder”.')
     expect('first setup', 'Choose download folder', present=['Torrent engine for downloads', picker_hint])
     if no_picker:
         keys(OK)
-        expect('unavailable picker stays in setup', 'Choose download folder', present=[picker_hint])
+        expect('private storage asks before use', 'CANCEL', present=['USE STORAGE', 'GOSTEX storage'])
+        keys(BACK)
+        expect('private storage cancelled', 'Choose download folder', present=[picker_hint])
     keys(BACK)
     expect('parent', 'Initial setup')
     keys(DOWN, OK)

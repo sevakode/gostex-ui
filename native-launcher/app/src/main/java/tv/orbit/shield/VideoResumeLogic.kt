@@ -39,6 +39,23 @@ internal fun videoShouldAdvanceAfterLaunch(
         else videoShouldAdvance(success, exactItem, hasPosition, hasDuration, position, duration)
 }
 
+internal enum class VideoResumeAction { KEEP, SAVE, CLEAR }
+
+/** Only for successful results matching the launched URI. Keep the previous pair on
+ * rejected EOF or invalid samples. A regular Back can save progress during a download. */
+internal fun videoResumeAction(
+    patchedVlc: Boolean,
+    explicitEnd: Boolean,
+    ended: Boolean,
+    position: Long,
+    duration: Long,
+): VideoResumeAction {
+    if (patchedVlc && explicitEnd) return if (ended) VideoResumeAction.CLEAR else VideoResumeAction.KEEP
+    if (!patchedVlc && !ended && videoActuallyCompleted(position, duration)) return VideoResumeAction.KEEP
+    if (videoCheckpoint(position, duration) == null) return VideoResumeAction.KEEP
+    return VideoResumeAction.SAVE
+}
+
 /** Null means an unreliable or too-early sample; zero means a completed video. */
 internal fun videoCheckpoint(position: Long, duration: Long, restartNearEnd: Boolean = true): Long? {
     if (position < 10_000L || duration < 0L || (duration > 0L && position > duration)) return null

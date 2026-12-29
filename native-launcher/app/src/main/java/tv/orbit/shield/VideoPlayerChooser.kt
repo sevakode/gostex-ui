@@ -74,37 +74,46 @@ internal class VideoPlayerChooser(private val activity: ComponentActivity, priva
         resumeSeek?.cancel(); resumeSeek = null
         pausedCache?.cancel(); pausedCache = null
         val playedKey = if (uri != null && expected != null && digest(uri) == expectedUri) expected else null
-        if (playedKey != null && data != null && data.hasExtra("extra_position")) {
-            val position = data.getLongExtra("extra_position", 0L)
-            val duration = data.getLongExtra("extra_duration", 0L)
-            val editor = prefs.edit()
-            if (duration > 0) editor.putLong("video.duration.$playedKey", duration)
-            if (position >= 10_000 && (duration <= 0 || position <= duration)) editor.putLong("video.position.$playedKey", position)
-            editor.apply()
-        }
         val callback = onPlayerReturned.also { onPlayerReturned = null }
         val completed = onPlayerCompleted.also { onPlayerCompleted = null }
-        val sourceComplete = completed != null && playedKey != null && uri != null &&
+        val success = response.resultCode == android.app.Activity.RESULT_OK
+        val patchedVlc = isGostexVlc(playerPackage)
+        val explicitEnd = patchedVlc && data?.getBooleanExtra("tv.gostex.extra.PLAYBACK_FINISHED", false) == true
+        val position = data?.getLongExtra("extra_position", -1L) ?: -1L
+        val duration = data?.getLongExtra("extra_duration", 0L) ?: 0L
+        // A single video also owns a resume point, even without a next-episode callback.
+        val reportsEnd = if (patchedVlc) explicitEnd else videoActuallyCompleted(position, duration)
+        val sourceComplete = success && reportsEnd && playedKey != null && uri != null &&
             TorrGrowingVideo.playbackSourceComplete(activity, Uri.parse(uri))
+        val ended = videoShouldAdvanceAfterLaunch(
+            success = success,
+            exactItem = playedKey != null,
+            requiresExplicitEnd = patchedVlc,
+            explicitEnd = explicitEnd,
+            hasPosition = data?.hasExtra("extra_position") == true,
+            hasDuration = data?.hasExtra("extra_duration") == true,
+            position = position,
+            duration = duration,
+            launchedAtMs = launchedAtMs,
+            returnedAtMs = returnedAtMs,
+            sourceComplete = sourceComplete,
+        )
+        if (playedKey != null && success) {
+            val editor = prefs.edit()
+            when (videoResumeAction(patchedVlc, explicitEnd, ended, position, duration)) {
+                VideoResumeAction.CLEAR -> editor.remove("video.position.$playedKey").apply()
+                VideoResumeAction.SAVE -> {
+                    if (duration > 0) editor.putLong("video.duration.$playedKey", duration)
+                    editor.putLong("video.position.$playedKey", position).apply()
+                }
+                VideoResumeAction.KEEP -> Unit
+            }
+        }
         onPlayerClosed.also { onPlayerClosed = null }?.invoke()
         val navigate = onPlayerNavigate.also { onPlayerNavigate = null }
         if (!activity.isFinishing && !activity.isDestroyed) {
-            val patchedVlc = isGostexVlc(playerPackage)
-            val ended = videoShouldAdvanceAfterLaunch(
-                success = response.resultCode == android.app.Activity.RESULT_OK,
-                exactItem = playedKey != null,
-                requiresExplicitEnd = patchedVlc,
-                explicitEnd = data?.getBooleanExtra("tv.gostex.extra.PLAYBACK_FINISHED", false) == true,
-                hasPosition = data?.hasExtra("extra_position") == true,
-                hasDuration = data?.hasExtra("extra_duration") == true,
-                position = data?.getLongExtra("extra_position", -1) ?: -1,
-                duration = data?.getLongExtra("extra_duration", -1) ?: -1,
-                launchedAtMs = launchedAtMs,
-                returnedAtMs = returnedAtMs,
-                sourceComplete = sourceComplete,
-            )
             val step = data?.getIntExtra("tv.gostex.extra.EPISODE_STEP", 0) ?: 0
-            if (patchedVlc && response.resultCode == android.app.Activity.RESULT_OK && playedKey != null && step in listOf(-1, 1) && navigate != null) {
+            if (patchedVlc && success && playedKey != null && step in listOf(-1, 1) && navigate != null) {
                 completedPlayerPackage = playerPackage
                 navigate(step)
             } else if (ended && completed != null) {
@@ -195,6 +204,14 @@ internal class VideoPlayerChooser(private val activity: ComponentActivity, priva
                 .setOnCancelListener { req.onClosed() }
                 .show()
             return
+        }
+        // The grant can expire while the player picker or resume dialog is open.
+        req.intent.data?.let { source ->
+            if (!TorrGrowingVideo.canLaunch(activity, source)) {
+                req.onClosed()
+                req.onError()
+                return
+            }
         }
         val position = if (req.fromStart) 0L else videoResumePosition(savedPosition, knownDuration, TorrPlaybackPreferences.restartNearEnd(activity))
         val wasFinished = savedPosition > 0 && position == 0L

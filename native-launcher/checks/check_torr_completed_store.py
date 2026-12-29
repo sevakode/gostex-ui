@@ -216,6 +216,29 @@ fun main(args: Array<String>) {
             check(!TorrDownloadJournalCodec.decode(encode(pending).apply { put("pinned", true) }.toString()).pinned)
             println("PASS: combined/split legacy codec, limits, optional fields and malformed-state rejection")
         }
+        "local" -> {
+            val saved = job("done").copy(tree = LOCAL_DOWNLOAD_TREE, document = "$LOCAL_DOWNLOAD_TREE/document/saved")
+            val partial = job().copy(tree = LOCAL_DOWNLOAD_TREE, document = "$LOCAL_DOWNLOAD_TREE/document/partial")
+            val external = job("done").copy(tree = LOCAL_DOWNLOAD_TREE + "-other")
+            for (entry in listOf(saved, partial, external)) TorrDownloadStore.add(ctx, entry)
+            for (entry in listOf(saved, partial)) check(runCatching { TorrDownloadStore.removeRecord(ctx, entry.id) }.isFailure)
+            check(TorrDownloadStore.beginDeleteCompleted(ctx, external) == null)
+            TorrDownloadStore.removeRecord(ctx, external.id)
+            check(TorrDownloadStore.beginDeleteCompleted(ctx, partial) == null)
+            check(TorrDownloadStore.beginDeleteCompleted(ctx, saved.copy(total = 1)) == null)
+            check(TorrDownloadStore.beginDeleteCompleted(ctx, saved) == saved)
+            check(TorrDownloadStore.beginDeleteCompleted(ctx, saved) == null)
+            check(runCatching { TorrDownloadStore.update(ctx, saved.id) { it.copy(state = "paused") } }.isFailure)
+            check(runCatching { TorrDownloadStore.finishDeleteCompleted(ctx, saved.copy(total = 1)) }.isFailure)
+            TorrDownloadStore.finishDeleteCompleted(ctx, saved)
+            TorrDownloadStore.endDiscard(saved.id)
+            check(TorrDownloadStore.jobs.value == listOf(partial))
+            check(TorrDownloadStore.beginDiscard(ctx, partial.id) == partial)
+            TorrDownloadStore.finishDiscard(ctx, partial.id)
+            TorrDownloadStore.endDiscard(partial.id)
+            check(TorrDownloadStore.jobs.value.isEmpty())
+            println("PASS: local records require explicit file deletion, external manual records remain removable")
+        }
         else -> error("Unknown phase")
     }
 }
@@ -228,13 +251,13 @@ if __name__ == "__main__":
             (folder / name).write_text(body)
         cp = ':'.join(map(str, [COMPILER[1], COMPILER[4], jsonjar]))
         base = ROOT / 'native-launcher/app/src/main/java/tv/orbit/shield'
-        production = [base / name for name in ('TorrDownloadStore.kt', 'TorrDownloadResumeOptions.kt', 'TorrDownloadRetryOptions.kt', 'TorrDownloadJournal.kt', 'TorrDownloadJournalCodec.kt', 'HttpDownloadAdmission.kt')]
+        production = [base / name for name in ('LocalDownloadTree.kt', 'TorrDownloadStore.kt', 'TorrDownloadResumeOptions.kt', 'TorrDownloadRetryOptions.kt', 'TorrDownloadJournal.kt', 'TorrDownloadJournalCodec.kt', 'HttpDownloadAdmission.kt')]
         compile_result = subprocess.run([str(JAVA), '-cp', ':'.join(map(str, COMPILER)),
             'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler', '-no-stdlib', '-no-reflect', '-classpath', cp,
             '-d', str(folder / 'classes'), *map(str, production), *map(str, folder.glob('*.kt'))], capture_output=True, text=True)
         if compile_result.returncode:
             raise SystemExit(compile_result.stderr)
-        for phase in ('legacy', 'reload', 'corrupt', 'duplicate', 'codec'):
+        for phase in ('legacy', 'reload', 'corrupt', 'duplicate', 'codec', 'local'):
             path = folder / ('library.properties' if phase in ('legacy', 'reload') else phase + '.properties')
             result = subprocess.run([str(JAVA), '-cp', f'{folder / "classes"}:{cp}',
                 'tv.orbit.shield.ChecksKt', phase, str(path)], capture_output=True, text=True)

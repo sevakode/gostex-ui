@@ -29,7 +29,6 @@ internal fun suggestHttpDownloadName(admission: HttpDownloadAdmissionResult): St
 }.getOrDefault("download")
 
 internal object TorrDownloadDocuments {
-    /** Delete only a recorded offline file, after explicit confirmation. */
     /**
      * True only when a complete listing proves the saved file is gone: the chosen folder is reachable,
      * the document does not answer, and the file's folder lists completely without it. A removed
@@ -119,28 +118,41 @@ internal object TorrDownloadDocuments {
     } catch (_: Exception) { false }
 
     fun deletePrefetch(context: Context, expected: TorrDownloadJob) {
-        val job = TorrDownloadStore.beginDeletePrefetch(context, expected) ?: throw IOException("Download unavailable")
+        if (expected.prefetchMovieId.isBlank()) throw IOException("Not a saved episode")
+        deleteCompleted(context, expected)
+    }
+
+    /** Only after explicit confirmation, including manual torrent and HTTP downloads. */
+    fun deleteLocal(context: Context, expected: TorrDownloadJob) {
+        if (expected.tree != LOCAL_DOWNLOAD_TREE) throw IOException("Not a local download")
+        deleteCompleted(context, expected)
+    }
+
+    private fun deleteCompleted(context: Context, expected: TorrDownloadJob) {
+        val job = TorrDownloadStore.beginDeleteCompleted(context, expected) ?: throw IOException("Download unavailable")
         try {
-            // A file already removed outside GOSTEX leaves only the record to forget.
-            if (confirmedMissing(context, job)) {
-                TorrDownloadStore.finishDeletePrefetch(context, job.id)
-                return
-            }
             val tree = Uri.parse(job.tree)
             val document = Uri.parse(job.document)
             if (tree.authority != document.authority) throw IOException("Unexpected provider")
+            val documentId = DocumentsContract.getDocumentId(document)
+            if (job.tree == LOCAL_DOWNLOAD_TREE && DocumentsContract.buildDocumentUriUsingTree(tree, documentId) != document)
+                throw IOException("Unexpected local document")
+            // A file already removed outside GOSTEX leaves only the record to forget.
+            if (confirmedMissing(context, job)) {
+                TorrDownloadStore.finishDeleteCompleted(context, job)
+                return
+            }
             val rootId = DocumentsContract.getTreeDocumentId(tree)
             val parent = job.parentId.ifBlank { rootId }
             if (job.grouped && android.os.Build.VERSION.SDK_INT >= 29 &&
                 !DocumentsContract.isChildDocument(context.contentResolver, DocumentsContract.buildDocumentUriUsingTree(tree, rootId), DocumentsContract.buildDocumentUriUsingTree(tree, parent))) throw IOException("Folder moved")
-            val documentId = DocumentsContract.getDocumentId(document)
             if (!portableSafDirectChild(context.contentResolver, tree, parent, documentId)) throw IOException("File moved")
             val columns = arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_SIZE)
             val matches = context.contentResolver.query(document, columns, null, null, null)?.use { c ->
                 c.moveToFirst() && c.getString(0) == documentId && c.getString(1) == job.finalName && !c.isNull(2) && c.getLong(2) == job.total && !c.moveToNext()
             } ?: false
             if (!matches || !DocumentsContract.deleteDocument(context.contentResolver, document)) throw IOException("Cannot safely delete file")
-            TorrDownloadStore.finishDeletePrefetch(context, job.id)
+            TorrDownloadStore.finishDeleteCompleted(context, job)
         } finally { TorrDownloadStore.endDiscard(job.id) }
     }
     /** Explicitly discard only a verified temporary document, never a completed file. */
@@ -244,7 +256,9 @@ internal object TorrDownloadDocuments {
     }
 
     private fun prepareTree(context: Context, tree: Uri) {
-        context.contentResolver.takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        if (tree.toString() != LOCAL_DOWNLOAD_TREE) {
+            context.contentResolver.takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        }
         TorrDownloadStore.recover(context)
     }
 

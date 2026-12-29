@@ -34,6 +34,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -352,6 +353,30 @@ private fun TorrentDownloads(activity: MainActivity, backend: TorrBackend, initi
     }
     fun hideFinished(job: TorrDownloadJob) {
         if (journalLoading || journalFailed || removingJobId != null) return
+        if (job.tree == LOCAL_DOWNLOAD_TREE) {
+            // The completed row is also the way back to a file on TVs without a file manager.
+            val dialog = android.app.AlertDialog.Builder(activity)
+                .setTitle(R.string.local_downloads_delete)
+                .setMessage(activity.getString(R.string.local_downloads_delete_note, job.finalName))
+                .setNegativeButton(R.string.cancel, null)
+                .setPositiveButton(R.string.local_downloads_delete) { _, _ ->
+                    if (removingJobId != null || PortableMaintenance.running) return@setPositiveButton
+                    removingJobId = job.id
+                    scope.launch {
+                        try {
+                            withContext(Dispatchers.IO + NonCancellable) {
+                                TorrDownloadDocuments.deleteLocal(activity.applicationContext, job)
+                            }
+                            finishedFocusId = job.id
+                            activity.torrDownloadMessage = activity.getString(R.string.local_downloads_deleted)
+                        } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                        catch (_: Exception) { activity.torrDownloadMessage = activity.getString(R.string.local_downloads_failed) }
+                        finally { removingJobId = null }
+                    }
+                }.show()
+            dialog.getButton(android.app.AlertDialog.BUTTON_NEGATIVE).requestFocus()
+            return
+        }
         if (job.prefetchMovieId.isBlank()) { removeJobRecord(job.id, finished = true); return }
         removingJobId = job.id
         finishedFocusId = job.id
@@ -410,12 +435,12 @@ private fun TorrentDownloads(activity: MainActivity, backend: TorrBackend, initi
         Text(tr(R.string.torr_download_unavailable), color = Color.LightGray, fontSize = 13.sp)
         if (backend == TorrBackend.EXTERNAL) SettingRow(tr(R.string.torr_download_open), onClick = activity::openTorrServer)
     }
+    val firstJobFocus = remember { FocusRequester() }
     val visibleJobs = torrDownloadQueueHeader(activity, initialFocus, jobsState, journalLoadingState, journalFailedState,
         hiddenFinishedState, folderAccessReturnFocusState, folderAccessBusyState, folderAccessRequestState, showFinishedState,
-        jobPageState, finishedFocusIdState, finishedTabFocus, needsSiteSession = ::needsSiteSession,
+        jobPageState, finishedFocusIdState, finishedTabFocus, firstJobFocus, needsSiteSession = ::needsSiteSession,
         needsFolderAccess = ::needsFolderAccess)
     val recoveryHold by TorrDownloadStore.recoveryHold.collectAsStateWithLifecycle()
-    val firstJobFocus = remember { FocusRequester() }
     visibleJobs.drop(jobPage * 20).take(20).forEachIndexed { index, job ->
         val recoveryWait = recoveryHold.reason.takeIf { job.id in recoveryHold.jobIds }
         TorrDownloadJobRowUi(activity, job, recoveryWait, scope, liveProgressState, httpRebindReturnIdState, folderAccessReturnFocusState,
@@ -426,7 +451,8 @@ private fun TorrentDownloads(activity: MainActivity, backend: TorrBackend, initi
             removeJobRecord = { removeJobRecord(it) }, hideFinished = ::hideFinished)
     }
     TorrDownloadJobPagerUi(jobPageState, visibleJobs.size, firstJobFocus)
-    if (visibleJobs.any { it.state == "done" }) Text(tr(R.string.torr_download_keep_file), color = Color.LightGray, fontSize = 13.sp)
+    if (visibleJobs.any { it.state == "done" && it.tree != LOCAL_DOWNLOAD_TREE })
+        Text(tr(R.string.torr_download_keep_file), color = Color.LightGray, fontSize = 13.sp)
     TorrDownloadCatalogUi(activity, backend, scope, entriesState, linkedHashesState, linkCheckFailedState, showMediaTorrents, failedState,
         busyState, pageState, preparingHashState, metadataRetryInFlightState, selectedState, filePageState, chosenFilesState,
         refresh = { refresh() })
@@ -452,7 +478,8 @@ private fun TorrDownloadOptionsUi(
     val folderLabel = remember(folder) {
         runCatching { android.provider.DocumentsContract.getTreeDocumentId(android.net.Uri.parse(folder)).substringAfterLast('/') }.getOrDefault("")
     }
-    SettingRow(tr(R.string.torr_download_choose_folder), folderLabel.ifBlank { tr(R.string.torr_download_folder_hint) }, onClick = activity::chooseTorrFolder)
+    SettingRow(tr(R.string.torr_download_choose_folder), if (folder == LOCAL_DOWNLOAD_TREE) tr(R.string.local_downloads_title)
+        else folderLabel.ifBlank { tr(R.string.torr_download_folder_hint) }, onClick = activity::chooseTorrFolder)
     SettingRow(tr(R.string.prefetch_setting), if (prefetchCount == 0) tr(R.string.disabled) else tr(R.string.prefetch_count, prefetchCount), onClick = {
         val choices = TorrPrefetch.counts
         val labels = choices.map { if (it == 0) activity.getString(R.string.disabled) else activity.getString(R.string.prefetch_count, it) }.toTypedArray()
@@ -616,6 +643,7 @@ private fun torrDownloadQueueHeader(
     jobPageState: MutableState<Int>,
     finishedFocusIdState: MutableState<String?>,
     finishedTabFocus: FocusRequester,
+    firstJobFocus: FocusRequester,
     needsSiteSession: (TorrDownloadJob) -> Boolean,
     needsFolderAccess: (TorrDownloadJob) -> Boolean,
 ): List<TorrDownloadJob> {
@@ -644,7 +672,11 @@ private fun torrDownloadQueueHeader(
     }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         SettingRow((if (!showFinished) "✓ " else "") + tr(R.string.torr_download_active_tab, activeJobs.size), modifier = Modifier.weight(1f), isSelected = !showFinished, onClick = { showFinished = false; jobPage = 0 })
-        SettingRow((if (showFinished) "✓ " else "") + tr(R.string.torr_download_finished_tab, finishedJobs.size), modifier = Modifier.weight(1f).focusRequester(finishedTabFocus), isSelected = showFinished, onClick = { showFinished = true; jobPage = 0 })
+        SettingRow((if (showFinished) "✓ " else "") + tr(R.string.torr_download_finished_tab, finishedJobs.size),
+            modifier = Modifier.weight(1f).focusRequester(finishedTabFocus).focusProperties {
+                // A spatial focus search would select the adjacent Delete or Hide action.
+                if (showFinished && jobPage * 20 in finishedJobs.indices) down = firstJobFocus
+            }, isSelected = showFinished, onClick = { showFinished = true; jobPage = 0 })
     }
     val visibleJobs = if (showFinished) finishedJobs else activeJobs
     LaunchedEffect(visibleJobs.size, showFinished, finishedFocusId) {
@@ -885,7 +917,9 @@ private fun TorrDownloadJobRowUi(
             )
         }
         val hideDescription = tr(R.string.torr_download_hide_finished)
-        if (job.state == "done") SettingRow("×", modifier = Modifier.width(72.dp).semantics { contentDescription = hideDescription }, trailing = "", onClick = { hideFinished(job) })
+        if (job.state == "done" && job.tree == LOCAL_DOWNLOAD_TREE) {
+            CompactIconButton(CompactIcon.Trash, tr(R.string.local_downloads_delete), onClick = { hideFinished(job) })
+        } else if (job.state == "done") SettingRow("×", modifier = Modifier.width(72.dp).semantics { contentDescription = hideDescription }, trailing = "", onClick = { hideFinished(job) })
     }
     if (restoreAccess || (job.state == "error" && TorrDownloadFolderAccess.canRestore(job.state, job.error))) Text(
         tr(when {
@@ -910,7 +944,7 @@ private fun TorrDownloadJobRowUi(
                 else activity.addDownloadedGame(job)
             })
     }
-    if (job.state == "paused" || job.state == "error") SettingRow(
+    if (job.tree != LOCAL_DOWNLOAD_TREE && (job.state == "paused" || job.state == "error")) SettingRow(
         tr(R.string.torr_download_remove), tr(R.string.torr_download_keep_partial), onClick = {
             android.app.AlertDialog.Builder(activity)
                 .setTitle(R.string.torr_download_remove_incomplete_title)

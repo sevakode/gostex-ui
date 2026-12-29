@@ -48,6 +48,8 @@ Opening online game-cover search can send titles to SteamGridDB with your key. G
 
 Checking a download link contacts its server before saving. Browser downloads can send session cookies to the same HTTPS origin. Resume after interruption is off by default under **Downloads**.
 
+On TVs without a folder picker, local preview rc.30 offers **GOSTEX storage** after confirmation. Files stay in the app’s private storage. When you open a completed video, the [document provider](https://developer.android.com/guide/topics/providers/create-document-provider) grants the selected player read access to that file. The player can keep its own history. **Stop using** changes the destination for future downloads. To remove a stored file, select the bin next to it in **Downloads → Completed** and confirm. Clearing GOSTEX data or uninstalling the launcher deletes all files in this storage. Files in external folders stay where they are.
+
 Magnets and torrent files go to the selected local TorrServer. Torrent transfers can expose your IP address to trackers and peers. Choose the external server (default) or bundled engine under **System → Services and app installers**.
 
 ## Browser and Grafana

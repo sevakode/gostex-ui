@@ -40,7 +40,7 @@ internal object TorrDownloadFolderAccess {
     }.getOrNull()
 
     fun needsAccess(tree: String, grants: Set<Identity>?): Boolean =
-        grants != null && identity(tree)?.let { it !in grants } == true
+        tree != LOCAL_DOWNLOAD_TREE && grants != null && identity(tree)?.let { it !in grants } == true
 
     fun canRestore(state: String, error: String): Boolean = when (state) {
         "done" -> true

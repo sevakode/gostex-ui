@@ -64,7 +64,8 @@ internal fun TorrDownloadHttpEntryUi(
     }
     if (showHttpDownload) {
         val savedFolder = TorrDownloadFolderAccess.identity(activity.torrDownloadFolder)
-        val folderLabel = savedFolder?.takeIf { folderGrants?.contains(it) == true }?.documentId?.let {
+        val folderLabel = if (activity.torrDownloadFolder == LOCAL_DOWNLOAD_TREE) tr(R.string.local_downloads_title)
+        else savedFolder?.takeIf { folderGrants?.contains(it) == true }?.documentId?.let {
             it.substringAfterLast('/').substringAfter(':').ifBlank { it }
         }
         HttpDownloadUi(activity, folderLabel, httpInitialAddress, onSubmit = {

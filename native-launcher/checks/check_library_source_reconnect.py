@@ -282,6 +282,7 @@ with tempfile.TemporaryDirectory(prefix="gostex-library-reconnect-") as director
         str(JAVA), "-cp", ":".join(map(str, COMPILER)), "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler",
         "-no-stdlib", "-no-reflect", "-classpath", runtime, "-d", str(folder / "classes"),
         str(product / "TorrDownloadFolderAccess.kt"), str(product / "ThreeDsInstalledLayout.kt"),
+        str(product / "LocalDownloadTree.kt"),
         str(product / "ImportWarnings.kt"), *map(str, folder.glob("*.kt")),
     ], check=True, timeout=60)
     subprocess.run([str(JAVA), "-cp", f"{folder / 'classes'}:{runtime}", "tv.orbit.shield.ChecksKt"], check=True, timeout=15)

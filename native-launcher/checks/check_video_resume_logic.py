@@ -5,8 +5,91 @@ import tempfile
 from kotlin_toolchain import JAVA, COMPILER, ROOT
 
 source = ROOT / 'native-launcher/app/src/main/java/tv/orbit/shield/VideoResumeLogic.kt'
+chooser = source.with_name('VideoPlayerChooser.kt').read_text()
+# Keep the callback and handoff guard under test, including their ordering around the URI grant.
+result = chooser[chooser.index('        val success = response.resultCode'):chooser.index('        onPlayerClosed.also')]
+result = result.replace('android.app.Activity.RESULT_OK', '1')
+assert 'else if (ended && completed != null)' in chooser
+launch = chooser[chooser.index('private fun launch('):chooser.index('result.launch(intent)')]
+guard = launch[launch.index('        req.intent.data?.let { source ->'):launch.index('        val position = if (req.fromStart)')]
+assert launch.index('req.copy(askResume = false)') < launch.index(guard) < launch.index('putString(pendingKey')
 checks = r'''package tv.orbit.shield
+
+private object Uri { fun parse(value: String) = value }
+private object TorrGrowingVideo {
+    fun playbackSourceComplete(activity: Boolean, uri: String) = activity
+    fun canLaunch(activity: Boolean, source: String) = activity
+}
+private class Data(val position: Long?, val duration: Long?, val end: Boolean) {
+    fun getBooleanExtra(key: String, default: Boolean) = if (key == "tv.gostex.extra.PLAYBACK_FINISHED") end else default
+    fun getLongExtra(key: String, default: Long) = (if (key == "extra_position") position else duration) ?: default
+    fun hasExtra(key: String) = (if (key == "extra_position") position else duration) != null
+}
+private class Prefs {
+    val values = mutableMapOf("video.position.id" to 45_000L, "video.duration.id" to 180_000L)
+    fun edit() = this
+    fun putLong(key: String, value: Long) = apply { values[key] = value }
+    fun remove(key: String) = apply { values.remove(key) }
+    fun apply() {}
+}
+private fun isGostexVlc(pkg: String) = pkg == "tv.gostex.vlc"
+private fun checkReturn() {
+    fun verify(pos: Long?, length: Long?, end: Boolean = false, elapsed: Long = 2_000L,
+               success: Boolean = true, matches: Boolean = true, complete: Boolean = true,
+               patched: Boolean = true, expectedPosition: Long? = 45_000L,
+               expectedDuration: Long = 180_000L, expectedEnd: Boolean = false) {
+        val prefs = Prefs()
+        val activity = complete
+        val playerPackage = if (patched) "tv.gostex.vlc" else "org.videolan.vlc"
+        val response = object { val resultCode = if (success) 1 else 0 }
+        val data: Data? = Data(pos, length, end)
+        val playedKey = if (matches) "id" else null
+        val uri: String? = "content://test/grant"
+        val launchedAtMs = 100L
+        val returnedAtMs = launchedAtMs + elapsed
+''' + result + r'''
+        check(ended == expectedEnd && prefs.values["video.position.id"] == expectedPosition &&
+            prefs.values["video.duration.id"] == expectedDuration) { "Return $pos/$length: $ended ${prefs.values}" }
+    }
+    verify(400, 400, end = true, elapsed = 540)
+    verify(400, 400, elapsed = 540)
+    verify(180_000, 180_000, end = true, elapsed = 1499)
+    verify(180_000, 180_000, patched = false, elapsed = 1499)
+    verify(120_000, 120_000, end = true, complete = false)
+    verify(60_000, 90_000, success = false)
+    verify(60_000, 90_000, matches = false)
+    verify(9_999, 60_000)
+    verify(60_001, 60_000)
+    verify(60_000, -1)
+    verify(10_000, null, expectedPosition = 10_000)
+    verify(60_000, 90_000, complete = false, expectedPosition = 60_000, expectedDuration = 90_000)
+    verify(179_999, 180_000, expectedPosition = 179_999) // Back is not a confirmed end.
+    verify(0, 0, end = true, elapsed = 1500, expectedPosition = null, expectedEnd = true)
+    verify(null, null, end = true, expectedPosition = null, expectedEnd = true)
+    verify(180_000, 180_000, end = true, expectedPosition = null, expectedEnd = true)
+}
+
+private fun checkLaunch(activity: Boolean, uri: String?): List<String> {
+    val events = mutableListOf<String>()
+    val req = object {
+        val intent = object { val data = uri }
+        fun onClosed() { events += "closed" }
+        fun onError() { events += "error" }
+    }
+    fun launch() {
+''' + guard + r'''
+        events += "launch"
+    }
+    launch()
+    return events
+}
+
 fun main() {
+    checkReturn()
+    check(checkLaunch(false, "expired") == listOf("closed", "error"))
+    check(checkLaunch(true, "active") == listOf("launch"))
+    check(checkLaunch(false, null) == listOf("launch"))
+    println("PASS: player return persistence and launch guard after resume prompt")
     val duration = 24 * 60_000L
     check(videoResumePosition(12 * 60_000L, duration) == 12 * 60_000L)
     check(videoResumePosition(23 * 60_000L + 2_000, duration) == 0L)

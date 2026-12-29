@@ -86,19 +86,20 @@ internal object TorrDownloadStore {
         return job
     }
 
-    @Synchronized fun beginDeletePrefetch(context: Context, expected: TorrDownloadJob): TorrDownloadJob? {
+    @Synchronized fun beginDeleteCompleted(context: Context, expected: TorrDownloadJob): TorrDownloadJob? {
         init(context)
         val id = expected.id
-        val job = mutable.value.firstOrNull { it == expected && it.state == "done" && it.prefetchMovieId.isNotBlank() } ?: return null
+        if (expected.state != "done" || (expected.prefetchMovieId.isBlank() && expected.tree != LOCAL_DOWNLOAD_TREE)) return null
+        val job = mutable.value.firstOrNull { it == expected } ?: return null
         if (id in activeJobs || id in discardingJobs) return null
         discardingJobs += id
         return job
     }
 
-    @Synchronized fun finishDeletePrefetch(context: Context, id: String) {
+    @Synchronized fun finishDeleteCompleted(context: Context, expected: TorrDownloadJob) {
         init(context)
-        require(id in discardingJobs && mutable.value.any { it.id == id && it.state == "done" && it.prefetchMovieId.isNotBlank() })
-        persist(mutable.value.filterNot { it.id == id })
+        require(expected.id in discardingJobs && expected.state == "done" && expected in mutable.value)
+        persist(mutable.value - expected)
     }
 
     @Synchronized fun finishDiscard(context: Context, id: String) {
@@ -293,6 +294,7 @@ internal object TorrDownloadStore {
         val old = mutable.value.firstOrNull { it.id == id } ?: throw IOException("Download not found")
         val updated = transform(old)
         if (updated == old) return old
+        require(id !in discardingJobs)
         require(updated.id == old.id && updated.hash == old.hash && updated.index == old.index && updated.total == old.total &&
             updated.tree == old.tree && updated.parentId == old.parentId && updated.grouped == old.grouped &&
             updated.finalName == old.finalName && updated.prefetchMovieId == old.prefetchMovieId && updated.backend == old.backend && updated.pinned == old.pinned)
@@ -325,6 +327,8 @@ internal object TorrDownloadStore {
     @Synchronized fun removeRecord(context: Context, id: String) {
         init(context)
         val current = mutable.value.firstOrNull { it.id == id } ?: return
+        // This record is the user's only route to delete the app-private file.
+        require(current.tree != LOCAL_DOWNLOAD_TREE)
         require(current.state != "running" && current.state != "queued" && current.state != "finalizing" && id !in activeJobs && id !in discardingJobs)
         // A completed media record is also the library's offline reference. History
         // visibility may hide it; only explicit saved-file deletion may remove it.

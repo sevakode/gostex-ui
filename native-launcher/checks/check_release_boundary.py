@@ -47,6 +47,12 @@ if len(callbacks) != 1 or callbacks[0].get(android + "exported") != "false":
 print("Release declares Termux visibility, command permission and a private Pi callback")
 
 providers = root.findall("./application/provider")
+local = [p for p in providers if p.get(android + "authorities") == "tv.orbit.shield.local-downloads"]
+if len(local) != 1 or local[0].get(android + "permission") != "android.permission.MANAGE_DOCUMENTS" or any(
+        local[0].get(android + key) for key in ("readPermission", "writePermission")) or \
+        local[0].get(android + "grantUriPermissions") != "true" or local[0].find("path-permission") is not None:
+    raise SystemExit("Local download documents must be protected by the system documents permission")
+print("Local downloads use the protected Android documents provider contract")
 if any("AgentStateProvider" in provider.get(android + "name", "") for provider in providers):
     raise SystemExit("Experimental agent provider is present in the release manifest")
 if any(classes.rglob("AgentStateProvider*.class")):

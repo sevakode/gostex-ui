@@ -43,7 +43,7 @@ private fun checkSetupFolder(context: Context, folder: String, signal: Cancellat
             return SetupFolder.Unavailable
         }
         val resolver = context.contentResolver
-        if (resolver.persistedUriPermissions.none { it.uri == tree && it.isReadPermission && it.isWritePermission }) {
+        if (folder != LOCAL_DOWNLOAD_TREE && resolver.persistedUriPermissions.none { it.uri == tree && it.isReadPermission && it.isWritePermission }) {
             return SetupFolder.AccessLost
         }
         val root = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
@@ -96,7 +96,7 @@ internal fun InitialSetupSettings(activity: MainActivity, rowFocus: (String) -> 
     }
     val folderSummary = when (val status = storage) {
         SetupFolder.Unset -> tr(R.string.torr_download_folder_hint)
-        SetupFolder.NoPicker -> tr(R.string.document_picker_unavailable)
+        SetupFolder.NoPicker -> tr(R.string.local_downloads_hint)
         SetupFolder.Checking -> tr(R.string.initial_setup_storage_checking)
         SetupFolder.AccessLost -> tr(R.string.initial_setup_storage_access_lost)
         SetupFolder.Unavailable -> tr(R.string.initial_setup_storage_unavailable)

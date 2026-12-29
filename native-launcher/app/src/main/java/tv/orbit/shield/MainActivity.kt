@@ -230,7 +230,8 @@ class MainActivity : ComponentActivity() {
                     check(stillAvailable())
                     val tree = Uri.parse(job.tree)
                     val document = Uri.parse(job.document)
-                    check(document.authority == tree.authority && contentResolver.persistedUriPermissions.any { it.uri == tree && it.isReadPermission })
+                    check(document.authority == tree.authority && (job.tree == LOCAL_DOWNLOAD_TREE ||
+                        contentResolver.persistedUriPermissions.any { it.uri == tree && it.isReadPermission }))
                     val parentId = job.parentId.ifBlank { DocumentsContract.getTreeDocumentId(tree) }
                     check(portableSafDirectChild(contentResolver, tree, parentId, DocumentsContract.getDocumentId(document)))
                     val valid = contentResolver.query(document, arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_SIZE), null, null, null)?.use { cursor ->
@@ -539,6 +540,26 @@ class MainActivity : ComponentActivity() {
             torrDownloadMessage = getString(R.string.torr_download_preparing)
             return false
         }
+        if (!hasDocumentPicker(Intent.ACTION_OPEN_DOCUMENT_TREE)) {
+            val bytes = when (request) {
+                is DownloadFolderRequest.Http -> request.admission.size
+                is DownloadFolderRequest.Torrent -> request.files.fold(0L) { total, file ->
+                    if (total >= 0 && file.size in 1..(Long.MAX_VALUE - total)) total + file.size else -1L
+                }
+                else -> null
+            }
+            chooseLocalDownloads(oneTime = request is DownloadFolderRequest.Http,
+                allowReset = request == DownloadFolderRequest.ChangeDefault, bytes = bytes,
+                current = { !torrPreparing && pendingDownloadFolderRequest == null }) { folder ->
+                if (request !is DownloadFolderRequest.Http) torrDownloadFolder = folder
+                when (request) {
+                    is DownloadFolderRequest.Http -> enqueueHttpDownload(LocalDownloadsProvider.treeUri, request)
+                    is DownloadFolderRequest.Torrent -> enqueueTorrDownload(LocalDownloadsProvider.treeUri, request)
+                    else -> Unit
+                }
+            }
+            return true
+        }
         pendingDownloadFolderRequest = request
         if (launchDocumentPicker(Intent.ACTION_OPEN_DOCUMENT_TREE) { torrFolderPicker.launch(torrFolderInitialUri()) }) return true
         pendingDownloadFolderRequest = null
@@ -551,6 +572,7 @@ class MainActivity : ComponentActivity() {
     }
     private fun torrFolderInitialUri(): Uri? {
         val previous = runCatching {
+            require(torrDownloadFolder != LOCAL_DOWNLOAD_TREE)
             val tree = Uri.parse(torrDownloadFolder)
             require(tree.scheme == "content")
             DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
@@ -580,7 +602,8 @@ class MainActivity : ComponentActivity() {
     }
     private fun grantedDownloadFolder(): Uri? = runCatching {
         val existing = Uri.parse(torrDownloadFolder)
-        existing.takeIf { it.scheme == "content" && contentResolver.persistedUriPermissions.any { grant -> grant.uri == it && grant.isReadPermission && grant.isWritePermission } }
+        existing.takeIf { torrDownloadFolder == LOCAL_DOWNLOAD_TREE || (it.scheme == "content" &&
+            contentResolver.persistedUriPermissions.any { grant -> grant.uri == it && grant.isReadPermission && grant.isWritePermission }) }
     }.getOrNull()
     internal fun chooseHttpDestination(admission: HttpDownloadAdmissionResult, name: String, chooseFolder: Boolean): Boolean {
         if (torrPreparing || pendingDownloadFolderRequest != null || PortableMaintenance.running) {

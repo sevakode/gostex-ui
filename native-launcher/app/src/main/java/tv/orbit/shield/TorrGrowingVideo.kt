@@ -38,6 +38,7 @@ internal object TorrGrowingVideo {
     internal data class Metadata(val name: String, val total: Long)
 
     private class Transfer(job: TorrDownloadJob, val descriptor: ParcelFileDescriptor) {
+        val fd: FileDescriptor = descriptor.fileDescriptor
         val id = job.id
         val document = job.document
         val metadata = Metadata(job.finalName, job.total)
@@ -46,7 +47,7 @@ internal object TorrGrowingVideo {
         var prefix = 0L
         var tailStart = job.total
         var finished = false
-        var failed = false
+        @Volatile var failed = false
         var deferred = false
         var grants = 0
 
@@ -63,9 +64,10 @@ internal object TorrGrowingVideo {
     }
 
     private class Session(val transfer: Transfer) {
-        var closed = false
+        @Volatile var closed = false
         var openReaders = 0
-        var terminalReadError = false
+        @Volatile var terminalReadError = false
+        @Volatile var expiresAt = Long.MAX_VALUE
         var expiration: Runnable? = null
     }
 
@@ -78,7 +80,7 @@ internal object TorrGrowingVideo {
             if (!OsConstants.S_ISREG(stat.st_mode)) return false
             val reused = existing?.lock?.withLock {
                 if (existing.finished) return@withLock null
-                val bound = Os.fstat(existing.descriptor.fileDescriptor)
+                val bound = Os.fstat(existing.fd)
                 val matches = existing.document == job.document && existing.metadata == Metadata(job.finalName, job.total) &&
                     stat.st_dev == bound.st_dev && stat.st_ino == bound.st_ino
                 if (matches) existing.deferred = false else finishLocked(existing, success = false)
@@ -175,6 +177,17 @@ internal object TorrGrowingVideo {
         expire(context, uri, session)
     }
 
+    /** A chooser or resume prompt can outlive the grant. Never wait behind pread on the UI
+     * thread. The player still has to acquire its reader under the transfer lock in openProxy. */
+    fun canLaunch(context: Context, uri: Uri): Boolean {
+        if (uri.scheme != "content" || uri.authority != context.packageName + AUTHORITY_SUFFIX) return true
+        val session = sessions[uri] ?: return false
+        // An issued grant survives a retry and a successful rename, even when ready() is false.
+        return !session.closed && !session.terminalReadError && !session.transfer.failed &&
+            SystemClock.uptimeMillis() < session.expiresAt && readers.availablePermits() > 0 &&
+            session.transfer.fd.valid()
+    }
+
     /** Before closing the grant, verify the exact file served to this player. */
     fun playbackSourceComplete(context: Context, uri: Uri): Boolean {
         if (uri.scheme != "content" || uri.authority != context.packageName + AUTHORITY_SUFFIX) return true
@@ -229,7 +242,7 @@ internal object TorrGrowingVideo {
                     var copied = 0
                     while (copied < count) {
                         val amount = try {
-                            Os.pread(transfer.descriptor.fileDescriptor, data, copied, count - copied, offset + copied)
+                            Os.pread(transfer.fd, data, copied, count - copied, offset + copied)
                         } catch (_: InterruptedIOException) {
                             throw ErrnoException("pread", OsConstants.EINTR)
                         } catch (error: ErrnoException) {
@@ -276,20 +289,22 @@ internal object TorrGrowingVideo {
             override fun run() = expire(context, uri, session, this)
         }
         session.expiration = task
-        expiryHandler.postDelayed(task, IDLE_GRANT_MS)
+        session.expiresAt = SystemClock.uptimeMillis() + IDLE_GRANT_MS
+        expiryHandler.postAtTime(task, session.expiresAt)
     }
 
     private fun cancelExpiry(session: Session) {
         session.expiration?.let(expiryHandler::removeCallbacks)
         session.expiration = null
+        session.expiresAt = Long.MAX_VALUE
     }
 
     private fun expire(context: Context, uri: Uri, session: Session, expiration: Runnable? = null) {
         val transfer = session.transfer
         transfer.lock.withLock {
             if (session.closed || (expiration != null && session.expiration !== expiration)) return
-            cancelExpiry(session)
             session.closed = true
+            cancelExpiry(session)
             sessions.remove(uri, session)
             transfer.grants--
             if (transfer.deferred && transfer.grants == 0) finishLocked(transfer, success = false)

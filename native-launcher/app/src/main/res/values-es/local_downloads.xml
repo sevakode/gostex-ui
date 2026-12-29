@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="local_downloads_title">Almacenamiento de GOSTEX</string>
+    <string name="local_downloads_hint">Este televisor no tiene selector de carpetas. Puedes usar el almacenamiento de GOSTEX.</string>
+    <string name="local_downloads_note">¿Guardar las nuevas descargas en GOSTEX en este dispositivo? Si borras los datos de la app o desinstalas GOSTEX, perderás estos archivos. Las descargas anteriores se quedan en sus carpetas.</string>
+    <string name="local_downloads_once_note">¿Guardar solo este archivo en GOSTEX en este dispositivo? Si borras los datos de la app o desinstalas GOSTEX, perderás el archivo. La carpeta predeterminada seguirá igual.</string>
+    <string name="local_downloads_size">Tamaño de la descarga · %1$s</string>
+    <string name="local_downloads_confirm">Usar almacenamiento</string>
+    <string name="local_downloads_reset">Dejar de usar</string>
+    <string name="local_downloads_reset_note">¿Dejar de usar el almacenamiento de GOSTEX para nuevas descargas? Los archivos y las transferencias actuales se quedan aquí. Puedes volver a elegir una carpeta cuando quieras.</string>
+    <string name="local_downloads_delete">Eliminar archivo</string>
+    <string name="local_downloads_delete_note">¿Eliminar «%1$s» de forma permanente del almacenamiento de GOSTEX? Las fichas de la biblioteca que lo usen perderán el acceso.</string>
+    <string name="local_downloads_deleted">Archivo eliminado.</string>
+    <string name="local_downloads_failed">No se pudo eliminar el archivo. Vuelve a intentarlo.</string>
+</resources>

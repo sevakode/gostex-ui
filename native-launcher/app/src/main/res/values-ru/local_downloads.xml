@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="local_downloads_title">Хранилище GOSTEX</string>
+    <string name="local_downloads_hint">На этом ТВ нет выбора папок. Можно использовать хранилище GOSTEX.</string>
+    <string name="local_downloads_note">Сохранять новые загрузки на этом устройстве в GOSTEX? Если очистить данные приложения или удалить GOSTEX, эти файлы исчезнут. Прежние загрузки останутся в своих папках.</string>
+    <string name="local_downloads_once_note">Сохранить только этот файл в GOSTEX на этом устройстве? При очистке данных приложения или удалении GOSTEX файл исчезнет. Папка по умолчанию останется прежней.</string>
+    <string name="local_downloads_size">Размер загрузки · %1$s</string>
+    <string name="local_downloads_confirm">Использовать</string>
+    <string name="local_downloads_reset">Отключить</string>
+    <string name="local_downloads_reset_note">Отключить хранилище GOSTEX для новых загрузок? Сохранённые файлы и текущие загрузки останутся здесь. Папку можно выбрать заново.</string>
+    <string name="local_downloads_delete">Удалить файл</string>
+    <string name="local_downloads_delete_note">Удалить «%1$s» из хранилища GOSTEX без возможности восстановления? Карточки библиотеки потеряют доступ к файлу.</string>
+    <string name="local_downloads_deleted">Файл удалён.</string>
+    <string name="local_downloads_failed">Не удалось удалить файл. Повторите попытку.</string>
+</resources>

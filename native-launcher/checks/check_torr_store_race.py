@@ -26,14 +26,14 @@ fun main(args: Array<String>) {
  TorrDownloadStore.add(ctx,longTag);check(TorrDownloadStore.jobs.value.single { it.id==longTag.id }.etag?.length==312)
  TorrDownloadStore.removeRecord(ctx,longTag.id)
  check(runCatching { TorrDownloadStore.add(ctx,job(a).copy(etag="x".repeat(8193))) }.isFailure)
- check(TorrDownloadStore.beginDeletePrefetch(ctx,finished)==null)
+ check(TorrDownloadStore.beginDeleteCompleted(ctx,finished)==null)
  val offline=job(a,"done").copy(prefetchMovieId="movie:one")
  TorrDownloadStore.add(ctx,offline)
- check(TorrDownloadStore.beginDeletePrefetch(ctx,offline.copy(document="content://document/stale"))==null)
- check(TorrDownloadStore.beginDeletePrefetch(ctx,offline)!=null)
- check(TorrDownloadStore.beginDeletePrefetch(ctx,offline)==null)
+ check(TorrDownloadStore.beginDeleteCompleted(ctx,offline.copy(document="content://document/stale"))==null)
+ check(TorrDownloadStore.beginDeleteCompleted(ctx,offline)!=null)
+ check(TorrDownloadStore.beginDeleteCompleted(ctx,offline)==null)
  check(runCatching { TorrDownloadStore.removeRecord(ctx,offline.id) }.isFailure)
- TorrDownloadStore.finishDeletePrefetch(ctx,offline.id);TorrDownloadStore.endDiscard(offline.id)
+ TorrDownloadStore.finishDeleteCompleted(ctx,offline);TorrDownloadStore.endDiscard(offline.id)
  check(TorrDownloadStore.jobs.value.none { it.id==offline.id })
  check(!TorrDownloadStore.beginTorrentRemoval(ctx,b.uppercase()))
  check(TorrDownloadStore.beginTorrentRemoval(ctx,a.uppercase()))
@@ -103,7 +103,7 @@ with tempfile.TemporaryDirectory(prefix='gostex-store-race-') as td:
     for name,body in [('Context.kt',context),('Uri.kt',uri),('Source.kt',source),('Journal.kt',journal),('Checks.kt',checks)]: (folder/name).write_text(body)
     cp=':'.join(map(str,[compiler[1],compiler[4],jsonjar]))
     base=ROOT/'native-launcher/app/src/main/java/tv/orbit/shield'
-    sources=[base/name for name in ('TorrDownloadStore.kt','TorrDownloadResumeOptions.kt','TorrDownloadRetryOptions.kt','TorrDownloadJournal.kt','TorrDownloadJournalCodec.kt','HttpDownloadAdmission.kt')]
+    sources=[base/name for name in ('LocalDownloadTree.kt', 'TorrDownloadStore.kt','TorrDownloadResumeOptions.kt','TorrDownloadRetryOptions.kt','TorrDownloadJournal.kt','TorrDownloadJournalCodec.kt','HttpDownloadAdmission.kt')]
     result=subprocess.run([str(JAVA),'-cp',':'.join(map(str,compiler)),'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler',
         '-no-stdlib','-no-reflect','-classpath',cp,'-d',str(folder/'classes'),*map(str,sources),*[str(folder/n) for n in ('Context.kt','Uri.kt','Source.kt','Journal.kt','Checks.kt')]],capture_output=True,text=True)
     if result.returncode: raise SystemExit(result.stderr)

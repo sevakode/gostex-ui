@@ -140,6 +140,13 @@ class MovieLibraryActivity : ComponentActivity() {
 
     private fun chooseBundledFolder(movieId: String, torrent: MovieTorrentRef, fileId: Int, choosePlayer: Boolean) {
         if (pendingBundledFolder != null || PortableMaintenance.running || selected?.id != movieId) return
+        if (!canOpenFolderPicker(report = false)) {
+            val generation = requestGeneration
+            chooseLocalDownloads(current = { generation == requestGeneration && !busy && selected?.id == movieId }) {
+                prepareTorrent(Uri.parse(torrent.uri), null, choosePlayer, null, exactFileId = fileId)
+            }
+            return
+        }
         AlertDialog.Builder(this)
             .setMessage(R.string.movies_bundled_folder)
             .setPositiveButton(R.string.torr_download_choose_folder) { _, _ ->
@@ -226,12 +233,13 @@ class MovieLibraryActivity : ComponentActivity() {
         }
     }
 
-    private fun canOpenFolderPicker(): Boolean {
+    private fun canOpenFolderPicker(report: Boolean = true): Boolean {
         val resolved = runCatching { packageManager.resolveActivity(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE),
             android.content.pm.PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo }.getOrNull()
         if (resolved != null && resolved.enabled && resolved.applicationInfo.enabled &&
-            resolved.packageName != "com.android.tv.frameworkpackagestubs") return true
-        error = getString(R.string.document_picker_unavailable)
+            resolved.packageName != "com.android.tv.frameworkpackagestubs" &&
+            resolved.packageName != "com.google.android.tv.frameworkpackagestubs") return true
+        if (report) error = getString(R.string.document_picker_unavailable)
         return false
     }
 
@@ -259,7 +267,7 @@ class MovieLibraryActivity : ComponentActivity() {
         navigation.page == "detail" && selected?.id == job.prefetchMovieId && job.state == "done" &&
         TorrDownloadStore.jobs.value.any { it == job }
 
-    private fun hasEpisodeDeleteAccess(job: TorrDownloadJob): Boolean = checkUriPermission(
+    private fun hasEpisodeDeleteAccess(job: TorrDownloadJob): Boolean = job.tree == LOCAL_DOWNLOAD_TREE || checkUriPermission(
         Uri.parse(job.document), android.os.Process.myPid(), android.os.Process.myUid(),
         Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
     ) == android.content.pm.PackageManager.PERMISSION_GRANTED
@@ -957,7 +965,16 @@ class MovieLibraryActivity : ComponentActivity() {
         if (busy || PortableMaintenance.running) return
         val movieId = selected?.id ?: return
         if (!MovieLibraryStore.validSource(source.uri) || !isTorrentSource(source)) { toast(R.string.movies_source_failed); return }
-        if (!TorrPrefetch.destinationAvailable(this)) { toast(R.string.offline_save_folder); return }
+        if (!TorrPrefetch.destinationAvailable(this)) {
+            if (canOpenFolderPicker(report = false)) toast(R.string.offline_save_folder)
+            else {
+                val generation = requestGeneration
+                chooseLocalDownloads(current = { generation == requestGeneration && !busy && selected?.id == movieId }) {
+                    saveTorrentOffline(source)
+                }
+            }
+            return
+        }
         val uri = Uri.parse(source.uri)
         val address = MovieTorrentRef.parse(source.uri)
         val backend = torrentBackend(address)

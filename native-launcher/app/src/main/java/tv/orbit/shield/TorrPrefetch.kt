@@ -28,7 +28,7 @@ internal object TorrPrefetch {
     }
 
     private fun writable(context: Context, tree: Uri): Boolean =
-        tree.scheme == "content" && context.contentResolver.persistedUriPermissions.any { permission ->
+        tree.toString() == LOCAL_DOWNLOAD_TREE || tree.scheme == "content" && context.contentResolver.persistedUriPermissions.any { permission ->
             permission.uri == tree && permission.isReadPermission && permission.isWritePermission
         }
 
@@ -196,7 +196,7 @@ internal object TorrPrefetch {
                 if (existing.backend == backend) return existing
                 val document = Uri.parse(existing.document)
                 return existing.takeIf {
-                    context.contentResolver.persistedUriPermissions.any { grant ->
+                    existing.tree == LOCAL_DOWNLOAD_TREE || context.contentResolver.persistedUriPermissions.any { grant ->
                         grant.isReadPermission && (grant.uri == tree || grant.uri == document)
                     }
                 }
@@ -237,7 +237,7 @@ internal object TorrPrefetch {
         val folder = context.getSharedPreferences("orbit", 0).getString("downloads.folder", "").orEmpty()
         if (folder != current.tree) return
         val tree = Uri.parse(folder)
-        if (tree.scheme != "content" || context.contentResolver.persistedUriPermissions.none { it.uri == tree && it.isReadPermission && it.isWritePermission }) return
+        if (!writable(context, tree)) return
         val entry = withDownloadTorrServer(context, current.backend) { port, authorize ->
             TorrServerCatalog.loadFiles(current.hash, port, authorize = authorize)
         }
@@ -256,7 +256,7 @@ internal object TorrPrefetch {
         val folder = context.getSharedPreferences("orbit", 0).getString("downloads.folder", "").orEmpty()
         if (folder != removed.tree) return
         val tree = Uri.parse(folder)
-        if (tree.scheme != "content" || context.contentResolver.persistedUriPermissions.none { it.uri == tree && it.isReadPermission && it.isWritePermission }) return
+        if (!writable(context, tree)) return
         val jobs = withContext(Dispatchers.IO) {
             val related = TorrDownloadStore.jobs.value.filter {
                 it.prefetchMovieId == removed.prefetchMovieId && it.backend == removed.backend && it.hash.equals(removed.hash, true)

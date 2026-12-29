@@ -25,7 +25,7 @@ The chosen provider receives your question and up to six previous messages. **TV
 
 A read can share the player name and state, or up to 12 entries per request (app names with Android games marked, game titles and platforms, video titles, or download names, sizes and progress). TV controls require confirmation. Changing modes, closing the panel or choosing **Clear chat on TV** clears only local history.
 
-Starting with local rc.23, **Command access in Termux → Set up with remote** lets you [send a setup script to Termux](../README.md#optional-assistant). Review the text and the name (`gx` plus six digits). Cancel if the name differs or already exists. Only run the file you just saved. It contains no secrets and stays in `~/downloads` until you delete it. The alternative copies the command to the Android clipboard.
+Starting with local rc.25, [Set up with remote](../README.md#optional-assistant) sends only the displayed command as text and a suggested filename directly to Termux. GOSTEX grants no file URI access. Termux 0.118.3 adds `.txt` to `gx` plus six digits. Local rc.23 and rc.24 used no extension. Cancel if the full name differs from the wizard or already exists. Only run the file you just saved. It contains no secrets and stays in `~/downloads` until you delete it. The alternative copies the command to the Android clipboard.
 
 Both methods require you to run the command yourself. It enables external commands for every app with Android’s Termux command permission and reloads the settings. Deleting the file leaves the setting in effect.
 

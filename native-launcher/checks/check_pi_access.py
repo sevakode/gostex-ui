@@ -1,6 +1,7 @@
 """Exercise the unmodified setup probe against an in-memory Termux callback."""
 import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -14,9 +15,6 @@ attr = "{http://schemas.android.com/apk/res/android}"
 receiver, = [el for el in ET.parse(main / "AndroidManifest.xml").iter("receiver")
              if el.get(attr + "name") == ".GostexPiAccessReceiver"]
 assert receiver.get(attr + "exported") == "false" and not list(receiver)
-shared, = [el for el in ET.parse(main / "res/xml/torrserve_install_paths.xml").getroot()
-           if el.get("name") == "pi-access"]
-assert shared.tag == "cache-path" and shared.get("path") == "pi-access/"
 
 platform = {
     "Build": """
@@ -38,17 +36,15 @@ open class Context(val start: (Intent) -> Unit) {
         return intent.component
     }
 }
-data class ClipData(val label: String, val uri: String) {
-    companion object { fun newRawUri(label: String, uri: String) = ClipData(label, uri) }
-}
+class ActivityNotFoundException : RuntimeException()
 class Intent(var action: String? = null) {
     companion object {
         const val ACTION_SEND = "android.intent.action.SEND"
-        const val EXTRA_STREAM = "android.intent.extra.STREAM"
-        const val FLAG_GRANT_READ_URI_PERMISSION = 1
+        const val EXTRA_TEXT = "android.intent.extra.TEXT"
+        const val EXTRA_SUBJECT = "android.intent.extra.SUBJECT"
     }
     var type: String? = null
-    var clipData: ClipData? = null
+    var clipData: Any? = null
     var flags = 0
     fun addFlags(value: Int) = apply { flags = flags or value }
     var component: ComponentName? = null
@@ -65,18 +61,6 @@ package androidx.lifecycle
 class Lifecycle {
     enum class State { RESUMED, STARTED }
     var currentState = State.RESUMED
-}
-""",
-    "Sharing": """
-package androidx.core.content
-import tv.orbit.shield.MainActivity
-import java.io.File
-object FileProvider {
-    fun getUriForFile(activity: MainActivity, authority: String, file: File, name: String): String {
-        check(authority == "tv.orbit.shield.torrserve-installer")
-        check(file == File(activity.cacheDir, "pi-access/access.txt"))
-        return "content://$authority/pi-access/access.txt?displayName=$name"
-    }
 }
 """,
     "PendingIntent": """
@@ -165,10 +149,12 @@ import tv.orbit.shield.TERMUX_ACCESS_LINE
 fun main() {
     check(PiAccessFile::class.java.constructors.single().parameterCount == 0)
     val file = PiAccessFile()
+    val subject = file.subject
     val name = file.name
     val command = file.command
-    check(Regex("gx[0-9]{6}").matches(name) && command == "sh $name")
-    repeat(8) { check(file.name == name && file.command == command) }
+    check(Regex("gx[0-9]{6}").matches(subject))
+    check(name == "$subject.txt" && command == "sh $name")
+    repeat(8) { check(file.subject == subject && file.name == name && file.command == command) }
     println(command)
     print(TERMUX_ACCESS_LINE)
 }
@@ -213,11 +199,12 @@ fun main() {
     mock.write_text('#!/bin/sh\necho reload >> "$HOME/count"\n')
     mock.chmod(0o700)
     env = {"HOME": str(home), "PATH": str(mock.parent) + os.pathsep + os.defpath}
-    argv = command.split(" ")
+    argv = shlex.split(command)
+    assert len(argv) == 2 and argv[0] == "sh" and command == "sh " + shlex.quote(argv[1])
     script = home / argv[1]
     script.write_bytes(line.encode("ascii"))  # No shebang, extra newline or executable bit.
     for attempt in (1, 2):
         subprocess.run(argv, cwd=home, env=env, check=True, timeout=5)
         assert config.read_bytes() == original + b"\nallow-external-apps=true\n"
         assert (home / "count").read_text().splitlines() == ["reload"] * attempt
-    print("PASS: stable sh gxNNNNNN command, exact clipboard bytes, properties preserved on repeat")
+    print("PASS: stable sh gxNNNNNN.txt command, exact shared text, properties preserved on repeat")

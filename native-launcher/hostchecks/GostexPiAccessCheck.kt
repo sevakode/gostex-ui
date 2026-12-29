@@ -16,50 +16,49 @@ object GostexPiTransport {
     fun permitted(context: Context) = allowed
 }
 
-class MainActivity(val cacheDir: File) : Context({ error("A file handoff cannot run a service") }) {
-    val packageName = "tv.orbit.shield"
+class MainActivity : Context({ error("A text handoff cannot run a service") }) {
     val lifecycle = Lifecycle()
     var isFinishing = false
-    val isDestroyed = false
+    var isDestroyed = false
     val sent = mutableListOf<Intent>()
-    var canOpen = true
+    var failure: RuntimeException? = null
     fun startActivity(intent: Intent) {
-        if (!canOpen) throw SecurityException()
+        failure?.let { throw it }
         sent.add(intent)
     }
 }
 
-private suspend fun checkFileHandoff() {
-    val cache = kotlin.io.path.createTempDirectory("pi-share").toFile()
-    try {
-        val activity = MainActivity(cache)
-        val file = PiAccessFile()
-        GostexPiTransport.allowed = false
-        check(!activity.sharePiAccess(file))
-        GostexPiTransport.allowed = true
-        activity.lifecycle.currentState = Lifecycle.State.STARTED
-        check(!activity.sharePiAccess(file))
-        activity.lifecycle.currentState = Lifecycle.State.RESUMED
-        activity.canOpen = false
+private suspend fun checkTextHandoff() {
+    val activity = MainActivity()
+    val file = PiAccessFile()
+    GostexPiTransport.allowed = false
+    check(!activity.sharePiAccess(file))
+    GostexPiTransport.allowed = true
+    activity.lifecycle.currentState = Lifecycle.State.STARTED
+    check(!activity.sharePiAccess(file))
+    activity.lifecycle.currentState = Lifecycle.State.RESUMED
+    activity.isFinishing = true
+    check(!activity.sharePiAccess(file))
+    activity.isFinishing = false
+    activity.isDestroyed = true
+    check(!activity.sharePiAccess(file))
+    activity.isDestroyed = false
+    for (error in listOf(SecurityException(), android.content.ActivityNotFoundException())) {
+        activity.failure = error
         check(!activity.sharePiAccess(file) && activity.sent.isEmpty())
-        activity.canOpen = true
-        check(activity.sharePiAccess(file))
-        val intent = activity.sent.single()
-        check(intent.action == Intent.ACTION_SEND && intent.type == "text/plain")
-        check(intent.component == ComponentName("com.termux", "com.termux.filepicker.TermuxFileReceiverActivity"))
-        check(intent.flags == Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        val clip = checkNotNull(intent.clipData)
-        check(clip.label == file.name && clip.uri.endsWith("displayName=" + file.name))
-        check(intent.extras == mapOf(Intent.EXTRA_STREAM to clip.uri))
-        check(cache.walkTopDown().filter { it.isFile }.single().readText() == TERMUX_ACCESS_LINE)
-        println("PASS: private Termux file handoff, exact preview, read-only grant, denial and background")
-    } finally {
-        cache.deleteRecursively()
     }
+    activity.failure = null
+    check(activity.sharePiAccess(file))
+    val intent = activity.sent.single()
+    check(intent.action == Intent.ACTION_SEND && intent.type == "text/plain")
+    check(intent.component == ComponentName("com.termux", "com.termux.filepicker.TermuxFileReceiverActivity"))
+    check(intent.flags == 0 && intent.clipData == null)
+    check(intent.extras == mapOf(Intent.EXTRA_TEXT to TERMUX_ACCESS_LINE, Intent.EXTRA_SUBJECT to file.subject))
+    println("PASS: Termux text and subject only, no URI grants or clip data, denial and lifecycle")
 }
 
 fun main() = runBlocking {
-    checkFileHandoff()
+    checkTextHandoff()
     val requests = mutableListOf<PendingIntent>()
     val app = Context { request ->
         check(request.component == ComponentName("com.termux", "com.termux.app.RunCommandService"))

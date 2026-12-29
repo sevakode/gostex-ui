@@ -21,6 +21,8 @@ internal const val TERMUX_ACCESS_LINE = "(cd ~/.termux && (tail -n1 termux.prope
 
 /** Each handoff gets a new short filename in Termux's downloads directory. */
 internal class PiAccessFile {
-    val name = "gx" + kotlin.random.Random.nextInt(100000, 1000000)
+    val subject = "gx" + kotlin.random.Random.nextInt(100000, 1000000)
+    // The Termux 0.118.3 text receiver appends this extension to EXTRA_SUBJECT.
+    val name = "$subject.txt"
     val command = "sh $name"
 }

@@ -55,18 +55,20 @@ Choose **Open Termux**. Wait for a shell prompt, return to GOSTEX and choose **C
 
 The setup command enables external commands for **all apps with that permission** and reloads Termux settings. The permission covers all of GOSTEX, including Remote auto-start if enabled.
 
-**With a TV remote** (starting with local rc.23, Termux 0.118.3). Focus and keyboard behavior may vary on physical TVs.
+**With a TV remote** (local rc.25 and later, Termux 0.118.3). Focus and keyboard behavior may vary on physical TVs.
 
-1. Choose **Set up with remote**. Review the script and note its exact name, `gx` followed by six digits.
-2. Choose **Send file to Termux**. Keep the proposed name. If it differs or already exists, cancel. Never overwrite or run another file.
-3. In Termux, press **Back** to hide Gboard if visible, then **↓ → →**. Check that **Open directory** has focus and press **OK** to save. Sending the file does not run it.
-4. Back in GOSTEX, choose **Open Termux**. At a new, empty prompt in `~/downloads`, use the on-screen keyboard to type `sh gxNNNNNN`, replacing the six Ns with the digits you noted. Check the name, hide Gboard with **Back** and press **OK** once to run it. The script contains no secrets and remains in `~/downloads`.
+1. Choose **Set up with remote**. Review the command and note the filename shown in the wizard.
+2. Choose **Send file to Termux**. GOSTEX sends only the displayed command as text and a suggested name (`gx` plus six digits). Termux adds `.txt`. Compare the full name with the wizard. If it differs or already exists, cancel. Never overwrite or run another file.
+3. In Termux, press **Back** to hide Gboard if visible, then **↓ → →**. Check that **Open directory** has focus and press **OK** to save. Saving the file does not run it.
+4. Back in GOSTEX, choose **Open Termux**. At a new, empty prompt in `~/downloads`, use the on-screen keyboard to type `sh gxNNNNNN.txt` with your six digits, including the space and `.txt`. Check the name, hide Gboard with **Back** and press **OK** once to run it. The script contains no secrets and remains in `~/downloads`.
+
+Local rc.23 and rc.24 used `sh gxNNNNNN` without `.txt`. Always use the exact filename shown in both the wizard and Termux.
 
 **With a pointer** (also available on earlier builds). Review the command and choose **Copy command and open Termux**. At an empty prompt, hold the mouse button over terminal text and choose **Paste**. Check the line and press **Enter**, or hide Gboard with **Back** and press **OK** once.
 
 After either method, wait for the prompt to return. In GOSTEX choose **Check access**. It runs only the local `true` command.
 
-Choose **Check installation**. The launcher checks command access, the Node.js version, the npm executable, the Pi CLI file and the pinned SDKs. Follow the highlighted step. After each installation, wait for Termux to finish before checking again. If a check fails, look for an unfinished step in Termux before reinstalling. A successful check takes you to sign-in. You can also add an API key or choose a model for an existing account.
+Choose **Check installation**. The launcher checks command access, the Node.js version, the npm executable, the Pi CLI file and the pinned SDKs. Follow the highlighted step. After each installation, wait for Termux to finish before checking again. After an interruption, first choose **Open Termux** in the wizard. Check whether a prompt is waiting for **OK** before retrying the installation. A successful check takes you to sign-in. You can also add an API key or choose a model for an existing account.
 
 Pi checks the selected model locally. With a direct OpenAI connection, saving a key, changing the model with a saved key or checking the connection sends OpenAI the API key and model ID, even before the first question. This check excludes chat messages.
 

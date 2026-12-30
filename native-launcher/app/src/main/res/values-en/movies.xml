@@ -107,6 +107,8 @@
     <string name="movies_buffer_starting">Connecting to peers…</string>
     <string name="movies_growing_title">Watch while downloading</string>
     <string name="movies_growing_waiting">Waiting for enough data in the saved file.</string>
+    <string name="movies_growing_saved">You can watch the saved part now. The download needs to continue before you can watch the rest.</string>
+    <string name="movies_growing_play_saved">Play saved part</string>
     <string name="movies_growing_ready">The saved file is ready to play.</string>
     <string name="movies_growing_queued">Waiting for this episode in the download queue.</string>
     <string name="movies_growing_paused">This download has stopped. Resume it to watch from the saved file.</string>

@@ -873,7 +873,8 @@ class MovieLibraryActivity : ComponentActivity() {
         val uri = Uri.parse(source.uri)
         if (isTorrentSource(source)) {
             prepareTorrent(uri, episode, choosePlayer, source.filenameHint,
-                quickLaunch = quickLaunch && source.fileIndex == null && source.filenameHint.isNullOrBlank())
+                quickLaunch = quickLaunch && source.fileIndex == null && source.filenameHint.isNullOrBlank(),
+                offerPartials = episode == null && source.fileIndex == null && source.filenameHint.isNullOrBlank())
             return
         }
         val intent = if (uri.scheme.equals("acestream", true)) Intent(Intent.ACTION_VIEW, uri)
@@ -1075,6 +1076,7 @@ class MovieLibraryActivity : ComponentActivity() {
 
     private suspend fun savedEpisodeOrder(
         movieId: String, address: MovieTorrentRef, backend: TorrBackend, fileId: Int?, jobId: String?,
+        partialsOnly: Boolean,
     ): EpisodeOrder? {
         if (!TorrDownloadStartup.prepare(applicationContext)) return null
         val saved = withContext(Dispatchers.IO) {
@@ -1082,6 +1084,15 @@ class MovieLibraryActivity : ComponentActivity() {
         }
         if (saved.isEmpty()) return null
         val clicked = jobId?.let { id -> saved.singleOrNull { it.id == id && it.index == fileId } ?: return null }
+        fun localOrder(): EpisodeOrder {
+            val rows = if (clicked != null && saved.count { it.index == fileId } != 1) listOf(clicked) else saved
+            return EpisodeOrder(TorrCatalogEntry(address.hash, "", rows.map {
+                TorrCatalogFile(it.index, it.finalName, it.total)
+            }), rows)
+        }
+        // A stopped transfer can have a playable prefix even when /torrents never answers.
+        if (saved.any { it.state != "done" } && clicked?.state != "done") return localOrder()
+        if (partialsOnly) return null
         // A saved row needs only the cached order. Opening /stream here can wait for peers.
         val cached = try {
             withDownloadTorrServer(this, backend) { port, authorize ->
@@ -1096,10 +1107,7 @@ class MovieLibraryActivity : ComponentActivity() {
             val required = if (clicked == null) saved else listOf(clicked)
             if (required.all { sizes[it.index] == it.total }) return EpisodeOrder(cached)
         }
-        val rows = if (clicked != null && saved.count { it.index == fileId } != 1) listOf(clicked) else saved
-        return EpisodeOrder(TorrCatalogEntry(address.hash, "", rows.map {
-            TorrCatalogFile(it.index, it.finalName, it.total)
-        }), rows)
+        return localOrder()
     }
 
     private fun cancelPendingTorrentPlayback() {
@@ -1116,7 +1124,7 @@ class MovieLibraryActivity : ComponentActivity() {
         uri: Uri, episode: MovieEpisode?, choosePlayer: Boolean, filenameHint: String?,
         afterFileId: Int? = null, preferredPackage: String? = null, step: Int = 1,
         exactFileId: Int? = null, exactJobId: String? = null, previousOrder: EpisodeOrder? = null,
-        quickLaunch: Boolean = false,
+        quickLaunch: Boolean = false, offerPartials: Boolean = false,
     ) {
         if (busy) return
         val address = MovieTorrentRef.parse(uri.toString())
@@ -1131,8 +1139,9 @@ class MovieLibraryActivity : ComponentActivity() {
                     previousOrder != null && afterFileId != null && address != null &&
                         address.hash.equals(previousOrder.entry.hash, true) -> previousOrder
                     address != null && requestedMovieId != null &&
-                        (quickLaunch || exactJobId != null && exactFileId != null) ->
-                        savedEpisodeOrder(requestedMovieId, address, backend, exactFileId, exactJobId)
+                        (quickLaunch || offerPartials || exactJobId != null && exactFileId != null) ->
+                        savedEpisodeOrder(requestedMovieId, address, backend, exactFileId, exactJobId,
+                            partialsOnly = !quickLaunch && exactJobId == null)
                     else -> null
                 } ?: EpisodeOrder(loadTorrentEntry(uri, address, backend))
                 val entry = order.entry
@@ -1176,8 +1185,9 @@ class MovieLibraryActivity : ComponentActivity() {
                                 withContext(Dispatchers.IO) {
                                     movieId?.let {
                                         TorrPrefetch.exactPlaybackJob(applicationContext, it, entry.hash, file.id,
-                                            backend, requestedJobId, file.size)?.takeIf { current ->
-                                            row == null || current.state == "done" && current.document == row.document
+                                            backend, requestedJobId, file.size, expected = row)?.takeIf { current ->
+                                            row == null || current.document == row.document &&
+                                                (current.state == "done" || TorrLocalPlayback.eligible(current))
                                         }
                                     }
                                 }
@@ -1251,9 +1261,15 @@ class MovieLibraryActivity : ComponentActivity() {
                     val lastFile = if (episode == null && filenameHint.isNullOrBlank() && seriesId != null)
                         TorrPlaybackPreferences.lastFileIndex(this@MovieLibraryActivity, seriesId, entry.hash, paths) else null
                     val suggested = suggestFilename(paths, filenameHint) ?: episode?.let { suggestEpisodeFile(paths, it.season, it.episode) } ?: lastFile
+                    val partialMenu = order.savedRows.any { it.state != "done" }
                     val labels = mediaFileLabels(videos).mapIndexed { index, label ->
-                        val ready = TorrDownloadStore.jobs.value.any { it.prefetchMovieId == seriesId && it.backend == backend && it.hash.equals(entry.hash, true) && it.index == videos[index].id && it.state == "done" }
-                        val decorated = if (ready) getString(R.string.prefetch_downloaded_label, label) else label
+                        val row = order.savedRows.getOrNull(index)
+                        val ready = if (row != null) row.state == "done" else TorrDownloadStore.jobs.value.any { it.prefetchMovieId == seriesId && it.backend == backend && it.hash.equals(entry.hash, true) && it.index == videos[index].id && it.state == "done" }
+                        val decorated = when {
+                            ready -> getString(R.string.prefetch_downloaded_label, label)
+                            row != null -> "$label · ${downloadSizeLabel(this@MovieLibraryActivity, row.offset)} / ${downloadSizeLabel(this@MovieLibraryActivity, row.total)}"
+                            else -> label
+                        }
                         when {
                             index == lastFile -> getString(R.string.movies_last_played_file, decorated)
                             index == suggested -> getString(R.string.movies_suggested_file, decorated)
@@ -1261,7 +1277,7 @@ class MovieLibraryActivity : ComponentActivity() {
                         }
                     }
                     val title = when {
-                        order.savedRows.isEmpty() -> R.string.movies_choose_video
+                        order.savedRows.isEmpty() || partialMenu -> R.string.movies_choose_video
                         seriesId != null -> R.string.prefetch_saved_episodes
                         else -> R.string.offline_saved_files
                     }
@@ -1269,6 +1285,11 @@ class MovieLibraryActivity : ComponentActivity() {
                         if (generation != requestGeneration || selected?.id != movieId || isFinishing || isDestroyed) return@withResumed
                         val dialog = AlertDialog.Builder(this@MovieLibraryActivity).setTitle(title)
                             .setItems(labels.toTypedArray()) { _, index -> open(index) }
+                            .apply {
+                                if (partialMenu) setNeutralButton(R.string.movies_torrent_source) { _, _ ->
+                                    prepareTorrent(uri, episode, choosePlayer, filenameHint)
+                                }
+                            }
                             .setNegativeButton(R.string.movies_cancel, null).create()
                         dialog.show()
                         suggested?.let { dialog.listView?.apply { setSelection(it); requestFocus() } }
@@ -1354,7 +1375,7 @@ class MovieLibraryActivity : ComponentActivity() {
         val row = TorrDownloadStore.jobs.value.singleOrNull { it.id == jobId } ?: return false
         if (row.http != null || row.error == "video_invalid") return false
         if (uri.authority == "$packageName.growing-video") {
-            return row.state in setOf("queued", "running", "finalizing", "done") &&
+            return row.state in setOf("queued", "running", "finalizing", "done", "paused", "error") &&
                 TorrGrowingVideo.reservedFor(jobId, uri)
         }
         return row.state == "done" && row.offset == row.total && row.document == uri.toString()

@@ -395,7 +395,7 @@ class MainActivity : ComponentActivity() {
             if (now.state == "done") {
                 if (now.offset != total || (partial == null && now.document != uri.toString())) return
             } else if (partial == null || now.document != partial ||
-                now.state !in setOf("running", "finalizing", "queued")) return
+                now.state !in setOf("running", "finalizing", "queued", "paused", "error")) return
             open(owner)
         }
 

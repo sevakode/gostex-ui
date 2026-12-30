@@ -107,6 +107,8 @@
     <string name="movies_buffer_starting">Conectando con los pares…</string>
     <string name="movies_growing_title">Ver mientras se descarga</string>
     <string name="movies_growing_waiting">Esperando más datos en el archivo guardado.</string>
+    <string name="movies_growing_saved">Puedes ver la parte guardada. Para ver el resto del vídeo, continúa la descarga.</string>
+    <string name="movies_growing_play_saved">Ver la parte descargada</string>
     <string name="movies_growing_ready">El archivo guardado está listo para reproducirse.</string>
     <string name="movies_growing_queued">El episodio está esperando en la cola de descargas.</string>
     <string name="movies_growing_paused">La descarga se ha detenido. Reanúdala para ver el archivo guardado.</string>

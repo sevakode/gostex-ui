@@ -21,6 +21,8 @@ assert order.index("TorrDownloadStartup.prepare(") < order.index("TorrPrefetch.s
 assert "required.all { sizes[it.index] == it.total }" in order
 assert "sources.singleOrNull()?.let { play(it, quickLaunch = true) }" in library
 assert "quickLaunch && source.fileIndex == null && source.filenameHint.isNullOrBlank()" in library
+assert "offerPartials = episode == null && source.fileIndex == null && source.filenameHint.isNullOrBlank()" in library
+offline_order = order[:order.index("private fun cancelPendingTorrentPlayback(")]
 prepare = library[library.index("private fun prepareTorrent("):library.index("private fun showTorrentGrowing(")]
 cancel = library[library.index("private fun cancelPendingTorrentPlayback("):library.index("private fun prepareTorrent(")]
 options = library[library.index("SettingRow(tr(R.string.movies_source_options)"):]
@@ -34,6 +36,8 @@ assert "previousOrder = order" in prepare and "exactJobId = targetJob" in prepar
 assert "seriesId != null && order.savedRows.isEmpty()" in prepare
 assert "videos.size == 1 && order.savedRows.isEmpty()" in prepare
 assert "val row = order.savedRows.getOrNull(index)" in prepare and "val requestedJobId = row?.id ?: exactJobId" in prepare
+assert "if (partialMenu) setNeutralButton(R.string.movies_torrent_source)" in prepare
+assert "prepareTorrent(uri, episode, choosePlayer, filenameHint)" in prepare
 assert "exactJobId == null && order.savedRows.isEmpty()" in prepare
 handoff = prepare[prepare.index("fun launchPlayer(localUri:"):prepare.index("startMovieIntent(intent, identified")]
 assert handoff.index("if (localUri == null)") < handoff.index("TorrPrefetch.activeBeforeStream(")
@@ -46,6 +50,7 @@ assert "reopen = choice.copy(localUri = localUri, jobId = jobId)" in prepare
 exact = prepare[prepare.index("if (requestedJobId != null) {"):prepare.index("val existingExternal")]
 assert "TorrPrefetch.exactPlaybackJob" in exact and "TorrPrefetch.start(" not in exact
 assert "current.document == row.document" in exact and 'current.state == "done"' in exact
+assert "expected = row" in exact and "TorrLocalPlayback.eligible(current)" in exact
 assert prepare.index("requestedJobId != null -> error") < prepare.index("backend == TorrBackend.BUNDLED -> {")
 selection = prepare[prepare.index("val existingExternal"):prepare.index("else -> showTorrentBuffer(")]
 assert selection.index("TorrPrefetch.existingExternalPlaybackJob(") < selection.index("val savedEpisode = job?.takeIf")
@@ -199,6 +204,10 @@ object DocumentsContract {
  }
 }
 '''
+playback = (base / "TorrLocalPlayback.kt").read_text(encoding="utf-8")
+eligible = playback[playback.index("fun eligible("):playback.index("fun stillMatches(")]
+engine = (base / "TorrDownloadEngine.kt").read_text(encoding="utf-8")
+strong_etag = engine[engine.index("internal fun isStrongEtag("):engine.index("\n}", engine.index("internal fun isStrongEtag("))]
 stubs = r'''package tv.orbit.shield
 import android.content.Context
 import android.content.ContentResolver
@@ -214,6 +223,7 @@ object TorrServerCatalog {
  var cachedRequests=0;var peerRequests=0
  var allowPeerRequests=false
  fun status(hash:String,timeoutMs:Int):TorrCatalogEntry { check(timeoutMs in 1..1000);cachedRequests++;check(hash==entry.hash);return entry }
+ fun status(hash:String,port:Int,timeoutMs:Int,authorize:((HttpURLConnection)->Unit)?)=status(hash,timeoutMs)
  fun loadFiles(hash:String,port:Int,authorize:((HttpURLConnection)->Unit)?):TorrCatalogEntry {
   peerRequests++
   check(allowPeerRequests && hash.equals(entry.hash,true))
@@ -224,8 +234,15 @@ object TorrServerCatalog {
 internal data class TorrDownloadJob(val id:String,val hash:String,val index:Int,val total:Long,val name:String,
  val tree:String,val document:String,val finalName:String,val offset:Long=0,val state:String="paused",
  val parentId:String="",val grouped:Boolean=false,val prefetchMovieId:String="",val http:HttpDownloadOrigin?=null,
- val backend:TorrBackend=TorrBackend.EXTERNAL,val error:String="",val pinned:Boolean=false)
+ val backend:TorrBackend=TorrBackend.EXTERNAL,val error:String="",val pinned:Boolean=false,val etag:String?=null)
 internal enum class TorrBackend { EXTERNAL, BUNDLED }
+internal object TorrGrowingVideo { const val START_BYTES=64L * 1024 }
+internal object TorrDownloadEngine {
+''' + strong_etag + r'''
+}
+internal object TorrLocalPlayback {
+''' + eligible + r'''
+}
 internal suspend fun <T> withDownloadTorrServer(context:Context,backend:TorrBackend,call:(Int,((HttpURLConnection)->Unit)?)->T):T {
  check(backend==TorrBackend.BUNDLED)
  return call(26801,{})
@@ -283,6 +300,17 @@ import android.content.Permission
 import android.net.Uri
 import android.provider.DocumentsContract as Docs
 import kotlinx.coroutines.*
+
+private data class MovieTorrentRef(val hash:String)
+private object TorrDownloadStartup { fun prepare(context:Context)=true }
+private class OfflineLibrary(val applicationContext:Context) {
+ private data class EpisodeOrder(val entry:TorrCatalogEntry,val savedRows:List<TorrDownloadJob> = emptyList())
+ private suspend fun <T> withDownloadTorrServer(context:OfflineLibrary,backend:TorrBackend,
+     block:(Int,((java.net.HttpURLConnection)->Unit)?)->T):T = throw AssertionError("Contacted unavailable torrent server")
+''' + offline_order + r'''
+ suspend fun rows(hash:String,clicked:TorrDownloadJob?=null,partialsOnly:Boolean=false) =
+  savedEpisodeOrder("movie",MovieTorrentRef(hash),TorrBackend.EXTERNAL,clicked?.index,clicked?.id,partialsOnly)?.savedRows
+}
 
 // Run the same request invalidation as the activity at both asynchronous boundaries.
 private class Playback {
@@ -588,6 +616,47 @@ fun main()=runBlocking {
  check(saved().isEmpty())
  PortableMaintenance.running=false
  println("PASS: exact offline series order, matching episode and job, no mixed, duplicate or missing records")
+ suspend fun checkPartials() {
+  val library=OfflineLibrary(ctx)
+  val part=secondSaved.copy(offset=880000L,total=1000000L,state="error",error="source_timeout",document="partial",etag="\"sample\"")
+  fun resolve(row:TorrDownloadJob)=TorrPrefetch.exactPlaybackJob(ctx,"movie",hash,row.index,TorrBackend.EXTERNAL,
+      row.id,row.total,expected=row)
+  for (phase in listOf("paused","queued","running","error")) {
+   val row=part.copy(state=phase)
+   store(row,firstSaved)
+   check(library.rows(hash)==listOf(firstSaved,row))
+   check(library.rows(hash,row)==listOf(firstSaved,row) && resolve(row)==row)
+   check(library.rows(hash,partialsOnly=true)==listOf(firstSaved,row))
+   check(TorrPrefetch.consecutiveSavedVideos(saved()))
+  }
+  store(firstSaved)
+  check(library.rows(hash,partialsOnly=true)==null)
+  val manualPart=part.copy(prefetchMovieId="")
+  store(manualPart)
+  check(library.rows(hash)==listOf(manualPart) && resolve(manualPart)==manualPart)
+  check(TorrPrefetch.exactPlaybackJob(ctx,"movie",hash,manualPart.index,TorrBackend.EXTERNAL,manualPart.id)==null)
+  TorrPrefetch.recoverSaved(ctx,"movie",listOf(hash))
+  check(TorrServerCatalog.cachedRequests==0 && TorrServerCatalog.peerRequests==0 && TorrDownloadActions.starts==0)
+  store(manualPart,manualPart.copy(id="duplicate",document="duplicate"))
+  check(library.rows(hash)==null && resolve(manualPart)==null)
+  for (other in listOf(part.copy(prefetchMovieId="another"),part.copy(backend=TorrBackend.BUNDLED),
+      part.copy(error="video_invalid"),part.copy(hash="b".repeat(40)),part.copy(offset=0),
+      part.copy(error="source_changed"),part.copy(etag=null),part.copy(etag="W/\"sample\""))) {
+   store(other)
+   check(library.rows(hash)==null)
+  }
+  for (replacement in listOf(part.copy(document="foreign"),part.copy(tree="foreign"),part.copy(parentId="foreign"),
+      part.copy(prefetchMovieId=""),part.copy(finalName="other.mkv"),part.copy(total=1000100),
+      part.copy(offset=part.offset-1),part.copy(etag="\"changed\""))) {
+   store(replacement)
+   check(resolve(part)==null)
+  }
+  val advanced=part.copy(offset=part.offset+1,state="running",error="",pinned=true)
+  store(advanced)
+  check(resolve(part)==advanced)
+  println("PASS: saved prefix and exact manual copy offline, no server, wrong destination, duplicate or second transfer")
+ }
+ checkPartials()
  store(running)
  check(selected()==running)
  val manual=running.copy(prefetchMovieId="")

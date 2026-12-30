@@ -100,7 +100,7 @@ internal class TorrDownloadService : Service() {
             if (intent != null && (action == ACTION_PAUSE || action == ACTION_PAUSE_NOTIFICATION)) pauseTransfer(intent)
             if (action == ACTION_QUEUE_CHANGED) intent?.getStringExtra("id")?.let { id ->
                 if (TorrDownloadStore.jobs.value.none { it.id == id && it.state in setOf("queued", "running") }) {
-                    TorrGrowingVideo.cancelDeferred(id)
+                    releasePlayback(id)
                 }
             }
             queueWakeups.offer(Unit)
@@ -137,6 +137,14 @@ internal class TorrDownloadService : Service() {
         }
     }
 
+    private fun releasePlayback(id: String) {
+        val job = TorrDownloadStore.jobs.value.firstOrNull { it.id == id }
+        if (!PortableMaintenance.running && job != null && TorrLocalPlayback.eligible(job) &&
+            job.error != "storage" && job.error != "finalize") {
+            TorrGrowingVideo.releaseWriter(id)
+        } else TorrGrowingVideo.finish(id, success = false)
+    }
+
     private fun isQueuedForWorker(job: TorrDownloadJob, autoRetry: Boolean): Boolean =
         job.state == "queued" && job.id !in TorrDownloadStore.recoveryHold.value.jobIds &&
             (job.error != TORR_WAITING_SERVER || autoRetry)
@@ -153,14 +161,14 @@ internal class TorrDownloadService : Service() {
             val waitingIds = queued.filter { it.error == TORR_WAITING_SERVER }.map { it.id }.toSet()
             for (id in deferredIds - waitingIds) {
                 deferredRetry.forget(id)
-                if (queued.none { it.id == id }) TorrGrowingVideo.finish(id, success = false)
+                if (queued.none { it.id == id }) releasePlayback(id)
             }
             if (!autoRetry) for (id in waitingIds) {
                 runCatching { TorrDownloadStore.update(this, id) {
                     if (it.state == "queued" && it.error == TORR_WAITING_SERVER) it.asPaused() else it
                 } }
                 deferredRetry.forget(id)
-                TorrGrowingVideo.finish(id, success = false)
+                releasePlayback(id)
             }
 
             val choice = deferredRetry.choose(
@@ -375,7 +383,7 @@ internal class TorrDownloadService : Service() {
                         transfer.releaseServer()
                         if (!waitingForServer) {
                             deferredRetry.forget(next.id)
-                            if (!growingCompleted) TorrGrowingVideo.finish(next.id, success = false)
+                            if (!growingCompleted) releasePlayback(next.id)
                         }
                         TorrDownloadLiveProgress.clear(next.id)
                         activeTransfer = null
@@ -393,7 +401,7 @@ internal class TorrDownloadService : Service() {
                     else {
                         for (id in deferredRetry.ids()) {
                             deferredRetry.forget(id)
-                            TorrGrowingVideo.finish(id, success = false)
+                            releasePlayback(id)
                         }
                         stopSelf()
                     }

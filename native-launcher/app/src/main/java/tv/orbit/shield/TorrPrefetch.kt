@@ -44,6 +44,8 @@ internal object TorrPrefetch {
             if (PortableMaintenance.running) return
             val managed = runCatching { TorrDownloadGroups.hasRecord(context, tree, hash) }.getOrDefault(false)
             if (!managed) continue
+            // Opening a card with a local prefix must work even when the server cannot respond.
+            if (savedVideos(movieId, hash, TorrBackend.EXTERNAL).any { it.state != "done" }) continue
             // action=get reads the server's cached metadata. /stream would open the torrent and contact peers.
             val entry = try { TorrServerCatalog.status(hash, timeoutMs = 1000) }
                 catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
@@ -170,10 +172,17 @@ internal object TorrPrefetch {
     /** Only the card's current source can supply a quick-play menu. Recheck each document at playback. */
     fun savedVideos(movieId: String, hash: String, backend: TorrBackend): List<TorrDownloadJob> {
         if (movieId.isBlank() || !infoHash.matches(hash) || PortableMaintenance.running) return emptyList()
-        return TorrDownloadStore.jobs.value.filter {
-            it.prefetchMovieId == movieId && it.backend == backend && it.http == null &&
-                it.hash.equals(hash, true) && it.state == "done" && it.total > 0 && it.index > 0 &&
+        val matches = TorrDownloadStore.jobs.value.filter {
+            it.backend == backend && it.http == null && it.hash.equals(hash, true) && it.index > 0
+        }
+        // A manual partial can belong to this torrent without having been created on the card.
+        // Offer it only when the selected file has a single destination, never another card's job.
+        val counts = matches.groupingBy { it.index }.eachCount()
+        return matches.filter {
+            if (it.state == "done") it.prefetchMovieId == movieId && it.total > 0 &&
                 it.error != "video_invalid" && TorrPlayback.isVideo(it.finalName)
+            else (it.prefetchMovieId == movieId || it.prefetchMovieId.isBlank() && counts[it.index] == 1) &&
+                TorrLocalPlayback.eligible(it)
         }.sortedBy { it.index }
     }
 
@@ -185,14 +194,19 @@ internal object TorrPrefetch {
     /** Resolve the tapped row from the journal, even if the torrent catalog is unavailable. */
     fun exactPlaybackJob(
         context: Context, movieId: String, hash: String, fileId: Int, backend: TorrBackend,
-        jobId: String, fileSize: Long? = null,
+        jobId: String, fileSize: Long? = null, expected: TorrDownloadJob? = null,
     ): TorrDownloadJob? {
-        if (PortableMaintenance.running || !infoHash.matches(hash) || fileId <= 0) return null
+        if (PortableMaintenance.running || movieId.isBlank() || !infoHash.matches(hash) || fileId <= 0) return null
         val job = TorrDownloadStore.jobs.value.singleOrNull {
-            it.id == jobId && it.http == null && it.backend == backend && it.prefetchMovieId == movieId &&
+            it.id == jobId && it.http == null && it.backend == backend &&
                 it.hash.equals(hash, ignoreCase = true) && it.index == fileId && it.total > 0 &&
                 (fileSize == null || it.total == fileSize) && TorrPlayback.isVideo(it.finalName)
         } ?: return null
+        if (expected != null && (job.offset < expected.offset || expected.copy(
+                offset = job.offset, state = job.state, error = job.error, pinned = job.pinned,
+            ) != job)) return null
+        if (job.prefetchMovieId != movieId && (expected == null || job.prefetchMovieId.isNotBlank() ||
+                job !in savedVideos(movieId, hash, backend))) return null
         return job.takeIf {
             it.error != "video_invalid" &&
                 (it.state == "done" || runCatching { writable(context, Uri.parse(it.tree)) }.getOrDefault(false))

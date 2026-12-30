@@ -464,7 +464,7 @@ internal object TorrDownloadEngine {
         return TorrDownloadCheckpoint(written, etag)
     }
 
-    private fun isStrongEtag(value: String?): Boolean =
+    internal fun isStrongEtag(value: String?): Boolean =
         value != null && value.length in 2..8192 && value.startsWith('"') && value.endsWith('"') &&
             !value.contains('\r') && !value.contains('\n')
 }

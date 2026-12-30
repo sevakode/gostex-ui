@@ -54,10 +54,12 @@ for locale in ('values', 'values-en', 'values-es', 'values-ru'):
 # Run the actual Downloads navigation code with a synthetic player and dialogs.
 # The next episode can enter the queue while VLC still owns its direct HTTP stream.
 main = (sources / 'MainActivity.kt').read_text(encoding='utf-8')
+current_document = library[library.index('    private fun currentVideoDocument('):library.index('    private data class TorrentVideo(')]
 growing = (sources / 'TorrPreparationDialog.kt').read_text(encoding='utf-8')
 assert 'TorrPreparationDialog.showGrowing(this, job, allowAutoOpen = allowAutoOpen,' in main
-assert 'if (allowAutoOpen && readable && TorrPlaybackPreferences.autoPlay(activity))' in growing
-assert 'if (canRead(now)) open(now)' in growing
+assert 'if (allowAutoOpen && readable && !resumable && TorrPlaybackPreferences.autoPlay(activity))' in growing
+assert 'if (live(now) || local(now)) open(now) else resume(now)' in growing
+assert 'retry.setOnClickListener { current()?.let { resume(it) } }' in growing
 local_route = main[main.index('    private class DownloadChoice('):main.index('    internal fun playTorrentJob(')]
 local_open = main[main.index('onOpen = { uri ->', main.index('    internal fun playTorrentJob(')) + len('onOpen = { uri ->'):
                   main.index('        }, onDismiss = {', main.index('    internal fun playTorrentJob('))]
@@ -143,6 +145,14 @@ private data class TorrDownloadJob(
     val state: String = "done", val offset: Long = total, val error: String = "",
 )
 private object TorrDownloadStore { object jobs { var value = emptyList<TorrDownloadJob>() } }
+private object Library {
+    val packageName = "provider"
+''' + current_document + r'''
+    fun accepts(job: TorrDownloadJob, uri: Uri): Boolean {
+        TorrDownloadStore.jobs.value = listOf(job)
+        return currentVideoDocument(job.id, uri)
+    }
+}
 private class Dialog(val preload: Boolean, val open: () -> Unit, val dismiss: () -> Unit)
 private object TorrPreparationDialog {
     fun matchingDownload(owner: MainActivity, hash: String, id: Int, size: Long): String? {
@@ -255,7 +265,21 @@ private fun checkDownloadChoices() {
     check(restore(transfer.choice, part).streamStarts == 0)
     TorrGrowingVideo.expired = false
     check(restore(transfer.choice, part.copy(document = "other")).streamStarts == 0)
-    check(restore(transfer.choice, part.copy(state = "error")).streamStarts == 0)
+    for (phase in listOf("paused", "error")) {
+        val stopped = part.copy(state = phase)
+        check(Library.accepts(stopped, lease))
+        check(!Library.accepts(stopped, Uri(stopped.document)))
+        check(!Library.accepts(stopped.copy(error = "video_invalid"), lease))
+        check(!Library.accepts(stopped.copy(http = "other"), lease))
+        check(restore(transfer.choice, stopped).request.data === lease)
+        check(restore(transfer.choice, stopped.copy(error = "video_invalid")).streamStarts == 0)
+        TorrGrowingVideo.expired = true
+        check(!Library.accepts(stopped, lease))
+        check(restore(transfer.choice, stopped).streamStarts == 0)
+        TorrGrowingVideo.expired = false
+    }
+    check(restore(transfer.choice, part.copy(state = "unknown")).streamStarts == 0)
+    check(!Library.accepts(part.copy(state = "unknown"), lease))
     val downloading = restore(transfer.choice, part.copy(offset = 104))
     val renamed = restore(downloading.choice, saved)
     check(renamed.request.data === lease && renamed.identity == "hash3" && renamed.request.flags == 1)

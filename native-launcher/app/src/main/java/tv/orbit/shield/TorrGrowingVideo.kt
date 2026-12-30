@@ -25,7 +25,7 @@ import kotlin.concurrent.withLock
 
 /** Shares the worker's document through revocable, process-local read grants. */
 internal object TorrGrowingVideo {
-    private const val START_BYTES = 64L * 1024
+    const val START_BYTES = 64L * 1024
     private const val READ_WAIT_MS = 8_000L
     private const val PLAYER_CHOICE_MS = 30 * 60_000L
     private const val IDLE_GRANT_MS = 5 * 60_000L
@@ -42,6 +42,8 @@ internal object TorrGrowingVideo {
         val fd: FileDescriptor = descriptor.fileDescriptor
         val id = job.id
         val document = job.document
+        val hash = job.hash
+        val index = job.index
         val metadata = Metadata(job.finalName, job.total)
         val lock = ReentrantLock()
         val changed = lock.newCondition()
@@ -65,6 +67,8 @@ internal object TorrGrowingVideo {
     }
 
     private class Session(val transfer: Transfer) {
+        val startedWithoutTail = transfer.tailStart == transfer.metadata.total &&
+            transfer.prefix < transfer.metadata.total
         @Volatile var pending = true
         @Volatile var closed = false
         var openReaders = 0
@@ -76,35 +80,64 @@ internal object TorrGrowingVideo {
             SystemClock.uptimeMillis() < expiresAt && transfer.fd.valid()
     }
 
-    /** Duplicate the exact SAF FD already checked by the writer. The FD survives document rename. */
-    fun bind(job: TorrDownloadJob, fd: FileDescriptor): Boolean {
-        if (job.http != null || job.total <= 0 || !TorrPlayback.isVideo(job.finalName)) return false
-        val existing = transfers[job.id]
-        return try {
-            val stat = Os.fstat(fd)
-            if (!OsConstants.S_ISREG(stat.st_mode)) return false
-            val reused = existing?.lock?.withLock {
-                if (existing.finished) return@withLock null
-                val bound = Os.fstat(existing.fd)
-                val matches = existing.document == job.document && existing.metadata == Metadata(job.finalName, job.total) &&
-                    stat.st_dev == bound.st_dev && stat.st_ino == bound.st_ino
-                if (matches) existing.deferred = false else finishLocked(existing, success = false)
-                matches
-            }
-            if (reused != null) return reused
+    /** The reader can arrive before the writer. Only one descriptor per job is retained,
+     * and a later writer must prove it opened the very same document. */
+    private fun attach(job: TorrDownloadJob, fd: FileDescriptor, local: Boolean): Transfer? {
+        if (job.http != null || job.total <= 0 || !TorrPlayback.isVideo(job.finalName)) return null
+        val stat = Os.fstat(fd)
+        if (!OsConstants.S_ISREG(stat.st_mode)) return null
+        if (local && (job.offset !in START_BYTES..job.total || stat.st_size !in job.offset..job.total)) return null
+        val existing = transfers[job.id] ?: run {
             val descriptor = ParcelFileDescriptor.dup(fd)
-            if (transfers.putIfAbsent(job.id, Transfer(job, descriptor)) == null) true
-            else { descriptor.close(); false }
-        } catch (_: Exception) {
-            existing?.lock?.withLock { finishLocked(existing, success = false) }
-            false
+            val created = Transfer(job, descriptor).apply {
+                deferred = local
+                if (local) prefix = job.offset
+            }
+            val raced = transfers.putIfAbsent(job.id, created) ?: return created
+            descriptor.close()
+            raced
+        }
+        return existing.lock.withLock {
+            if (existing.finished) return null
+            val bound = Os.fstat(existing.fd)
+            if (existing.document != job.document || existing.hash != job.hash || existing.index != job.index ||
+                existing.metadata != Metadata(job.finalName, job.total) ||
+                stat.st_dev != bound.st_dev || stat.st_ino != bound.st_ino) {
+                // A stale read request cannot revoke a newer writer's descriptor.
+                if (!local) finishLocked(existing, success = false)
+                return null
+            }
+            if (local) {
+                // Never infer a readable tail from file length. A sparse partial can
+                // already be as long as the final file with an unwritten gap inside.
+                existing.prefix = maxOf(existing.prefix, job.offset)
+                existing.changed.signalAll()
+            } else existing.deferred = false
+            existing
+        }
+    }
+
+    fun bind(job: TorrDownloadJob, fd: FileDescriptor): Boolean = try {
+        attach(job, fd, local = false) != null
+    } catch (_: Exception) {
+        finish(job.id, success = false)
+        false
+    }
+
+    /** Caller checked the exact partial, durable checkpoint and header on the I/O dispatcher. */
+    fun reserveLocal(context: Context, job: TorrDownloadJob, fd: FileDescriptor): Uri? {
+        val transfer = attach(job, fd, local = true) ?: return null
+        return transfer.lock.withLock {
+            if (transfer.finished || transfer.failed || transfer.prefix < job.offset) return null
+            reserveLocked(context, transfer)
         }
     }
 
     /** This must be delivered synchronously before withdrawing coverage and truncating the file. */
     fun update(job: TorrDownloadJob, prefix: Long, tailStart: Long) {
         val transfer = transfers[job.id] ?: return
-        if (job.document != transfer.document || job.total != transfer.metadata.total ||
+        if (job.hash != transfer.hash || job.index != transfer.index || job.http != null ||
+            job.document != transfer.document || job.total != transfer.metadata.total ||
             prefix !in 0..job.total || tailStart !in 0..job.total) return
         transfer.lock.withLock {
             if (transfer.finished) return
@@ -130,19 +163,16 @@ internal object TorrGrowingVideo {
     }
 
     /** Keep current readers on the verified document while the producer waits for its next attempt. */
-    fun defer(jobId: String) {
+    fun defer(jobId: String) = releaseWriter(jobId)
+
+    /** A pause or network failure ends the producer, not playback of bytes already on disk.
+     * The last URI release closes this descriptor unless a new writer has attached. */
+    fun releaseWriter(jobId: String) {
         val transfer = transfers[jobId] ?: return
         transfer.lock.withLock {
             if (transfer.finished) return
             transfer.deferred = true
             if (transfer.grants == 0) finishLocked(transfer, success = false)
-        }
-    }
-
-    fun cancelDeferred(jobId: String) {
-        val transfer = transfers[jobId] ?: return
-        transfer.lock.withLock {
-            if (transfer.deferred) finishLocked(transfer, success = false)
         }
     }
 
@@ -166,17 +196,22 @@ internal object TorrGrowingVideo {
     fun reserve(context: Context, jobId: String): Uri? {
         val transfer = transfers[jobId] ?: return null
         return transfer.lock.withLock {
-            if (!transfer.ready() || transfer.grants >= MAX_GRANTS_PER_TRANSFER) return null
-            val uri = Uri.Builder().scheme("content").authority(context.packageName + AUTHORITY_SUFFIX)
-                .appendPath(UUID.randomUUID().toString())
-                .appendPath(transfer.metadata.name)
-                .build()
-            val session = Session(transfer)
-            transfer.grants++
-            sessions[uri] = session
-            scheduleExpiry(context.applicationContext, uri, session, PLAYER_CHOICE_MS)
-            uri
+            if (!transfer.ready()) return null
+            reserveLocked(context, transfer)
         }
+    }
+
+    private fun reserveLocked(context: Context, transfer: Transfer): Uri? {
+        if (transfer.grants >= MAX_GRANTS_PER_TRANSFER) return null
+        val uri = Uri.Builder().scheme("content").authority(context.packageName + AUTHORITY_SUFFIX)
+            .appendPath(UUID.randomUUID().toString())
+            .appendPath(transfer.metadata.name)
+            .build()
+        val session = Session(transfer)
+        transfer.grants++
+        sessions[uri] = session
+        scheduleExpiry(context.applicationContext, uri, session, PLAYER_CHOICE_MS)
+        return uri
     }
 
     fun close(context: Context, uri: Uri) {
@@ -245,7 +280,13 @@ internal object TorrGrowingVideo {
                     if (session.closed || transfer.failed) throw ErrnoException("read", OsConstants.EIO)
                     val total = transfer.metadata.total
                     if (offset >= total || size == 0) return 0
-                    val count = minOf(size.toLong(), total - offset).toInt()
+                    // VLC probes Matroska Cues before decoding the first cluster. A seek
+                    // past the saved part cannot read that index yet. At the exact frontier
+                    // keep waiting instead, so sequential playback can follow the writer.
+                    val prefixOnly = session.startedWithoutTail && transfer.tailStart == total
+                    if (prefixOnly && offset > transfer.prefix) return 0
+                    val limit = if (prefixOnly && offset < transfer.prefix) transfer.prefix else total
+                    val count = minOf(size.toLong(), limit - offset).toInt()
                     val end = offset + count
                     val deadline = SystemClock.elapsedRealtime() + READ_WAIT_MS
                     while (!transfer.canRead(offset, end)) {

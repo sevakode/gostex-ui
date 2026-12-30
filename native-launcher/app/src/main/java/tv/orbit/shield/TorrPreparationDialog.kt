@@ -4,6 +4,7 @@ import android.app.AlertDialog
 import android.content.Context
 import android.net.Uri
 import android.os.SystemClock
+import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.Lifecycle
@@ -51,6 +52,7 @@ internal object TorrPreparationDialog {
             .setTitle(R.string.movies_growing_title)
             .setMessage(activity.getString(R.string.movies_growing_waiting))
             .setNegativeButton(R.string.movies_cancel, null)
+            .setNeutralButton(R.string.movies_growing_resume, null)
             .setPositiveButton(R.string.movies_buffer_open, null)
             .create()
         var monitor: Job? = null
@@ -59,49 +61,75 @@ internal object TorrPreparationDialog {
         var message = ""
         fun current() = TorrDownloadStore.jobs.value.firstOrNull { it.id == job.id }
         fun visible() = dialog.isShowing && activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
-        fun canRead(now: TorrDownloadJob) = now.state == "done" ||
+        var localFailed = false
+        fun live(now: TorrDownloadJob) = now.state == "done" ||
             (now.state in setOf("running", "finalizing") && TorrGrowingVideo.ready(now.id))
+        fun local(now: TorrDownloadJob) = !localFailed && TorrLocalPlayback.eligible(now)
+        fun resume(now: TorrDownloadJob) {
+            if (now.state !in setOf("paused", "error") || now.error == "video_invalid" || opening?.isActive == true) return
+            runCatching { TorrDownloadActions.start(activity, now.id) }.onSuccess { onResumed() }.onFailure {
+                android.widget.Toast.makeText(activity, R.string.torr_download_failed, android.widget.Toast.LENGTH_SHORT).show()
+            }
+        }
         fun open(now: TorrDownloadJob) {
             if (!visible() || opening?.isActive == true || invalid) return
             opening = activity.lifecycleScope.launch {
-                val uri = if (now.state == "done") {
-                    val intact = withContext(Dispatchers.IO) { TorrPrefetch.playable(activity, now) }
-                    if (!intact) {
-                        invalid = current() == now
-                        null
-                    } else if (current() == now) Uri.parse(now.document) else null
-                } else TorrGrowingVideo.reserve(activity, now.id)
-                if (uri == null) return@launch
-                if (!visible()) { TorrGrowingVideo.close(activity, uri); return@launch }
-                dialog.dismiss()
-                onOpen(uri)
+                var pending: Uri? = null
+                try {
+                    val uri = when {
+                        now.state == "done" -> {
+                            val intact = withContext(Dispatchers.IO) { TorrPrefetch.playable(activity, now) }
+                            if (!intact) invalid = current() == now
+                            if (intact && current() == now) Uri.parse(now.document) else null
+                        }
+                        live(now) -> TorrGrowingVideo.reserve(activity, now.id).also { pending = it }
+                        local(now) -> {
+                            // A cancelled caller must still release a reservation created on I/O.
+                            withContext(Dispatchers.IO) {
+                                pending = TorrLocalPlayback.reserve(activity.applicationContext, now)
+                            }
+                            val latest = current()
+                            if (pending == null && latest == now) localFailed = true
+                            pending?.takeIf { latest != null && TorrLocalPlayback.stillMatches(now, latest) &&
+                                TorrGrowingVideo.reservedFor(now.id, it) }
+                        }
+                        else -> null
+                    } ?: return@launch
+                    if (!visible() || PortableMaintenance.running) return@launch
+                    dialog.dismiss()
+                    onOpen(uri)
+                    pending = null
+                } finally {
+                    pending?.let { TorrGrowingVideo.close(activity, it) }
+                }
             }
         }
         dialog.setOnDismissListener { monitor?.cancel(); opening?.cancel(); onDismiss() }
         dialog.show()
         val button = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+        val retry = dialog.getButton(AlertDialog.BUTTON_NEUTRAL)
+        retry.visibility = View.GONE
+        retry.setOnClickListener { current()?.let { resume(it) } }
         button.isEnabled = false
         button.setOnClickListener {
             val now = current() ?: return@setOnClickListener
-            if (canRead(now)) open(now)
-            else if (now.state in setOf("paused", "error") && now.error != "video_invalid") {
-                runCatching { TorrDownloadActions.start(activity, now.id) }.onSuccess { onResumed() }.onFailure {
-                    android.widget.Toast.makeText(activity, R.string.torr_download_failed, android.widget.Toast.LENGTH_SHORT).show()
-                }
-            }
+            if (live(now) || local(now)) open(now) else resume(now)
         }
         monitor = activity.lifecycleScope.launch {
             activity.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 while (isActive && visible()) {
                     val now = current()
-                    val readable = now != null && canRead(now) && !invalid
+                    val saved = now != null && !live(now) && local(now)
+                    val readable = now != null && (saved || live(now)) && !invalid
                     val resumable = now != null && now.state in setOf("paused", "error") && now.error != "video_invalid"
                     val hold = TorrDownloadStore.recoveryHold.value
                     val wait = hold.reason.takeIf { now?.state == "queued" && now.id in hold.jobIds }
                     val summary = activity.getString(when {
                         invalid || now?.error == "video_invalid" -> R.string.torr_download_video_invalid
                         now == null -> R.string.movies_growing_unavailable
+                        saved -> R.string.movies_growing_saved
                         readable -> R.string.movies_growing_ready
+                        localFailed -> R.string.movies_growing_retry_open
                         resumable -> R.string.movies_growing_paused
                         wait != null -> wait.messageResource()
                         now.state == "queued" -> R.string.movies_growing_queued
@@ -124,10 +152,17 @@ internal object TorrPreparationDialog {
                             downloadSizeLabel(activity, now.total), percent)
                     }
                     if (text != message) { message = text; dialog.setMessage(text) }
-                    val buttonLabel = activity.getText(if (resumable) R.string.movies_growing_resume else R.string.movies_buffer_open)
+                    val buttonLabel = activity.getText(when {
+                        saved -> R.string.movies_growing_play_saved
+                        resumable -> R.string.movies_growing_resume
+                        else -> R.string.movies_buffer_open
+                    })
+                    val showRetry = saved && resumable
+                    if (!showRetry && retry.hasFocus()) button.requestFocus()
+                    retry.visibility = if (showRetry) View.VISIBLE else View.GONE
                     if (button.text != buttonLabel) button.text = buttonLabel
                     button.isEnabled = readable || resumable
-                    if (allowAutoOpen && readable && TorrPlaybackPreferences.autoPlay(activity)) open(requireNotNull(now))
+                    if (allowAutoOpen && readable && !resumable && TorrPlaybackPreferences.autoPlay(activity)) open(requireNotNull(now))
                     delay(400)
                 }
             }

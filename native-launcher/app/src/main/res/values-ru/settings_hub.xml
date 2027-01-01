@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="hub_home">Главный экран</string>
+    <string name="hub_updates">Обновления</string>
+    <string name="hub_tagline">Голос и чат</string>
+</resources>

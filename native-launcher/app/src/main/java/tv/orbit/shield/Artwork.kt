@@ -154,7 +154,8 @@ private data class CoverRenderResult(
 }
 
 /** Wide cards may use authored extensions; portrait views always preserve the original scan. */
-@Composable internal fun CoverArtwork(path: String, modifier: Modifier = Modifier, gameId: String? = null, fallbackTitle: String = "") {
+@Composable internal fun CoverArtwork(path: String, modifier: Modifier = Modifier, gameId: String? = null, fallbackTitle: String = "",
+    placeholder: (@Composable () -> Unit)? = null) {
     val choice = LocalManagedCoverOptions.current.choices[gameId] ?: CoverChoice.AUTO
     val selected = selectManagedCover(path, LocalManagedCovers.current[gameId], choice)
     val style = LocalCoverStyle.current
@@ -171,9 +172,9 @@ private data class CoverRenderResult(
             Image(bitmap.asImageBitmap(), null, Modifier.fillMaxSize(),
                 contentScale = if (style == CoverStyle.CROP || resolved.generated) ContentScale.Crop else ContentScale.Fit)
         }
-        if (entry == null && fallbackTitle.isNotBlank() &&
-            (resolved != null || (selected.original.isEmpty() && selected.wide.isEmpty()))) {
-            Text(fallbackTitle, Modifier.padding(12.dp), color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+        if (entry == null && (resolved != null || (selected.original.isEmpty() && selected.wide.isEmpty()))) {
+            if (placeholder != null) placeholder()
+            else if (fallbackTitle.isNotBlank()) Text(fallbackTitle, Modifier.padding(12.dp), color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
         }
     }
 }

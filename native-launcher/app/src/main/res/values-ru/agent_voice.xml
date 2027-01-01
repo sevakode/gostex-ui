@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="agent_voice_prompt">Скажите команду</string>
+    <string name="agent_voice_unavailable">Голосовой ввод недоступен. Введите команду текстом.</string>
+    <string name="agent_voice_permission">Разрешите доступ к микрофону или введите текст.</string>
+    <string name="agent_voice_network">Связь прервалась. Повторите или введите текст.</string>
+    <string name="agent_voice_retry">Повторите команду или введите текст.</string>
+    <string name="agent_voice_mode">Голосовой ввод</string>
+    <string name="agent_voice_panel">Android в GOSTEX</string>
+    <string name="agent_voice_dialog">Окно Android</string>
+    <string name="agent_voice_starting">Включаю микрофон…</string>
+    <string name="agent_voice_hearing">Слышу речь…</string>
+    <string name="agent_voice_processing">Распознаю…</string>
+    <string name="agent_voice_no_match">Не разобрал речь. Попробуйте ещё раз.</string>
+    <string name="agent_voice_audio">Не удалось включить микрофон.</string>
+    <string name="agent_voice_auto">Авто · %1$s</string>
+    <string name="agent_voice_android_retry">Попробовать через Android</string>
+    <string name="agent_voice_whisper">Whisper</string>
+    <string name="agent_voice_chatgpt">ChatGPT</string>
+    <string name="agent_voice_openai">OpenAI</string>
+</resources>

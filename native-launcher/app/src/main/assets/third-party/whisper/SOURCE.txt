@@ -1,0 +1,15 @@
+GOSTEX uses the following components for on-device speech recognition.
+
+whisper.cpp 1.9.6 (including ggml), MIT
+https://github.com/ggml-org/whisper.cpp/tree/v1.9.6
+https://github.com/ggml-org/whisper.cpp/blob/v1.9.6/LICENSE
+See WHISPER-CPP-LICENSE.txt.
+
+OpenAI Whisper Tiny, multilingual model, MIT
+https://github.com/openai/whisper
+https://github.com/openai/whisper/blob/main/LICENSE
+See MODEL-LICENSE.txt.
+
+Quantized GGML Q5_1 weights packaged as voice/tiny.bin
+https://huggingface.co/ggerganov/whisper.cpp/blob/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-tiny-q5_1.bin
+SHA-256 818710568da3ca15689e31a743197b520007872ff9576237bda97bd1b469c3d7

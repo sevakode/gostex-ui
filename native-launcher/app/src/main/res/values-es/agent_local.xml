@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="agent_local_downloads_empty">No hay descargas activas</string>
+    <string name="agent_local_downloads_unavailable">Descargas no disponibles</string>
+    <string name="agent_local_player_access">Permite el acceso a notificaciones para ver el reproductor</string>
+    <string name="agent_local_player_empty">No se detectó ningún reproductor activo</string>
+    <string name="agent_local_player_changing">Cambiando de posición o de pista</string>
+</resources>

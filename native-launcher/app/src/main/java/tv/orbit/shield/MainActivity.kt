@@ -953,6 +953,7 @@ class MainActivity : ComponentActivity() {
     var resumeVersion by mutableIntStateOf(0)
     var homeVersion by mutableIntStateOf(0)
     internal var openDownloadsRequested by mutableStateOf(false)
+    internal val voiceShortcutFocus = FocusRequester()
     internal var agentTabRequested by mutableStateOf<String?>(null)
         private set
 
@@ -2256,7 +2257,7 @@ class MainActivity : ComponentActivity() {
     val clockReturnZone = settingsInitialSection.takeIf { it.startsWith("clock/manage/") }?.removePrefix("clock/manage/")
     val clockStripState = rememberLazyListState()
     val clockReturnFocus = remember { FocusRequester() }
-    OrbitSettingsReturnFocus(detail, clockReturnZone, clockStripState, clockReturnFocus, updateFocus, settingsFocus,
+    OrbitSettingsReturnFocus(detail, clockReturnZone, clockStripState, clockReturnFocus, updateFocus, settingsFocus, activity.voiceShortcutFocus,
         settingsOpenState, settingsInitialSectionState, drawerWasOpenState, currentClockOptionsState)
     var moviePlayRevision by remember { mutableIntStateOf(0) }
     DisposableEffect(prefs) {
@@ -2504,11 +2505,11 @@ private fun settingsParent(section: String): String = when {
     section == "portablePreview" -> "portableCopy"
     section in setOf("covers", "portableCopy") -> "libraryGroup"
     section in setOf("libraryGroup", "nowPlaying", "downloads", "playback") -> "mediaGroup"
-    section in setOf("firstSetup", "services", "settingsCopy", "gostexAgent", "about") -> "systemGroup"
+    section in setOf("firstSetup", "services", "settingsCopy", "browserGroup", "about") -> "systemGroup"
     else -> "root"
 }
 
-private fun settingsTitle(section: String): Int = when {
+internal fun settingsTitle(section: String): Int = when {
         section == "libraryGroup" -> R.string.downloads_library_group
     section.startsWith("clock") -> clockSectionTitleRes(section)
     else -> when (section) {
@@ -2529,6 +2530,7 @@ private fun settingsTitle(section: String): Int = when {
         "controller" -> R.string.settings_controls_group
         "localeGroup" -> R.string.settings_locale_group
         "systemGroup" -> R.string.settings_system_group
+        "browserGroup" -> R.string.browser_title
         "gostexAgent" -> R.string.gostex_agent_title
         "updates" -> R.string.updates_title
         "language" -> R.string.language_heading
@@ -2544,7 +2546,7 @@ private fun settingsTitle(section: String): Int = when {
     var savedSection by rememberSaveable { mutableStateOf(initialSection) }
     val section = when {
         savedSection == "videoOptions" -> "homeOptions"
-        savedSection.startsWith("clock/") || savedSection in setOf("root", "appearanceGroup", "mediaGroup", "libraryGroup", "controller", "localeGroup", "systemGroup", "gostexAgent", "language", "art", "grafana", "homeOptions", "appearance", "clock", "covers", "nowPlaying", "playback", "firstSetup", "setupApps", "setupAppOptions", "services", "appCatalog", "appCatalogOptions", "settingsCopy", "updates", "portableCopy", "portablePreview", "downloads", "about") -> savedSection
+        savedSection.startsWith("clock/") || savedSection in setOf("root", "appearanceGroup", "mediaGroup", "libraryGroup", "controller", "localeGroup", "systemGroup", "browserGroup", "gostexAgent", "language", "art", "grafana", "homeOptions", "appearance", "clock", "covers", "nowPlaying", "playback", "firstSetup", "setupApps", "setupAppOptions", "services", "appCatalog", "appCatalogOptions", "settingsCopy", "updates", "portableCopy", "portablePreview", "downloads", "about") -> savedSection
         else -> "root"
     }
     // The route we leave identifies the exact parent row to restore on Back.
@@ -2573,13 +2575,13 @@ private fun settingsTitle(section: String): Int = when {
         val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
         SideEffect { dialogWindow?.setDimAmount(0f) }
         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .55f * (1f - slide.value))).safeDrawingPadding()) {
-            SettingsPanel(activity, apps, games, mediaPlayback, close, back, section, returnRow, navigate, Modifier.align(Alignment.CenterEnd).widthIn(max = 380.dp).fillMaxWidth()
-                .fillMaxHeight().offset(x = (380 * slide.value).dp))
+            SettingsPanel(activity, apps, games, mediaPlayback, initialSection == "gostexAgent", close, back, section, returnRow, navigate, Modifier.align(Alignment.CenterEnd).widthIn(max = 440.dp).fillMaxWidth()
+                .fillMaxHeight().offset(x = (440 * slide.value).dp))
         }
     }
 }
 
-@Composable private fun SettingsPanel(activity: MainActivity, apps: List<TvApp>, games: List<Game>, mediaPlayback: MediaPlaybackState, onClose: () -> Unit, onBack: () -> Unit, section: String, returnRow: String, onSection: (String) -> Unit, modifier: Modifier = Modifier) {
+@Composable private fun SettingsPanel(activity: MainActivity, apps: List<TvApp>, games: List<Game>, mediaPlayback: MediaPlaybackState, voiceShortcut: Boolean, onClose: () -> Unit, onBack: () -> Unit, section: String, returnRow: String, onSection: (String) -> Unit, modifier: Modifier = Modifier) {
     val prefs = remember { activity.getSharedPreferences("orbit", android.content.Context.MODE_PRIVATE) }
     val appVersion = remember(activity) {
         @Suppress("DEPRECATION")
@@ -2598,13 +2600,14 @@ private fun settingsTitle(section: String): Int = when {
     val initialFocus = remember { FocusRequester() }
     val backupDateFormat = remember(section, displayLocale) { java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT, displayLocale) }
     val rows = when (section) {
-        "root" -> listOf("homeOptions", "appearanceGroup", "mediaGroup", "controller", "localeGroup", "systemGroup", "updates")
+        "root" -> hubRoutes
         "appearanceGroup" -> listOf("appearance", "art", "grafana", "batteryStatus")
         "mediaGroup" -> listOf("libraryGroup", "playback", "nowPlaying", "downloads", "movies")
         "libraryGroup" -> (if (activity.legacyRecoveryPending) listOf("legacyRecovery") else emptyList()) +
             listOf("addGames", "rescanGames", "folders", "portableCopy", "covers", "ndsEmulator", "androidGames", "groupVersions", "libraryTab", "appsTab")
         "localeGroup" -> listOf("language", "clock")
-        "systemGroup" -> listOf("firstSetup", "gostexAgent", "network", "browserSearch", "browserQuickDownload", "defaultHome", "shield", "services", "settingsCopy", "remote", "about")
+        "systemGroup" -> listOf("firstSetup", "network", "browserGroup", "defaultHome", "shield", "services", "settingsCopy", "remote", "about")
+        "browserGroup" -> listOf("browserSearch", "browserQuickDownload")
         "firstSetup" -> listOf("setupStorage", "setupApps", "setupTorrBackend", "setupTorrServe", "setupTorrServer", "setupMediaAccess", "setupHome")
         "services" -> listOf("appCatalog", "vlcGostex", "torrBackend", "torrServer", "torrServeInstall", "revancedManager")
         "portableCopy" -> listOf("copyAction", "portablePreview")
@@ -2621,29 +2624,19 @@ private fun settingsTitle(section: String): Int = when {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             if (section != "root") {
                 val backLabel = tr(R.string.back)
-                Action("‹", icon = true, compact = true, modifier = Modifier.semantics { contentDescription = backLabel }, onClick = onBack)
+                CompactIconButton(CompactIcon.Back, backLabel, onClick = onBack)
                 Spacer(Modifier.width(12.dp))
             }
             Text(tr(settingsTitle(section)).uppercase(), modifier = Modifier.weight(1f), color = White, fontSize = 23.sp,
                 fontWeight = FontWeight.Black, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.width(8.dp))
             val closeLabel = tr(R.string.close)
-            Action("×", icon = true, compact = true, modifier = Modifier.semantics { contentDescription = closeLabel }, onClick = onClose)
+            CompactIconButton(CompactIcon.Close, closeLabel, onClick = onClose)
         }
         Spacer(Modifier.height(16.dp))
         Column(Modifier.weight(1f).verticalScroll(scrollState), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (section == "root") {
-                listOf(
-                    "homeOptions" to R.string.sections_create_hint,
-                    "appearanceGroup" to R.string.settings_appearance_summary,
-                    "mediaGroup" to R.string.settings_media_summary,
-                    "controller" to R.string.settings_controls_summary,
-                    "localeGroup" to R.string.settings_locale_summary,
-                    "systemGroup" to R.string.settings_system_summary,
-                    "updates" to R.string.updates_summary
-                ).forEach { (route, summary) -> key(route) {
-                    SettingRow(tr(settingsTitle(route)), tr(summary), rowFocus(route), onClick = { onSection(route) })
-                } }
+                SettingsHub(appVersion, ::rowFocus, onSection)
             } else if (section == "appearanceGroup") {
                 SettingRow(tr(R.string.settings_cards_title), modifier = rowFocus("appearance"), onClick = { onSection("appearance") })
                 SettingRow(tr(R.string.art_title), modifier = rowFocus("art"), onClick = { onSection("art") })
@@ -2651,9 +2644,9 @@ private fun settingsTitle(section: String): Int = when {
                 val batteryVisible = rememberBatteryVisible()
                 SettingRow(tr(R.string.battery_visibility), tr(if (batteryVisible) R.string.enabled else R.string.disabled), rowFocus("batteryStatus"), isSelected = batteryVisible, trailing = if (batteryVisible) "✓" else "—", onClick = { BatteryPreferences.visible(activity, !batteryVisible) })
             } else if (section == "mediaGroup") {
-                SettingRow(tr(R.string.downloads_library_group), tr(R.string.downloads_library_hint), rowFocus("libraryGroup"), onClick = { onSection("libraryGroup") })
-                SettingRow(tr(R.string.settings_playback_title), tr(R.string.settings_playback_summary), rowFocus("playback"), onClick = { onSection("playback") })
-                SettingRow(tr(R.string.media_player), tr(R.string.media_settings_summary), rowFocus("nowPlaying"), onClick = { onSection("nowPlaying") })
+                SettingRow(tr(R.string.downloads_library_group), modifier = rowFocus("libraryGroup"), onClick = { onSection("libraryGroup") })
+                SettingRow(tr(R.string.settings_playback_title), modifier = rowFocus("playback"), onClick = { onSection("playback") })
+                SettingRow(tr(R.string.media_player), modifier = rowFocus("nowPlaying"), onClick = { onSection("nowPlaying") })
                 SettingRow(tr(R.string.torr_download_channel), modifier = rowFocus("downloads"), onClick = { onSection("downloads") })
                 SettingRow(tr(R.string.movies_title), modifier = rowFocus("movies"), onClick = { activity.startActivity(Intent(activity, MovieLibraryActivity::class.java)) })
                 MediaAutoCoverSetting()
@@ -2670,11 +2663,13 @@ private fun settingsTitle(section: String): Int = when {
             } else if (section == "systemGroup") {
                 SettingsSystemGroupRows(activity, prefs, remoteAutoState, ::rowFocus, onSection)
             } else if (section == "gostexAgent") {
-                GostexAgentPanel(activity, initialFocus, mediaPlayback)
+                GostexAgentPanel(activity, initialFocus, mediaPlayback, voiceShortcut)
+            } else if (section == "browserGroup") {
+                BrowserGroupRows(activity, prefs, ::rowFocus)
             } else if (section == "firstSetup") {
                 InitialSetupSettings(activity, ::rowFocus, onCatalog = { onSection("setupApps") })
             } else if (section == "services") {
-                SettingRow(tr(R.string.app_catalog_title), tr(R.string.app_catalog_summary), rowFocus("appCatalog"), onClick = { onSection("appCatalog") })
+                SettingRow(tr(R.string.app_catalog_title), modifier = rowFocus("appCatalog"), onClick = { onSection("appCatalog") })
                 VlcGostexInstallSetting(activity, rowFocus("vlcGostex"))
                 TorrDownloadBackendSetting(activity, rowFocus("torrBackend"))
                 TorrServerStatusSetting(rowFocus("torrServer"))
@@ -2729,7 +2724,7 @@ private fun settingsTitle(section: String): Int = when {
         }
         Spacer(Modifier.height(14.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(if (appVersion.isEmpty()) "GOSTEX" else "GOSTEX / $appVersion", color = Muted, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
+            Text("GOSTEX", color = Muted, fontFamily = FontFamily.Monospace, fontSize = 11.sp)
             ControlHints(back = if (section == "root") R.string.close else R.string.back)
         }
     }
@@ -2760,23 +2755,24 @@ private fun settingsTitle(section: String): Int = when {
 ) {
     var focused by remember { mutableStateOf(false) }
     Surface(onClick = onClick, modifier = modifier.fillMaxWidth().touchSurface(onClick = onClick).semantics { selected = isSelected }.onFocusChanged { focused = it.isFocused },
-        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(0.dp)),
+        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(8.dp)),
         colors = ClickableSurfaceDefaults.colors(containerColor = Panel, focusedContainerColor = Lime),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
         border = ClickableSurfaceDefaults.border(focusedBorder = Border(BorderStroke(2.dp, Lime)))) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             if (leadingIcon != null) {
                 CompactGlyph(leadingIcon, Modifier.size(20.dp), if (focused) Ink else White)
                 Spacer(Modifier.width(8.dp))
             }
             Column(Modifier.weight(1f)) {
                 Text(title, color = if (focused) Ink else White, fontWeight = FontWeight.SemiBold,
-                    fontSize = 14.sp, lineHeight = 18.sp, maxLines = titleMaxLines, overflow = TextOverflow.Ellipsis)
+                    fontSize = 15.sp, lineHeight = 19.sp, maxLines = titleMaxLines, overflow = TextOverflow.Ellipsis)
                 if (value.isNotEmpty()) Text(value, Modifier.padding(top = 2.dp),
                     color = if (focused) Ink else Color(0xFFC1C1C6), fontSize = 13.sp, lineHeight = 17.sp)
             }
             Spacer(Modifier.width(12.dp))
-            Text(trailing, color = if (focused) Ink else Muted, fontSize = 20.sp)
+            if (trailing == "›") CompactGlyph(CompactIcon.Chevron, Modifier.size(17.dp), if (focused) Ink else Muted)
+            else Text(trailing, color = if (focused) Ink else Muted, fontSize = if (trailing.length <= 1) 19.sp else 14.sp)
         }
     }
 }
@@ -2913,6 +2909,7 @@ private fun OrbitSettingsReturnFocus(
     clockReturnFocus: FocusRequester,
     updateFocus: FocusRequester,
     settingsFocus: FocusRequester,
+    voiceFocus: FocusRequester,
     settingsOpenState: State<Boolean>,
     settingsInitialSectionState: State<String>,
     drawerWasOpenState: MutableState<Boolean>,
@@ -2946,6 +2943,7 @@ private fun OrbitSettingsReturnFocus(
                 clockReturnFocus
             }
             settingsInitialSection == "updates" -> updateFocus
+            settingsInitialSection == "gostexAgent" -> voiceFocus
             else -> settingsFocus
         }
         val restored = runCatching { target.requestFocus() }.getOrDefault(false)
@@ -3439,6 +3437,7 @@ private fun OrbitHeader(
                     MediaPlayerButton(session, Modifier.focusRequester(mediaFocus)) { mediaOpen = true }
                 }
                 if (rememberNetworkVisible()) NetworkStatusButton(activity)
+                VoiceShortcut(activity) { settingsInitialSection = "gostexAgent"; settingsOpen = true }
                 CompactIconButton(CompactIcon.Settings, tr(R.string.settings), modifier = Modifier.focusRequester(settingsFocus),
                     onClick = { settingsInitialSection = "root"; settingsOpen = true })
             }
@@ -3485,6 +3484,8 @@ private fun OrbitHeader(
             NetworkStatusButton(activity)
             Spacer(Modifier.width(6.dp))
         }
+        VoiceShortcut(activity) { settingsInitialSection = "gostexAgent"; settingsOpen = true }
+        Spacer(Modifier.width(6.dp))
         val settingsLabel = tr(R.string.settings)
         CompactIconButton(CompactIcon.Settings, settingsLabel, modifier = Modifier.focusRequester(settingsFocus),
             onClick = { settingsInitialSection = "root"; settingsOpen = true })
@@ -3697,8 +3698,8 @@ private fun SettingsLibraryGroupRows(activity: MainActivity, rowFocus: (String) 
     SettingRow(tr(R.string.library_rescan), if (activity.scanning) tr(R.string.scanning) else tr(activity.manualLibraryScanStatus ?: R.string.library_rescan_hint),
         rowFocus("rescanGames"), onClick = { if (!activity.scanning) activity.retryLegacyRecovery(manual = true) })
     SettingRow(tr(R.string.folders), modifier = rowFocus("folders"), onClick = { activity.manageFolders() })
-    SettingRow(tr(R.string.portable_copy_title), tr(R.string.portable_copy_summary), rowFocus("portableCopy"), onClick = { onSection("portableCopy") })
-    SettingRow(tr(R.string.covers_title), tr(R.string.covers_summary), rowFocus("covers"), onClick = { onSection("covers") })
+    SettingRow(tr(R.string.portable_copy_title), modifier = rowFocus("portableCopy"), onClick = { onSection("portableCopy") })
+    SettingRow(tr(R.string.covers_title), modifier = rowFocus("covers"), onClick = { onSection("covers") })
     NintendoDsEmulatorSetting(rowFocus("ndsEmulator"))
     AndroidGamesVisibilitySetting(rowFocus("androidGames"))
     GroupVersionsSetting(rowFocus("groupVersions"))
@@ -3715,11 +3716,26 @@ private fun SettingsSystemGroupRows(
     onSection: (String) -> Unit,
 ) {
     var remoteAuto by remoteAutoState
-    SettingRow(tr(R.string.initial_setup_title), tr(R.string.initial_setup_summary), rowFocus("firstSetup"),
+    SettingRow(tr(R.string.initial_setup_title), modifier = rowFocus("firstSetup"),
         onClick = { onSection("firstSetup") })
-    SettingRow(tr(R.string.gostex_agent_title), tr(R.string.gostex_agent_summary), rowFocus("gostexAgent"),
-        onClick = { onSection("gostexAgent") })
     SettingRow(tr(R.string.network_settings), modifier = rowFocus("network"), onClick = { activity.openNetworkSettings() })
+    SettingRow(tr(R.string.browser_title), modifier = rowFocus("browserGroup")) {
+        onSection("browserGroup")
+    }
+    DefaultHomeSetting(activity, rowFocus("defaultHome"))
+    SettingRow(tr(R.string.settings_device_title), modifier = rowFocus("shield"), onClick = { activity.openSettings() })
+    SettingRow(tr(R.string.settings_services_title), modifier = rowFocus("services"), onClick = { onSection("services") })
+    SettingRow(tr(R.string.settings_copy_title), modifier = rowFocus("settingsCopy"), onClick = { onSection("settingsCopy") })
+    SettingRow(tr(R.string.remote_autostart), tr(if (remoteAuto) R.string.enabled else R.string.disabled), rowFocus("remote"), isSelected = remoteAuto, trailing = if (remoteAuto) "✓" else "—", onClick = {
+        remoteAuto = !remoteAuto
+        prefs.edit().putBoolean("remoteAutostart", remoteAuto).apply()
+        if (remoteAuto) RemoteStartup.start(activity)
+    })
+    SettingRow(tr(R.string.about_title), modifier = rowFocus("about"), onClick = { onSection("about") })
+}
+
+@Composable
+private fun BrowserGroupRows(activity: MainActivity, prefs: android.content.SharedPreferences, rowFocus: (String) -> Modifier) {
     var browserSearch by remember(activity) { mutableStateOf(TvBrowserOptions.searchProvider(activity)) }
     SettingRow(tr(R.string.browser_settings_search_engine), browserSearch.displayName, rowFocus("browserSearch"), onClick = {
         val providers = BrowserSearchProvider.entries
@@ -3754,16 +3770,6 @@ private fun SettingsSystemGroupRows(
     BrowserTextZoomSettingRow(activity, prefs, rowFocus("browserTextZoom"))
     BrowserPageSettingRows(activity, prefs, rowFocus)
     BrowserHistorySettingRows(activity, prefs, rowFocus)
-    DefaultHomeSetting(activity, rowFocus("defaultHome"))
-    SettingRow(tr(R.string.settings_device_title), modifier = rowFocus("shield"), onClick = { activity.openSettings() })
-    SettingRow(tr(R.string.settings_services_title), tr(R.string.settings_services_summary), rowFocus("services"), onClick = { onSection("services") })
-    SettingRow(tr(R.string.settings_copy_title), tr(R.string.settings_copy_hint), rowFocus("settingsCopy"), onClick = { onSection("settingsCopy") })
-    SettingRow(tr(R.string.remote_autostart), tr(if (remoteAuto) R.string.enabled else R.string.disabled), rowFocus("remote"), isSelected = remoteAuto, trailing = if (remoteAuto) "✓" else "—", onClick = {
-        remoteAuto = !remoteAuto
-        prefs.edit().putBoolean("remoteAutostart", remoteAuto).apply()
-        if (remoteAuto) RemoteStartup.start(activity)
-    })
-    SettingRow(tr(R.string.about_title), tr(R.string.about_summary), rowFocus("about"), onClick = { onSection("about") })
 }
 
 @Composable @NonRestartableComposable

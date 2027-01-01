@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="agent_hub_voice">Сказать</string>
+    <string name="agent_hub_write">Написать</string>
+    <string name="agent_hub_speech">Android</string>
+    <string name="agent_hub_listening">Слушаю…</string>
+    <string name="agent_hub_downloads">Что качается?</string>
+    <string name="agent_hub_player">Что играет?</string>
+    <string name="agent_hub_connect">Подключить ИИ</string>
+    <string name="agent_hub_account">Аккаунт и модель</string>
+    <string name="agent_hub_choice">Подписка через Pi или OpenAI API</string>
+    <string name="agent_hub_subscription">Подписка или ключ в Pi</string>
+    <string name="agent_hub_shortcut">Микрофон на главной</string>
+    <string name="agent_hub_read">Показать на этом ТВ?</string>
+    <string name="agent_hub_show">Показать</string>
+    <string name="agent_hub_hidden">Раздел скрыт в настройках</string>
+    <string name="agent_hub_needs_ai">Для этого вопроса подключите ИИ. Черновик останется здесь.</string>
+    <string name="agent_hub_example">Например, «Открой загрузки»</string>
+    <string name="agent_hub_run">Выполнить</string>
+    <string name="agent_hub_pi_hint">Вход через Termux</string>
+    <string name="agent_hub_direct_hint">API оплачивается отдельно</string>
+    <string name="agent_hub_draft">Проверить вопрос</string>
+    <string name="agent_hub_access">Доступ к ТВ</string>
+    <string name="agent_hub_locked">В режиме «Только чат» команды отключены</string>
+    <string name="agent_hub_details">Какие данные передаются?</string>
+</resources>

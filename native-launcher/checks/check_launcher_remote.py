@@ -96,10 +96,12 @@ def main():
     keys(BACK)
     time.sleep(0.45)
     keys(UP, RIGHT, RIGHT, RIGHT, RIGHT, RIGHT)
+    expect('voice shortcut', 'Speak')
+    keys(RIGHT)
     expect('header', 'Settings')
     keys(OK)
-    expect('settings', 'Home sections')
-    keys(DOWN, DOWN, DOWN, DOWN, DOWN, OK)
+    expect('settings', 'GOSTEX assistant', present=['Home sections', 'System', 'Updates'])
+    keys(DOWN, DOWN, DOWN, RIGHT, OK)
     expect('system', 'Initial setup')
     keys(OK)
     picker_hint = ('No folder picker on this TV. You can use GOSTEX storage.' if no_picker else
@@ -112,8 +114,14 @@ def main():
         expect('private storage cancelled', 'Choose download folder', present=[picker_hint])
     keys(BACK)
     expect('parent', 'Initial setup')
-    keys(DOWN, OK)
-    expect('optional sign-in', 'Direct OpenAI API', present=['Subscriptions and API keys via Pi'])
+    keys(BACK)
+    expect('return from system', 'System')
+    keys(UP, UP, UP, OK)
+    expect('assistant', 'Speak', present=['Type', 'What’s downloading?', 'What’s playing?', 'Connect AI'])
+    keys(DOWN, DOWN, OK)
+    expect('connection methods', 'Subscription or key in Pi', present=['Direct OpenAI API'])
+    keys(DOWN)
+    expect('optional sign-in', 'Direct OpenAI API', present=['Subscription or key in Pi'])
     keys(OK)
     expect('direct setup', 'Enter API key', present=['platform.openai.com/api-keys'])
     # Exercise focus only. Never enter, submit or log credentials.
@@ -133,18 +141,19 @@ def main():
     expect('return from key editor', 'Enter API key')
     keys(BACK)
     time.sleep(0.3)
+    keys(UP, OK)
+    expect('Pi installer', 'Install Termux', present=['F-Droid · 0.118.3 · 114 MB', 'QR code and guide'],
+           absent=['github.com/termux/termux-app#installation'])
     keys(DOWN, OK)
-    expect('Pi installer', 'Install Termux', present=['F-Droid · 0.118.3 · 114 MB', 'Open Termux installation guide'])
-    keys(DOWN)
-    expect('Pi guide', 'Open Termux installation guide', present=['github.com/termux/termux-app#installation'])
+    expect('Pi guide', 'QR code and guide', present=['github.com/termux/termux-app#installation', 'Open guide on TV'])
     keys(UP)
     expect('back to Pi installer', 'Install Termux')
     keys(BACK)
-    expect('return from Pi guide', 'Subscriptions and API keys via Pi')
+    expect('return from Pi guide', 'Subscription or key in Pi')
+    keys(BACK)
+    expect('return from sign-in', 'Connect AI')
     keys(BACK)
     expect('return from assistant', 'GOSTEX assistant')
-    keys(BACK)
-    expect('return from system', 'System')
     keys(BACK)
     expect('close settings', 'Settings', present=['HOME'])
 
@@ -163,8 +172,16 @@ def main():
             ((UP,), 'English', 'Current language', 'Interface language', 'Language & clocks', 'Settings', 'HOME'),
         ]:
             keys(OK)
-            time.sleep(0.4)
-            keys(DOWN, DOWN, DOWN, DOWN, OK, OK)
+            # Recreating the app can make opening the first dialog slower.
+            # Check the initial focus before sending any directional keys.
+            assistant = {'English': 'GOSTEX assistant', 'Русский': 'Помощник GOSTEX',
+                         'Español': 'Asistente de GOSTEX'}[previous]
+            expect(f'{previous} drawer', assistant)
+            keys(DOWN, DOWN, DOWN)
+            expected_group = {'English': 'Language & clocks', 'Русский': 'Язык и часы',
+                              'Español': 'Idioma y relojes'}[previous]
+            expect(f'{previous} locale group', expected_group)
+            keys(OK, OK)
             expect(f'current language {previous}', previous)
             keys(*steps, OK)
             time.sleep(1.2)

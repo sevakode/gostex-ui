@@ -3,25 +3,38 @@ package tv.orbit.shield
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.compose.runtime.*
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.tv.material3.Border
+import androidx.tv.material3.ClickableSurfaceDefaults
+import androidx.tv.material3.LocalContentColor
+import androidx.tv.material3.Surface
+import androidx.tv.material3.Text
 
-internal data class DownloadIndicator(val running: Boolean, val queued: Boolean, val fraction: Float?)
-internal fun downloadIndicator(jobs: List<TorrDownloadJob>, progress: TorrDownloadProgress? = null): DownloadIndicator {
-    val running = jobs.firstOrNull { it.state == "running" }
-    val fraction = running?.takeIf { it.total > 0 }?.let { (downloadDisplayOffset(it, progress).toDouble() / it.total).toFloat() }
-    return DownloadIndicator(running != null, jobs.any { it.state == "queued" }, fraction)
+internal data class DownloadIndicator(val running: TorrDownloadJob?, val queued: Boolean) {
+    fun percent(progress: TorrDownloadProgress? = null): Int? =
+        running?.let { transferPercent(downloadDisplayOffset(it, progress), it.total) }
 }
+
+internal fun downloadIndicator(jobs: List<TorrDownloadJob>) =
+    DownloadIndicator(jobs.firstOrNull { it.state == "running" }, jobs.any { it.state == "queued" })
 
 internal object DownloadsNavigation {
     const val KEY = "downloads.tabVisible"
@@ -55,31 +68,56 @@ internal object DownloadsNavigation {
 @Composable internal fun DownloadsShortcut(active: Boolean, onClick: () -> Unit) {
     val jobs by TorrDownloadStore.jobs.collectAsStateWithLifecycle()
     val journalState by TorrDownloadStartup.state.collectAsStateWithLifecycle()
-    val liveProgress by TorrDownloadLiveProgress.current.collectAsStateWithLifecycle()
-    val state = remember(jobs, liveProgress, journalState) {
-        downloadIndicator(if (journalState == TorrDownloadStartupState.READY) jobs else emptyList(), liveProgress)
+    // Progress reports must not rescan the journal or recompose the icon for every write.
+    val state = remember(jobs, journalState) {
+        downloadIndicator(if (journalState == TorrDownloadStartupState.READY) jobs else emptyList())
     }
-    val progress = state.fraction
+    val percent = if (state.running == null) null else {
+        val progress = TorrDownloadLiveProgress.current.collectAsStateWithLifecycle()
+        remember(state, progress) { derivedStateOf { state.percent(progress.value) } }.value
+    }
     val description = when {
         journalState == TorrDownloadStartupState.FAILED -> tr(R.string.torr_download_failed)
         journalState != TorrDownloadStartupState.READY -> tr(R.string.torr_download_loading)
-        progress != null -> tr(R.string.downloads_indicator_progress, (progress * 100).toInt())
-        state.running -> tr(R.string.downloads_indicator_active)
+        percent != null -> tr(R.string.downloads_indicator_progress, percent)
+        state.running != null -> tr(R.string.downloads_indicator_active)
         state.queued -> tr(R.string.downloads_indicator_queued)
         else -> tr(R.string.torr_download_channel)
     }
-    Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
-        CompactIconButton(CompactIcon.Download, description, active = active, onClick = onClick)
-        if (state.running || state.queued) Canvas(Modifier.size(36.dp).align(Alignment.Center)) {
-            if (progress == null) drawCircle(Color(0xFFCCFF00), radius = 3.dp.toPx(),
-                center = androidx.compose.ui.geometry.Offset(size.width - 4.dp.toPx(), 4.dp.toPx()))
+    // Retain one focus target as the arrow turns into a meter and back.
+    val lime = Color(0xFFCCFF00)
+    Surface(
+        onClick = onClick,
+        modifier = Modifier.size(40.dp).touchSurface(onClick = onClick).semantics { contentDescription = description },
+        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(4.dp)),
+        colors = ClickableSurfaceDefaults.colors(
+            containerColor = if (active) Color(0xFF303034) else Color(0xFF202024),
+            contentColor = if (active || state.running != null || state.queued) lime else Color(0xFFF5F5F5),
+            focusedContainerColor = lime, focusedContentColor = Color(0xFF0A0A0A),
+        ),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
+        border = ClickableSurfaceDefaults.border(focusedBorder = Border(BorderStroke(2.dp, lime))),
+    ) {
+        Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
+            val tint = LocalContentColor.current
+            if (percent == null) CompactGlyph(CompactIcon.Download, Modifier.size(20.dp), tint)
             else {
-                val width = 2.dp.toPx()
-                val inset = width / 2
-                drawArc(Color(0xFFCCFF00), startAngle = -90f,
-                    sweepAngle = (360f * progress).coerceAtLeast(4f),
-                    useCenter = false, topLeft = androidx.compose.ui.geometry.Offset(inset, inset),
-                    size = Size(size.width - width, size.height - width), style = Stroke(width, cap = StrokeCap.Round))
+                // The accessible label already includes the number. Fit the visual glyph inside the ring.
+                val size = with(LocalDensity.current) { (if (percent == 100) 11.dp else 13.dp).toSp() }
+                Text("$percent%", Modifier.clearAndSetSemantics {}, color = tint, fontWeight = FontWeight.Bold,
+                    fontSize = size, lineHeight = size, maxLines = 1)
+            }
+            if (state.running != null || state.queued) Canvas(Modifier.size(36.dp)) {
+                if (percent != null) {
+                    val width = 2.dp.toPx()
+                    val inset = width / 2
+                    drawCircle(tint.copy(alpha = .24f), radius = size.minDimension / 2 - inset, style = Stroke(width))
+                    drawArc(tint, startAngle = -90f, sweepAngle = 360f * percent / 100,
+                        useCenter = false, topLeft = Offset(inset, inset),
+                        size = Size(size.width - width, size.height - width), style = Stroke(width))
+                }
+                if (state.queued || percent == null) drawCircle(tint, radius = 2.5.dp.toPx(),
+                    center = Offset(size.width - 2.5.dp.toPx(), 2.5.dp.toPx()))
             }
         }
     }

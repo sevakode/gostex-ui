@@ -8,7 +8,7 @@ import zipfile
 
 from check_game_metadata import validate_metadata
 from check_public_release import ROOT, check
-from check_release_assets import ENGINE, ENGINE_FILES, check_release_assets, source_inventory
+from check_release_assets import ENGINE, ENGINE_FILES, VOICE_JNI, VOICE_MODEL, check_release_assets, source_inventory
 
 
 class PublicReleaseCheckTest(unittest.TestCase):
@@ -143,6 +143,11 @@ class ReleaseInventoryTest(unittest.TestCase):
         self.assertEqual([], self.package_issues(extras=[ENGINE, *ENGINE_FILES, 'assets/dexopt/baseline.prof']))
         self.assertTrue(self.package_issues(extras=[ENGINE]))
         self.assertTrue(self.package_issues(extras=ENGINE_FILES))
+
+    def test_voice_requires_exact_model_and_library(self):
+        for extras in ([VOICE_JNI], [VOICE_MODEL], [VOICE_JNI, VOICE_MODEL], ['assets/voice/other.bin']):
+            self.assertTrue(self.package_issues(extras=extras))
+        self.assertTrue(self.package_issues(omit='assets/third-party/whisper/MODEL-LICENSE.txt'))
 
     def test_missing_and_duplicate_notices(self):
         name = next(name for name in self.files if name.endswith('-NOTICE.txt'))

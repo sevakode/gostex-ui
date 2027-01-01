@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="agent_reply_title">Озвучивать ответы</string>
+    <string name="agent_reply_unavailable">Нет офлайн-голоса для этого языка</string>
+</resources>

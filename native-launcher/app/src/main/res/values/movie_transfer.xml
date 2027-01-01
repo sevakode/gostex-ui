@@ -1,0 +1,8 @@
+<resources>
+    <style name="MovieTransfer" parent="@android:style/Theme.Material.Dialog.Alert">
+        <item name="android:colorBackgroundFloating">#1F1F21</item>
+        <item name="android:colorAccent">#CCFF00</item>
+        <item name="android:windowMinWidthMajor">52%</item>
+        <item name="android:windowMinWidthMinor">90%</item>
+    </style>
+</resources>

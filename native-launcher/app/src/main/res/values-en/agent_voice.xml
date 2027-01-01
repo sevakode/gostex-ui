@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="agent_voice_prompt">Say your command</string>
+    <string name="agent_voice_unavailable">Voice unavailable. Type your command.</string>
+    <string name="agent_voice_permission">Allow microphone access or type your command.</string>
+    <string name="agent_voice_network">Voice connection lost. Try again or type.</string>
+    <string name="agent_voice_retry">Try speaking again or type your command.</string>
+    <string name="agent_voice_mode">Voice input</string>
+    <string name="agent_voice_panel">Android in GOSTEX</string>
+    <string name="agent_voice_dialog">Android dialog</string>
+    <string name="agent_voice_starting">Starting microphone…</string>
+    <string name="agent_voice_hearing">Hearing speech…</string>
+    <string name="agent_voice_processing">Recognizing…</string>
+    <string name="agent_voice_no_match">No speech recognized. Try again.</string>
+    <string name="agent_voice_audio">Could not start the microphone.</string>
+    <string name="agent_voice_auto">Auto · %1$s</string>
+    <string name="agent_voice_android_retry">Try Android voice</string>
+    <string name="agent_voice_whisper">Whisper</string>
+    <string name="agent_voice_chatgpt">ChatGPT</string>
+    <string name="agent_voice_openai">OpenAI</string>
+</resources>

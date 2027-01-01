@@ -14,7 +14,7 @@ import zipfile
 import zlib
 
 from check_game_metadata import unique_object
-from check_release_assets import check_public_catalog, check_release_assets
+from check_release_assets import VOICE_MODEL, check_public_catalog, check_release_assets
 
 ROOT = Path(__file__).resolve().parents[2]
 MAX_CATALOG_BYTES = 1024 * 1024
@@ -101,7 +101,9 @@ def check(apk: Path, license_paths: list[Path], artwork_manifest: Path | None = 
                         issues.append('APK catalog references bundled game images.')
                 except (ValueError, UnicodeError, zipfile.BadZipFile, RuntimeError):
                     issues.append('APK catalog cannot be safely parsed.')
+            # Only the full inventory check below can approve this exact model by digest.
             forbidden = sum(1 for entry in entries if entry.filename.startswith('assets/') and
+                            not (release_root is not None and entry.filename == VOICE_MODEL) and
                             Path(entry.filename.lower()).suffix in PRIVATE_ASSET_EXTENSIONS)
             if forbidden:
                 issues.append(f'APK contains {forbidden} prohibited asset file(s).')

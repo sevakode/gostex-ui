@@ -14,16 +14,29 @@ check = r'''
 fun main() = kotlinx.coroutines.runBlocking {
     fun job(state: String, offset: Long = 0, total: Long = 100) =
         TorrDownloadJob("id", "hash", 0, total, "name", "tree", "doc", "name", offset = offset, state = state)
-    check(downloadIndicator(emptyList()) == DownloadIndicator(false, false, null))
-    check(downloadIndicator(listOf(job("paused"), job("error"), job("done"))) == DownloadIndicator(false, false, null))
-    check(downloadIndicator(listOf(job("queued"))) == DownloadIndicator(false, true, null))
-    check(downloadIndicator(listOf(job("queued"), job("running", 50))) == DownloadIndicator(true, true, .5f))
-    check(downloadIndicator(listOf(job("running", 5, 0))) == DownloadIndicator(true, false, null))
-    check(downloadIndicator(listOf(job("running", 200))) == DownloadIndicator(true, false, 1f))
-    check(downloadIndicator(listOf(job("running", -1))) == DownloadIndicator(true, false, 0f))
+    check(downloadIndicator(emptyList()) == DownloadIndicator(null, false))
+    check(downloadIndicator(listOf(job("paused"), job("error"), job("done"))) == DownloadIndicator(null, false))
+    check(downloadIndicator(listOf(job("queued"))) == DownloadIndicator(null, true))
+    val mixed = downloadIndicator(listOf(job("queued"), job("running", 50)))
+    check(mixed.queued && mixed.percent() == 50)
+    val unknown = downloadIndicator(listOf(job("running", 5, 0)))
+    check(unknown.running != null && !unknown.queued && unknown.percent() == null)
+    check(downloadIndicator(listOf(job("running", 200))).percent() == 100)
+    check(downloadIndicator(listOf(job("running", -1))).percent() == 0)
     val running = job("running", 20)
     val live = TorrDownloadProgress("id", 70)
-    check(downloadIndicator(listOf(running), live) == DownloadIndicator(true, false, .7f))
+    val single = downloadIndicator(listOf(running))
+    check(!single.queued && single.percent(live) == 70)
+    check(single.percent(TorrDownloadProgress("other", 80)) == 20)
+    check(single.percent(TorrDownloadProgress("id", 5)) == 20)
+    check(downloadIndicator(listOf(job("paused", 30))).percent(live) == null)
+    // Neither a Float-rounded 1.0 nor a Double-rounded Long ratio may announce completion.
+    for (total in listOf(18_001_529_477L, Long.MAX_VALUE)) {
+        val large = downloadIndicator(listOf(job("running", total - 1, total)))
+        check(large.percent() == 99)
+        check(large.percent(TorrDownloadProgress("id", total)) == 100)
+    }
+    for (offset in 0L..100L) check(single.copy(running = running.copy(offset = offset)).percent() == offset.toInt())
     check(downloadDisplayOffset(running, null) == 20L)
     check(downloadDisplayOffset(running, TorrDownloadProgress("other", 90)) == 20L)
     check(downloadDisplayOffset(running, TorrDownloadProgress("id", 10)) == 20L)
@@ -65,5 +78,5 @@ with tempfile.TemporaryDirectory(prefix='gostex-indicator-') as td:
     runtime = ':'.join(map(str, [COMPILER[1], COMPILER[4]]))
     subprocess.run([str(JAVA), '-cp', ':'.join(map(str, COMPILER)), 'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler',
                     '-no-stdlib', '-no-reflect', '-classpath', runtime, '-d', str(folder / 'classes'), str(source),
-                    str(src / 'HttpDownloadAdmission.kt')], check=True)
+                    str(src / 'HttpDownloadAdmission.kt'), str(src / 'TorrStatusLogic.kt')], check=True)
     subprocess.run([str(JAVA), '-cp', f'{folder / "classes"}:{runtime}', 'tv.orbit.shield.IndicatorKt'], check=True)

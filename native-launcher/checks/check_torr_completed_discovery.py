@@ -25,7 +25,7 @@ assert "offerPartials = episode == null && source.fileIndex == null && source.fi
 offline_order = order[:order.index("private fun cancelPendingTorrentPlayback(")]
 prepare = library[library.index("private fun prepareTorrent("):library.index("private fun showTorrentGrowing(")]
 cancel = library[library.index("private fun cancelPendingTorrentPlayback("):library.index("private fun prepareTorrent(")]
-options = library[library.index("SettingRow(tr(R.string.movies_source_options)"):]
+options = library[library.index("CompactIconButton(CompactIcon.Settings, tr(R.string.movies_source_options)"):]
 assert options.index("cancelPendingTorrentPlayback()") < options.index("AlertDialog.Builder")
 begin = prepare[prepare.index("val generation = ++requestGeneration"):prepare.index("busy = true;")]
 assert "torrentPlaybackGeneration = generation" in begin

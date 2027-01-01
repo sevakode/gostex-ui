@@ -776,7 +776,7 @@ private fun TorrDownloadJobRowUi(
     removeJobRecord: (String) -> Unit,
     hideFinished: (TorrDownloadJob) -> Unit,
 ) {
-    val liveProgress by liveProgressState
+    val liveProgress = if (job.state == "running") liveProgressState.value else null
     var folderAccessReturnFocus by folderAccessReturnFocusState
     var folderAccessFromGame by folderAccessFromGameState
     val folderAccessBusy by folderAccessBusyState
@@ -833,11 +833,7 @@ private fun TorrDownloadJobRowUi(
             job.error == TORR_WAITING_SERVER -> R.string.torr_download_waiting_server
             else -> R.string.torr_download_queued
         }
-        "running" -> when (job.error) {
-            "retrying" -> R.string.torr_download_retrying
-            "waiting_network" -> R.string.torr_download_waiting_network
-            else -> R.string.torr_download_running
-        }
+        "running" -> job.runningStatus()
         "paused" -> R.string.torr_download_paused
         "done" -> R.string.torr_download_done
         "finalizing" -> R.string.torr_download_finalizing
@@ -857,7 +853,7 @@ private fun TorrDownloadJobRowUi(
         }
     }
     val displayOffset = downloadDisplayOffset(job, liveProgress)
-    val percent = if (job.total == 0L) { if (job.state == "done") 100 else 0 } else (displayOffset.toDouble() / job.total * 100).toInt().coerceIn(0, 100)
+    val percent = transferPercent(displayOffset, job.total) ?: if (job.state == "done") 100 else null
     val httpTorrent = job.http != null && job.finalName.endsWith(".torrent", ignoreCase = true)
     val torrentVideo = job.http == null && job.total > 0 && TorrPlayback.isVideo(job.finalName) && job.error != "video_invalid"
     val videoControl = if (!torrentVideo || restoreAccess) null else when (job.state) {
@@ -893,15 +889,15 @@ private fun TorrDownloadJobRowUi(
         }
         else -> ""
     }
-    val summary = "${tr(label)} · $percent%" + if (action.isNotEmpty()) " · $action" else ""
+    val play = torrentVideo && !restoreAccess
+    val showMeter = job.state in setOf("running", "queued", "paused")
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        SettingRow(job.name, summary, modifier = Modifier.weight(1f).bringIntoViewRequester(jobInView).focusRequester(jobFocus)
+        val row = Modifier.weight(1f).bringIntoViewRequester(jobInView).focusRequester(jobFocus)
             .then(if (rebindFocus != null) Modifier.focusRequester(rebindFocus) else Modifier)
-            .then(if (pageFocus != null) Modifier.focusRequester(pageFocus) else Modifier),
-            trailing = if (torrentVideo && !restoreAccess) "" else "›",
-            leadingIcon = CompactIcon.Play.takeIf { torrentVideo && !restoreAccess }, onClick = {
-            if (restoreAccess) { restoreFolderAccess(job, false); return@SettingRow }
-            if (folderAccessBusy || folderAccessRequest != null) return@SettingRow
+            .then(if (pageFocus != null) Modifier.focusRequester(pageFocus) else Modifier)
+        val click: () -> Unit = click@{
+            if (restoreAccess) { restoreFolderAccess(job, false); return@click }
+            if (folderAccessBusy || folderAccessRequest != null) return@click
             runCatching {
                 if (torrentVideo) {
                     if (videoControlsAvailable()) activity.playTorrentJob(job)
@@ -932,7 +928,17 @@ private fun TorrDownloadJobRowUi(
                     else -> Unit
                 }
             }.onFailure { activity.torrDownloadMessage = activity.getString(R.string.torr_download_failed) }
-        })
+        }
+        if (showMeter) {
+            val meter = activity.fileMeter(job, displayOffset, label, rememberDownloadSpeed(job))
+            TransferRow(meter.copy(label = job.name.ifBlank { meter.label },
+                detail = if (action.isNotEmpty()) "${meter.detail} · $action" else meter.detail),
+                modifier = row, play = play, onClick = click)
+        } else {
+            val summary = listOfNotNull(tr(label), percent?.let { "$it%" }, action.takeIf { it.isNotEmpty() }).joinToString(" · ")
+            SettingRow(job.name, summary, modifier = row, trailing = if (play) "" else "›",
+                leadingIcon = CompactIcon.Play.takeIf { play }, onClick = click)
+        }
         if (videoControl != null) {
             val pause = videoControl == R.string.torr_download_pause
             CompactIconButton(
@@ -968,11 +974,6 @@ private fun TorrDownloadJobRowUi(
             else -> R.string.torr_folder_access_check
         }),
         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = Color.LightGray, fontSize = 12.sp)
-    if (job.state in setOf("running", "queued", "paused") && job.total > 0) {
-        Box(Modifier.fillMaxWidth().height(3.dp).background(Color(0xFF38383C))) {
-            Box(Modifier.fillMaxWidth(percent / 100f).height(3.dp).background(Color(0xFFCCFF00)))
-        }
-    }
     val gameAction = if (job.state == "done") downloadGameAction(job) else null
     if (gameAction != null) {
         // Without the read grant the import or archive check could only fail; regrant the exact folder first.

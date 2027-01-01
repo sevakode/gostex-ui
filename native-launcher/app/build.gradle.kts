@@ -8,6 +8,7 @@ plugins {
 val androidVersionFile = providers.gradleProperty("gostex.androidVersionFile").orElse("version.properties")
 val releaseVersion = Properties().apply { rootProject.file(androidVersionFile.get()).inputStream().use { load(it) } }
 val torrServerBundle = providers.gradleProperty("gostex.torrServerBundle").orNull?.let { rootProject.file(it) }
+val whisperBundle = providers.gradleProperty("gostex.whisperBundle").orNull?.let { rootProject.file(it) }
 android {
     namespace = "tv.orbit.shield"
     compileSdk { version = release(37) { minorApiLevel = 2 } }
@@ -17,8 +18,17 @@ android {
         targetSdk = 36
         versionCode = releaseVersion.getProperty("code").toInt()
         versionName = releaseVersion.getProperty("name")
+        buildConfigField("boolean", "LOCAL_WHISPER", (whisperBundle != null).toString())
     }
-    buildFeatures { compose = true }
+    buildFeatures { compose = true; buildConfig = true }
+    whisperBundle?.let { voice ->
+        sourceSets.getByName("main") {
+            jniLibs.srcDir(voice.resolve("jniLibs"))
+            assets.srcDir(voice.resolve("assets"))
+        }
+        // AssetManager can map the model directly, with no extraction or Java byte array.
+        androidResources.noCompress += "bin"
+    }
     torrServerBundle?.let { bundle ->
         sourceSets.getByName("main") {
             jniLibs.srcDir(bundle.resolve("jniLibs"))
@@ -51,6 +61,29 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+}
+whisperBundle?.let { dir ->
+    val model = dir.resolve("assets/voice/tiny.bin")
+    val library = dir.resolve("jniLibs/arm64-v8a/libgostex_whisper.so")
+    val verify = tasks.register("verifyWhisperBundle") {
+        inputs.files(model, library)
+        doLast {
+            val hash = MessageDigest.getInstance("SHA-256")
+            model.inputStream().use { source ->
+                val buffer = ByteArray(65536)
+                while (true) {
+                    val count = source.read(buffer)
+                    if (count < 0) break
+                    hash.update(buffer, 0, count)
+                }
+            }
+            check(library.isFile && library.length() > 0 && hash.digest().joinToString("") { "%02x".format(it) }
+                == "818710568da3ca15689e31a743197b520007872ff9576237bda97bd1b469c3d7") {
+                "Invalid Whisper bundle. Run tools/release/prepare_whisper.py."
+            }
+        }
+    }
+    tasks.named("preBuild") { dependsOn(verify) }
 }
 torrServerBundle?.let { bundle ->
     val executable = bundle.resolve("jniLibs/arm64-v8a/libgostex_torrserver.so")

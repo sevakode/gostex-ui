@@ -6,7 +6,8 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 CACHE = ROOT / '.tools/native/gradle-cache/caches/modules-2/files-2.1'
 JAVA = ROOT / '.tools/native/jdk/jdk-21.0.13+9/Contents/Home/bin/java'
-JSON = next((Path.home() / '.gradle/caches/modules-2/files-2.1/org.json/json/20180813').glob('*/*.jar'))
+JSON = next(path for base in (CACHE, Path.home() / '.gradle/caches/modules-2/files-2.1')
+            for path in (base / 'org.json/json/20180813').glob('*/*.jar'))
 
 def jar(group, artifact, version):
     return next((CACHE / group / artifact / version).glob('*/*.jar'))
@@ -88,7 +89,12 @@ private fun checkTorrentSourceSwitch() {
     check(MovieLibraryStore.reserveTorrentRemoval(ctx, hash))
     MovieLibraryStore.endTorrentRemoval(hash)
 
-    check(MovieLibraryStore.remove(ctx, movie.id))
+    val confirmed = updated.copy(sources = listOf(alternate, switched))
+    check(!MovieLibraryStore.remove(ctx, updated))
+    check(!MovieLibraryStore.remove(ctx, confirmed.copy(title = "Stale")))
+    check(MovieLibraryStore.read(ctx) == listOf(unrelated, confirmed))
+    check(MovieLibraryStore.remove(ctx, confirmed))
+    check(!MovieLibraryStore.remove(ctx, confirmed))
     check(!MovieLibraryStore.switchTorrentSource(ctx, movie.id, switched, MovieTorrentRef(hash, TorrBackend.EXTERNAL)))
     check(MovieLibraryStore.read(ctx) == listOf(unrelated))
 }

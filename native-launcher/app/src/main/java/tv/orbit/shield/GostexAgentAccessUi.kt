@@ -2,6 +2,7 @@ package tv.orbit.shield
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
@@ -43,8 +44,14 @@ internal fun AgentAccessDialog(current: AgentAccessMode, close: (AgentAccessMode
                 if (selected) Modifier.focusRequester(focus) else Modifier,
                 isSelected = selected, trailing = if (selected) "✓" else "") { close(mode) }
         }
-        Text(tr(R.string.gostex_agent_reads), color = Color(0xFFC1C1C6), fontSize = 14.sp, lineHeight = 19.sp)
-        Text(tr(R.string.gostex_agent_access_history), color = Color(0xFFC1C1C6), fontSize = 14.sp, lineHeight = 19.sp)
+        val details = remember { mutableStateOf(false) }
+        SettingRow(tr(R.string.agent_hub_details), trailing = if (details.value) "−" else "+") {
+            details.value = !details.value
+        }
+        if (details.value) {
+            Text(tr(R.string.gostex_agent_reads), color = Color(0xFFC1C1C6), fontSize = 14.sp, lineHeight = 19.sp)
+            Text(tr(R.string.gostex_agent_access_history), color = Color(0xFFC1C1C6), fontSize = 14.sp, lineHeight = 19.sp)
+        }
         SettingRow(tr(R.string.back)) { close(null) }
         LaunchedEffect(current) {
             withFrameNanos { }

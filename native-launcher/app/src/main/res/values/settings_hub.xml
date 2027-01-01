@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="hub_home">Home sections</string>
+    <string name="hub_updates">Updates</string>
+    <string name="hub_tagline">Voice and chat</string>
+</resources>

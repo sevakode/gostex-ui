@@ -18,6 +18,9 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -84,6 +87,34 @@ internal fun openMediaLibrary(context: Context, id: String? = null, playIfSingle
     })
 }
 
+@Composable private fun MediaBadgeLabel(movieId: String, badge: MediaDownloadBadge, modifier: Modifier) {
+    val value = when (badge) {
+        is MediaDownloadBadge.Running -> {
+            val active by remember(movieId) { MediaDownloadBadges.activeJob(movieId) }
+                .collectAsStateWithLifecycle(initialValue = null)
+            val percent = badge.percent?.let { tr(R.string.prefetch_progress_badge, it) }
+                ?: tr(R.string.downloads_indicator_active)
+            val speed = active?.let { job ->
+                val rate = rememberDownloadSpeed(job)
+                if (job.runningStatus() != R.string.torr_download_running) tr(job.runningStatus())
+                else rate?.let { downloadSpeedLabel(LocalContext.current, it) }
+            }
+            listOfNotNull(percent, speed).joinToString("  ·  ")
+        }
+        is MediaDownloadBadge.Paused -> badge.percent?.let { "$it%" } ?: tr(R.string.torr_download_paused)
+        is MediaDownloadBadge.Completed -> tr(R.string.prefetch_badge, badge.count)
+    }
+    Row(modifier.background(Color(0xEF101010)).padding(horizontal = 7.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (badge is MediaDownloadBadge.Paused) {
+            val label = tr(R.string.torr_download_paused)
+            CompactGlyph(CompactIcon.Pause, Modifier.size(15.dp).semantics { contentDescription = label }, Color.White)
+        }
+        Text(value, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp,
+            maxLines = 2, overflow = TextOverflow.Ellipsis)
+    }
+}
+
 @Composable internal fun MediaTile(
     movie: SavedMovie, modifier: Modifier = Modifier, onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null, onFocus: () -> Unit = {}, favorite: Boolean = false, portrait: Boolean = false
@@ -91,10 +122,10 @@ internal fun openMediaLibrary(context: Context, id: String? = null, playIfSingle
     var focused by remember { mutableStateOf(false) }
     val downloadBadge = remember(movie.id) { MediaDownloadBadges.observe(movie.id) }
     val badge by downloadBadge.collectAsStateWithLifecycle(initialValue = null)
-    val key = "movie:${movie.id}"
     Column(modifier) {
         Surface(onClick = onClick, onLongClick = onLongClick,
             modifier = Modifier.fillMaxWidth().aspectRatio(if (portrait) 2f / 3f else TileLayout.aspectRatio)
+                .semantics { contentDescription = movie.title }
                 .touchSurface(onLongClick = onLongClick, onClick = onClick)
                 .onFocusChanged { focused = it.isFocused; if (it.isFocused) onFocus() },
             shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(0.dp)),
@@ -102,24 +133,21 @@ internal fun openMediaLibrary(context: Context, id: String? = null, playIfSingle
             scale = ClickableSurfaceDefaults.scale(focusedScale = 1.03f),
             border = ClickableSurfaceDefaults.border(border = Border(BorderStroke(1.dp, Color(0xFF424244))), focusedBorder = Border(BorderStroke(2.dp, Color(0xFFCCFF00))))
         ) {
-            val cover = LocalManagedCovers.current[key]
-            val torrentArtwork = if (cover?.manual.isNullOrEmpty() && cover?.original.isNullOrEmpty()) {
-                mediaTorrentArtwork(movie, LocalManagedCovers.current, LocalManagedCoverOptions.current.choices)
-            } else ""
             Box(Modifier.fillMaxSize()) {
-                CoverArtwork(cover?.manual?.takeIf { it.isNotEmpty() } ?: cover?.original?.ifEmpty { torrentArtwork } ?: torrentArtwork,
-                    Modifier.fillMaxSize(), key, movie.title)
-                if (favorite) FavoriteBadge(Modifier.align(Alignment.TopEnd).padding(7.dp))
-                val badgeText = when (val current = badge) {
-                    is MediaDownloadBadge.Running -> tr(R.string.prefetch_progress_badge, current.percent)
-                    is MediaDownloadBadge.Completed -> tr(R.string.prefetch_badge, current.count)
-                    null -> null
+                MediaArtwork(movie, Modifier.fillMaxSize())
+                val progress = (badge as? MediaDownloadBadge.Running)?.percent
+                    ?: (badge as? MediaDownloadBadge.Paused)?.percent
+                progress?.let { percent ->
+                    Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(4.dp).background(Color(0xCE101010))) {
+                        Spacer(Modifier.fillMaxHeight().fillMaxWidth(percent / 100f).background(Color(0xFFCCFF00)))
+                    }
                 }
-                if (badgeText != null) Text(badgeText, modifier = Modifier.align(Alignment.BottomStart).padding(5.dp).background(Color(0xDD101010)).padding(horizontal = 6.dp, vertical = 3.dp), color = Color.White, fontSize = 11.sp, maxLines = 1)
+                if (favorite) FavoriteBadge(Modifier.align(Alignment.TopEnd).padding(7.dp))
+                badge?.let { MediaBadgeLabel(movie.id, it, Modifier.align(Alignment.BottomStart).padding(8.dp)) }
             }
         }
         Spacer(Modifier.height(TileLayout.titleGap))
-        Text(movie.title, color = if (focused) Color(0xFFCCFF00) else Color.White,
+        Text(movie.title, modifier = Modifier.clearAndSetSemantics { }, color = if (focused) Color(0xFFCCFF00) else Color.White,
             fontWeight = FontWeight.Bold, fontSize = TileLayout.titleSize, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }

@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="agent_hub_voice">Speak</string>
+    <string name="agent_hub_write">Type</string>
+    <string name="agent_hub_speech">Android</string>
+    <string name="agent_hub_listening">Listening…</string>
+    <string name="agent_hub_downloads">What’s downloading?</string>
+    <string name="agent_hub_player">What’s playing?</string>
+    <string name="agent_hub_connect">Connect AI</string>
+    <string name="agent_hub_account">Account and model</string>
+    <string name="agent_hub_choice">Pi subscriptions or OpenAI API</string>
+    <string name="agent_hub_subscription">Subscription or key in Pi</string>
+    <string name="agent_hub_shortcut">Microphone on Home</string>
+    <string name="agent_hub_read">Show on this TV?</string>
+    <string name="agent_hub_show">Show</string>
+    <string name="agent_hub_hidden">This section is hidden</string>
+    <string name="agent_hub_needs_ai">Connect AI for this question. Your draft stays here.</string>
+    <string name="agent_hub_example">Try “Open downloads”</string>
+    <string name="agent_hub_run">Run command</string>
+    <string name="agent_hub_pi_hint">Sign in with Termux</string>
+    <string name="agent_hub_direct_hint">Separate API billing</string>
+    <string name="agent_hub_draft">Review question</string>
+    <string name="agent_hub_access">TV access</string>
+    <string name="agent_hub_locked">TV commands are off in Chat only</string>
+    <string name="agent_hub_details">What data is shared?</string>
+</resources>

@@ -141,8 +141,10 @@ jobs:
           printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$GOSTEX_ANDROID_KEYSTORE"
           chmod 600 "$GOSTEX_ANDROID_KEYSTORE"
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-37.2' 'build-tools;36.0.0'
-          bundle_args=()
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-37.2' 'build-tools;36.0.0' 'ndk;28.2.13676358' 'cmake;3.31.6'
+          python3 -B native-launcher/tools/release/prepare_whisper.py --sdk "$ANDROID_HOME" \
+            --work "$RUNNER_TEMP/whisper-source" --bundle "$RUNNER_TEMP/whisper-bundle"
+          bundle_args=("-Pgostex.whisperBundle=$RUNNER_TEMP/whisper-bundle")
           if [[ "$BUNDLE_TORRSERVER" == true ]]; then
             bundle_args+=("-Pgostex.torrServerBundle=$RUNNER_TEMP/torrserver-bundle")
           fi
@@ -157,6 +159,11 @@ jobs:
             native-launcher/checks/check_gostex_agent.py \
             native-launcher/checks/check_pi_agent.py \
             native-launcher/checks/check_pi_access.py \
+            native-launcher/checks/check_agent_local.py \
+            native-launcher/checks/check_agent_voice.py \
+            native-launcher/checks/check_agent_audio.py \
+            native-launcher/checks/check_agent_reply.py \
+            native-launcher/checks/check_pi_wizard.py \
             native-launcher/checks/check_translations.py \
             native-launcher/checks/check_release_info.py \
             native-launcher/checks/test_game_metadata.py \

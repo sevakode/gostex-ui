@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="agent_local_downloads_empty">Нет активных загрузок</string>
+    <string name="agent_local_downloads_unavailable">Загрузки недоступны</string>
+    <string name="agent_local_player_access">Для плеера нужен доступ к уведомлениям</string>
+    <string name="agent_local_player_empty">Активный плеер не найден</string>
+    <string name="agent_local_player_changing">Перемотка или переключение</string>
+</resources>

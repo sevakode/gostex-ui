@@ -5,7 +5,11 @@ import android.content.Context
 import android.net.Uri
 import android.os.SystemClock
 import android.view.View
+import android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
@@ -22,6 +26,19 @@ internal fun TorrDownloadRecoveryWait.messageResource() = when (this) {
     TorrDownloadRecoveryWait.UNMETERED_NETWORK -> R.string.torr_download_waiting_unmetered
     TorrDownloadRecoveryWait.EXTERNAL_POWER -> R.string.torr_download_waiting_external_power
     TorrDownloadRecoveryWait.NETWORK_AND_POWER -> R.string.torr_download_waiting_network_and_power
+}
+
+/** Scope the flag to the visible dialog. Closing it never changes device sleep settings. */
+private fun AlertDialog.keepPreparingScreenOn(active: Boolean) {
+    val owner = window ?: return
+    if ((owner.attributes.flags and FLAG_KEEP_SCREEN_ON != 0) == active) return
+    if (active) owner.addFlags(FLAG_KEEP_SCREEN_ON) else owner.clearFlags(FLAG_KEEP_SCREEN_ON)
+}
+
+internal fun TorrDownloadJob.runningStatus() = when (error) {
+    "retrying" -> R.string.torr_download_retrying
+    "waiting_network" -> R.string.torr_download_waiting_network
+    else -> R.string.torr_download_running
 }
 
 /** Shared preparation UI for the media library and direct torrent playback. */
@@ -48,9 +65,11 @@ internal object TorrPreparationDialog {
         onResumed: () -> Unit = {},
         onDismiss: () -> Unit,
     ): AlertDialog {
-        val dialog = AlertDialog.Builder(activity)
+        var meter by mutableStateOf<TorrMeter?>(null)
+        var message by mutableStateOf(activity.getString(R.string.movies_growing_waiting))
+        val dialog = AlertDialog.Builder(activity, R.style.MovieTransfer)
             .setTitle(R.string.movies_growing_title)
-            .setMessage(activity.getString(R.string.movies_growing_waiting))
+            .setView(activity.transferView { TransferBody(meter, message) })
             .setNegativeButton(R.string.movies_cancel, null)
             .setNeutralButton(R.string.movies_growing_resume, null)
             .setPositiveButton(R.string.movies_buffer_open, null)
@@ -58,7 +77,6 @@ internal object TorrPreparationDialog {
         var monitor: Job? = null
         var opening: Job? = null
         var invalid = false
-        var message = ""
         fun current() = TorrDownloadStore.jobs.value.firstOrNull { it.id == job.id }
         fun visible() = dialog.isShowing && activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
         var localFailed = false
@@ -105,7 +123,7 @@ internal object TorrPreparationDialog {
             }
         }
         dialog.setOnDismissListener { monitor?.cancel(); opening?.cancel(); onDismiss() }
-        dialog.show()
+        dialog.showTransfer(activity)
         val button = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
         val retry = dialog.getButton(AlertDialog.BUTTON_NEUTRAL)
         retry.visibility = View.GONE
@@ -117,6 +135,8 @@ internal object TorrPreparationDialog {
         }
         monitor = activity.lifecycleScope.launch {
             activity.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                val speed = TorrDownloadSpeed()
+                val watch = BufferProgressWatch()
                 while (isActive && visible()) {
                     val now = current()
                     val saved = now != null && !live(now) && local(now)
@@ -135,23 +155,22 @@ internal object TorrPreparationDialog {
                         now.state == "queued" -> R.string.movies_growing_queued
                         else -> R.string.movies_growing_waiting
                     })
-                    val text = if (now == null) summary else {
-                        val offset = downloadDisplayOffset(now, TorrDownloadLiveProgress.current.value)
-                        val percent = if (now.total > 0) (offset.toDouble() * 100 / now.total).toInt().coerceIn(0, 100) else 0
+                    message = summary
+                    val progress = TorrDownloadLiveProgress.current.value
+                    val offset = now?.let { downloadDisplayOffset(it, progress) }
+                    val waiting = now?.state == "running" && now.runningStatus() == R.string.torr_download_running
+                    dialog.keepPreparingScreenOn(waiting && !readable && !watch.sample(offset, SystemClock.elapsedRealtime()))
+                    meter = if (now == null || offset == null) null else {
                         val status = when (now.state) {
                             "queued" -> if (now.error == TORR_WAITING_SERVER) R.string.torr_download_waiting_server else R.string.torr_download_queued
-                            "running" -> R.string.torr_download_running
+                            "running" -> now.runningStatus()
                             "finalizing" -> R.string.torr_download_finalizing
                             "paused" -> R.string.torr_download_paused
                             "done" -> R.string.prefetch_ready
                             else -> R.string.torr_download_error
                         }
-                        summary + "\n\n" + activity.getString(R.string.prefetch_buffer_progress,
-                            activity.getString(status),
-                            downloadSizeLabel(activity, offset),
-                            downloadSizeLabel(activity, now.total), percent)
+                        activity.fileMeter(now, offset, status, speed.sample(now, progress))
                     }
-                    if (text != message) { message = text; dialog.setMessage(text) }
                     val buttonLabel = activity.getText(when {
                         saved -> R.string.movies_growing_play_saved
                         resumable -> R.string.movies_growing_resume
@@ -173,9 +192,15 @@ internal object TorrPreparationDialog {
     fun show(activity: ComponentActivity, hash: String, fileId: Int, onOpen: () -> Unit, onDismiss: () -> Unit, startPreload: Boolean = true, trackDownload: Boolean = false, downloadPreparation: Job? = null,
              damagedLocalCopy: Boolean = false): AlertDialog {
         val warning = if (damagedLocalCopy) activity.getString(R.string.prefetch_damaged_stream) else ""
-        val dialog = AlertDialog.Builder(activity)
+        var downloadMessage by mutableStateOf(if (trackDownload) activity.getString(R.string.prefetch_preparing) else "")
+        var meter by mutableStateOf(activity.bufferMeter(null, fileId, R.string.movies_status_connecting))
+        var hint by mutableStateOf("")
+        val dialog = AlertDialog.Builder(activity, R.style.MovieTransfer)
             .setTitle(R.string.movies_buffer_title)
-            .setMessage(listOf(warning, activity.getString(R.string.movies_buffer_starting)).filter { it.isNotEmpty() }.joinToString("\n\n"))
+            .setView(activity.transferView {
+                TransferBody(meter, listOf(warning, downloadMessage, hint).filter { it.isNotEmpty() }.joinToString("\n"))
+            })
+            .setNeutralButton(R.string.movies_status_retry, null)
             .setNegativeButton(R.string.movies_cancel, null)
             .setPositiveButton(R.string.movies_buffer_open, null)
             .create()
@@ -183,20 +208,14 @@ internal object TorrPreparationDialog {
         var preload: Job? = null
         var downloadMonitor: Job? = null
         var preparationCompletion: kotlinx.coroutines.DisposableHandle? = null
-        var lastStatus = ""
-        var preloadMessage = ""
-        var downloadMessage = if (trackDownload) activity.getString(R.string.prefetch_preparing) else ""
-        fun updateMessage() {
-            if (dialog.isShowing) dialog.setMessage(listOf(warning, lastStatus, downloadMessage, preloadMessage).filter { it.isNotEmpty() }.joinToString("\n\n"))
-        }
         dialog.setOnDismissListener {
             monitor?.cancel(); preload?.cancel(); downloadMonitor?.cancel(); preparationCompletion?.dispose(); onDismiss()
         }
-        dialog.show()
+        dialog.showTransfer(activity)
         if (trackDownload) {
             fun updateDownload(jobs: List<TorrDownloadJob> = TorrDownloadStore.jobs.value,
                 progress: TorrDownloadProgress? = TorrDownloadLiveProgress.current.value) {
-                val job = jobs.firstOrNull { it.hash.equals(hash, true) && it.index == fileId }
+                val job = jobs.singleOrNull { it.http == null && it.backend == TorrBackend.EXTERNAL && it.hash.equals(hash, true) && it.index == fileId }
                 downloadMessage = if (job == null) {
                     activity.getString(when {
                         downloadPreparation?.isActive == true -> R.string.prefetch_preparing
@@ -207,7 +226,7 @@ internal object TorrPreparationDialog {
                 } else {
                     val status = when (job.state) {
                         "queued" -> R.string.torr_download_queued
-                        "running" -> R.string.torr_download_running
+                        "running" -> job.runningStatus()
                         "paused" -> R.string.torr_download_paused
                         "finalizing" -> R.string.torr_download_finalizing
                         "done" -> R.string.prefetch_ready
@@ -219,7 +238,6 @@ internal object TorrPreparationDialog {
                     val percent = if (job.total > 0) (displayOffset.toDouble() * 100 / job.total).toInt().coerceIn(0, 100) else 0
                     activity.getString(R.string.prefetch_buffer_progress, activity.getString(status), downloaded, total, percent)
                 }
-                updateMessage()
             }
             updateDownload()
             downloadMonitor = activity.lifecycleScope.launch {
@@ -236,91 +254,120 @@ internal object TorrPreparationDialog {
             }
         }
         var opened = false
-        var preloadReady = false
-        var preloadCandidate = false
-        var sawPreload = false
-        var lastEdgeProbe = 0L
         fun openOnce() {
-            if (opened || !dialog.isShowing) return
+            if (opened || !dialog.isShowing || !activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
             opened = true
             dialog.dismiss()
             onOpen()
         }
-        fun autoOpenIfReady(): Boolean {
-            if (!shouldAutoOpenPrepared(preloadReady, TorrPlaybackPreferences.autoPlay(activity),
-                    activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))) return false
-            openOnce()
-            return true
+        val open = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+        val retry = dialog.getButton(AlertDialog.BUTTON_NEUTRAL)
+        open.setOnClickListener { openOnce() }
+        fun offerRetry(show: Boolean) {
+            if (!show && retry.hasFocus()) open.requestFocus()
+            retry.visibility = if (show) View.VISIBLE else View.GONE
         }
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener { openOnce() }
-        monitor = activity.lifecycleScope.launch {
-            while (isActive && dialog.isShowing) {
-                // Preloading may continue when the user switches apps, but the
-                // visible status and edge probes are unnecessary in the background.
-                if (!activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
-                    delay(2000)
-                    continue
-                }
-                // /stream?stat also renews the server's inactivity timer. Keep
-                // this torrent/cache alive only while this window is visible.
-                val entry = runCatching { withContext(Dispatchers.IO) { TorrServerCatalog.loadFiles(hash, readTimeoutMs = 4000) } }.getOrNull()
-                if (isActive && dialog.isShowing && activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
-                    if (startPreload && entry?.serverState == 2) sawPreload = true
-                    lastStatus = entry?.let { torrentStatusText(activity, it, false) } ?: activity.getString(R.string.movies_status_unavailable)
-                    updateMessage()
-                    val fileSize = entry?.files?.singleOrNull { it.id == fileId }?.size
-                    val readyNow = selectedTorrentPreloadReady(entry?.serverState, entry?.cachedBytes, entry?.preloadBytes, fileSize)
-                    val observed = observedTorrentPreloadReady(startPreload, sawPreload,
-                        entry?.serverState, entry?.cachedBytes, entry?.preloadBytes, fileSize)
-                    val now = SystemClock.elapsedRealtime()
-                    if (!preloadReady && readyNow && (preloadCandidate || observed) && fileSize != null &&
-                        (lastEdgeProbe == 0L || now - lastEdgeProbe >= 10_000L)) {
-                        lastEdgeProbe = now
-                        val edgesReady = runCatching { withContext(Dispatchers.IO) {
-                            TorrServerCatalog.canReadVideoEdges(hash, fileId, fileSize)
-                        } }.getOrDefault(false)
-                        if (!isActive || !dialog.isShowing) return@launch
-                        if (edgesReady) {
-                            preloadReady = true
-                            preloadMessage = activity.getString(R.string.movies_buffer_finished)
-                            updateMessage()
+
+        // Returning from VLC never restarts playback or the transfer. An explicit retry
+        // initiates a fresh preparation and invalidates the previous probes.
+        fun prepare(start: Boolean) {
+            monitor?.cancel()
+            preload?.cancel()
+            var candidate = false
+            var failed = false
+            var sawPreload = false
+            offerRetry(!start)
+            dialog.keepPreparingScreenOn(start)
+            meter = activity.bufferMeter(null, fileId, R.string.movies_status_connecting)
+            hint = if (start) "" else activity.getString(R.string.movies_status_return_hint)
+            if (start) preload = activity.lifecycleScope.launch {
+                val entry = try { TorrServerCatalog.preload(hash, fileId) }
+                catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: Exception) { null }
+                if (!isActive || !dialog.isShowing) return@launch
+                candidate = completedSelectedPreload(entry?.serverState, entry?.files?.singleOrNull { it.id == fileId }?.size)
+                failed = !candidate
+            }
+            monitor = activity.lifecycleScope.launch {
+                activity.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                    var ready = false
+                    var lastEdgeProbe = 0L
+                    var edgesFailed = false
+                    val watch = BufferProgressWatch()
+                    while (isActive && dialog.isShowing) {
+                        val entry = withContext(Dispatchers.IO) {
+                            runCatching {
+                                if (start) TorrServerCatalog.loadFiles(hash, readTimeoutMs = 4000)
+                                else TorrServerCatalog.status(hash)
+                            }.getOrNull()
                         }
+                        if (!isActive || !dialog.isShowing) break
+                        val now = SystemClock.elapsedRealtime()
+                        if (start && entry?.serverState == 2) sawPreload = true
+                        val size = entry?.files?.singleOrNull { it.id == fileId }?.size
+                        val full = selectedTorrentPreloadReady(entry?.serverState, entry?.cachedBytes, entry?.preloadBytes, size)
+                        val observed = observedTorrentPreloadReady(start, sawPreload, entry?.serverState,
+                            entry?.cachedBytes, entry?.preloadBytes, size)
+                        val stalled = watch.sample(entry?.cachedBytes, now)
+                        if (!full) {
+                            ready = false
+                            edgesFailed = false
+                        }
+                        if (start && !ready && full && (candidate || observed) && size != null &&
+                            (lastEdgeProbe == 0L || now - lastEdgeProbe >= 10_000L)) {
+                            lastEdgeProbe = now
+                            meter = activity.bufferMeter(entry, fileId, R.string.movies_status_checking)
+                            hint = ""
+                            ready = withContext(Dispatchers.IO) {
+                                runCatching { TorrServerCatalog.canReadVideoEdges(hash, fileId, size) }.getOrDefault(false)
+                            }
+                            if (!isActive || !dialog.isShowing) break
+                            edgesFailed = !ready
+                        }
+                        // A slow preload can outlive its HTTP request. Trust fresh server progress.
+                        val interrupted = failed && entry?.serverState != 2
+                        val retryable = !start || (!ready && (interrupted || entry == null || stalled || edgesFailed))
+                        dialog.keepPreparingScreenOn(start && !ready && !retryable)
+                        offerRetry(retryable)
+                        val status = when {
+                            entry == null -> R.string.movies_status_unavailable_short
+                            !start -> R.string.movies_status_return
+                            ready -> R.string.movies_status_ready
+                            full || edgesFailed -> R.string.movies_status_edge_wait
+                            stalled -> R.string.movies_status_no_data
+                            else -> torrentStateLabel(entry.serverState)
+                        }
+                        meter = activity.bufferMeter(entry, fileId, status)
+                        hint = when {
+                            !start -> activity.getString(R.string.movies_status_return_hint)
+                            retryable -> activity.getString(R.string.movies_status_slow)
+                            !trackDownload && !damagedLocalCopy && TorrDownloadStore.jobs.value.none {
+                                it.backend == TorrBackend.EXTERNAL && it.hash.equals(hash, true) && it.index == fileId
+                            } -> activity.getString(R.string.movies_status_online)
+                            else -> ""
+                        }
+                        if (shouldAutoOpenPrepared(ready, TorrPlaybackPreferences.autoPlay(activity),
+                                activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))) {
+                            openOnce()
+                            break
+                        }
+                        delay(if (start) 2000L else 5000L)
                     }
-                    if (autoOpenIfReady()) return@launch
                 }
-                delay(2000)
             }
         }
-        if (startPreload) preload = activity.lifecycleScope.launch {
-            val entry = try { TorrServerCatalog.preload(hash, fileId) }
-            catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { null }
-            if (!isActive || !dialog.isShowing) return@launch
-            // TorrServer can return HTTP 200 after an aborted preload. Require its
-            // reported cache threshold as well; it does not guarantee future throughput.
-            preloadCandidate = completedSelectedPreload(entry?.serverState,
-                entry?.files?.singleOrNull { it.id == fileId }?.size)
-            preloadMessage = activity.getString(R.string.movies_buffer_waiting)
-            updateMessage()
-        }
+        retry.setOnClickListener { prepare(true) }
+        prepare(startPreload)
         return dialog
     }
 }
 
-internal fun torrentStatusText(context: Context, entry: TorrCatalogEntry, snapshot: Boolean): String {
+internal fun torrentStatusText(context: Context, entry: TorrCatalogEntry): String {
     val unknown = context.getString(R.string.movies_buffer_unknown)
     fun size(value: Long?) = value?.let { downloadSizeLabel(context, it, short = false) } ?: unknown
-    val speed = entry.downloadBytesPerSecond?.let { size(it) + "/s" } ?: unknown
-    val state = when (entry.serverState) {
-        0 -> R.string.movies_state_added
-        1 -> R.string.movies_state_metadata
-        2 -> R.string.movies_state_preload
-        3 -> R.string.movies_state_working
-        4 -> R.string.movies_state_closed
-        5 -> R.string.movies_state_stored
-        else -> R.string.movies_buffer_unknown
-    }
+    val speed = downloadSpeedLabel(context, entry.downloadBytesPerSecond)
+    val state = torrentStateLabel(entry.serverState)
     val values = context.getString(R.string.movies_status_metrics, context.getString(state), size(entry.cachedBytes),
         size(entry.preloadBytes), speed, entry.connectedSeeders?.toString() ?: unknown)
-    return values + "\n\n" + context.getString(if (snapshot) R.string.movies_status_snapshot else R.string.movies_status_open_hint)
+    return values + "\n\n" + context.getString(R.string.movies_status_snapshot)
 }

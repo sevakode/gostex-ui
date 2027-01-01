@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="agent_reply_title">Read replies aloud</string>
+    <string name="agent_reply_unavailable">No offline voice for this language</string>
+</resources>

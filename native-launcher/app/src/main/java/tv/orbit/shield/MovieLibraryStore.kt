@@ -123,9 +123,11 @@ internal object MovieLibraryStore {
         torrentRemovals.remove(MovieTorrentRef(hash.lowercase(Locale.ROOT), backend))
     }
 
-    @Synchronized fun remove(context: Context, id: String): Boolean {
+    /** A confirmation covers the exact card shown, including its links. */
+    @Synchronized fun remove(context: Context, expected: SavedMovie): Boolean {
         val existing = read(context)
-        return write(context, existing.filterNot { it.id == id })
+        if (existing.singleOrNull { it.id == expected.id } != expected) return false
+        return write(context, existing.filterNot { it.id == expected.id })
     }
 
     /** Change only local-card metadata against the latest saved sources. */

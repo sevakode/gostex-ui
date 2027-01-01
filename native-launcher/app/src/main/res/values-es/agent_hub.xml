@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="agent_hub_voice">Hablar</string>
+    <string name="agent_hub_write">Escribir</string>
+    <string name="agent_hub_speech">Android</string>
+    <string name="agent_hub_listening">Escuchando…</string>
+    <string name="agent_hub_downloads">¿Qué se está descargando?</string>
+    <string name="agent_hub_player">¿Qué suena?</string>
+    <string name="agent_hub_connect">Conectar IA</string>
+    <string name="agent_hub_account">Cuenta y modelo</string>
+    <string name="agent_hub_choice">Suscripción vía Pi o API de OpenAI</string>
+    <string name="agent_hub_subscription">Suscripción o clave en Pi</string>
+    <string name="agent_hub_shortcut">Micrófono en Inicio</string>
+    <string name="agent_hub_read">¿Mostrar en este TV?</string>
+    <string name="agent_hub_show">Mostrar</string>
+    <string name="agent_hub_hidden">La sección está oculta</string>
+    <string name="agent_hub_needs_ai">Conecta la IA para esta pregunta. El borrador queda aquí.</string>
+    <string name="agent_hub_example">Prueba «Abre descargas»</string>
+    <string name="agent_hub_run">Ejecutar</string>
+    <string name="agent_hub_pi_hint">Accede con Termux</string>
+    <string name="agent_hub_direct_hint">La API se factura aparte</string>
+    <string name="agent_hub_draft">Revisar pregunta</string>
+    <string name="agent_hub_access">Acceso al TV</string>
+    <string name="agent_hub_locked">Comandos desactivados en Solo chat</string>
+    <string name="agent_hub_details">¿Qué datos se comparten?</string>
+</resources>

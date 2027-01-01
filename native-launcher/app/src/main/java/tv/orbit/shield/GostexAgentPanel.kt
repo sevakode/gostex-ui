@@ -18,6 +18,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.*
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
@@ -86,10 +87,19 @@ private fun screenLabel(screen: String) = when (screen) {
     else -> throw GostexAgentException(GostexAgentError.INPUT)
 }
 
+private const val VOICE_IN_PANEL = "agent.voiceInPanel"
+
+private fun SharedPreferences.voiceOverride(): Boolean? = try {
+    if (contains(VOICE_IN_PANEL)) getBoolean(VOICE_IN_PANEL, false) else null
+} catch (_: ClassCastException) {
+    null
+}
+
 // Owned by the drawer. Neither chat nor secrets are serialized into saved state.
 private class AgentSession(
     val activity: MainActivity,
     val scope: CoroutineScope,
+    val speak: (String) -> Unit,
     val playback: () -> MediaPlaybackState,
 ) {
     var credentials by mutableStateOf<GostexAgentCredentials?>(null)
@@ -139,6 +149,7 @@ private class AgentSession(
         credentials = withContext(Dispatchers.IO) { GostexAgentConnection.read(activity) }
         model = credentials?.model ?: withContext(Dispatchers.IO) { GostexAgentConnection.selectedModel(activity) }
         if (credentials != null || selection != GostexPiSelection.None) directSetup = false
+        if (connected && inputHint == R.string.agent_hub_needs_ai) inputHint = 0
         busy = false
     }
 
@@ -152,6 +163,10 @@ private class AgentSession(
         if (current == access) return
         if (cancellable) request?.cancel()
         access = current
+        pendingLocal = null
+        local = null
+        inputHint = 0
+        draft = ""
         history = emptyList()
         newPiContext = false
     }
@@ -168,6 +183,8 @@ private class AgentSession(
 
     fun background() {
         stop()
+        local = null
+        pendingLocal = null
         // Termux can switch accounts independently while the drawer is off screen.
         // Keep the last reply readable without resending it to a different account.
         if (pi != null && history.isNotEmpty()) newPiContext = true
@@ -264,8 +281,65 @@ private class AgentSession(
         commit { GostexAgentPi.select(activity, null) }
     }
 
-    fun safeMessage(text: String) = text.isNotBlank() && (pi != null || selection.directIfAllowed(credentials) != null) &&
+    // Ephemeral only. Never put transcripts or drafts in SavedState or in a provider's history.
+    var draft by mutableStateOf("")
+    var connect by mutableStateOf(false)
+    var localRequest by mutableIntStateOf(0)
+        private set
+    var local by mutableStateOf<AgentLocalCommand?>(null)
+    var pendingLocal by mutableStateOf<AgentLocalCommand?>(null)
+    var inputHint by mutableIntStateOf(0)
+    val connected get() = pi != null || selection.directIfAllowed(credentials) != null
+
+    fun safeInput(text: String) = text.isNotBlank() && text.length <= 1200 &&
         credentials?.let { text.contains(it.apiKey) } != true && !text.contains("sk-", true)
+    fun safeMessage(text: String) = connected && safeInput(text)
+
+    fun acceptCommand(text: String, spoken: Boolean) {
+        if (busy || !activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
+        refreshAccess()
+        inputHint = 0
+        local = null
+        if (!safeInput(text)) {
+            inputHint = R.string.gostex_agent_invalid
+            return
+        }
+        val command = parseAgentLocalCommand(text)
+        localRequest++
+        when {
+            command != null -> {
+                draft = ""
+                when {
+                    access == AgentAccessMode.CHAT -> inputHint = R.string.agent_hub_locked
+                    command is AgentLocalCommand.Open || access == AgentAccessMode.ASK -> pendingLocal = command
+                    else -> local = command
+                }
+            }
+            !connected -> {
+                draft = text
+                inputHint = R.string.agent_hub_needs_ai
+            }
+            spoken -> {
+                // Read back and explicitly submit anything destined for the remote provider.
+                draft = text
+                editor = Editor.CHAT
+            }
+            else -> {
+                draft = ""
+                ask(text)
+            }
+        }
+    }
+
+    fun confirmLocal(command: AgentLocalCommand, approved: Boolean) {
+        if (pendingLocal != command) return
+        pendingLocal = null
+        if (!approved || access == AgentAccessMode.CHAT || access != AgentAccessMode.read(activity) ||
+            !activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
+        if (command is AgentLocalCommand.Open) {
+            if (!activity.openAgentTab(command.tab)) inputHint = R.string.agent_hub_hidden
+        } else local = command
+    }
 
     private suspend fun confirm(title: Int, label: String) {
         val pending = Approval(title, label, CompletableDeferred())
@@ -317,6 +391,7 @@ private class AgentSession(
         history = messages + GostexAgentMessage("assistant", boundedReply(safeAnswer))
         newPiContext = false
         status = 0
+        speak(safeAnswer)
     }
 }
 
@@ -325,18 +400,23 @@ internal fun GostexAgentPanel(
     activity: MainActivity,
     initialFocus: FocusRequester,
     mediaPlayback: MediaPlaybackState,
+    voiceShortcut: Boolean,
 ) {
     val playback = rememberUpdatedState(mediaPlayback)
     val scope = rememberCoroutineScope()
-    val session = remember(activity) { AgentSession(activity, scope) { playback.value } }
+    val replyVoice = rememberAgentVoiceReply(activity)
+    val session = remember(activity) { AgentSession(activity, scope, replyVoice::speak) { playback.value } }
     val installed = session.termuxInstalled
+    val prefs = remember(activity) { activity.getSharedPreferences("orbit", Context.MODE_PRIVATE) }
+    var inPanel by remember(prefs) { mutableStateOf(prefs.voiceOverride()) }
     LaunchedEffect(session) { session.load() }
     DisposableEffect(session) {
-        val prefs = activity.getSharedPreferences("orbit", Context.MODE_PRIVATE)
         val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
             if (key == null || key == AgentAccessMode.KEY) session.refreshAccess()
+            if (key == null || key == VOICE_IN_PANEL) inPanel = prefs.voiceOverride()
         }
         prefs.registerOnSharedPreferenceChangeListener(listener)
+        inPanel = prefs.voiceOverride()
         session.refreshAccess()
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP) session.background()
@@ -349,82 +429,138 @@ internal fun GostexAgentPanel(
             session.stop()
         }
     }
-    val owner = session.credentials
-    val pi = session.pi
-    // The drawer also requests initialFocus, so attach it to setup before the first grant.
-    val firstGrant = installed && !session.termuxPermitted && owner == null && pi == null
+    val voice = rememberAgentVoiceInput(activity,
+        onText = { session.acceptCommand(it, spoken = true) },
+        onError = { session.inputHint = it })
+    var startOnce by rememberSaveable { mutableStateOf(voiceShortcut) }
     val first = Modifier.focusRequester(initialFocus)
-    if (session.status != 0 && !session.needsSetup && !session.needsModel) {
-        Text(tr(session.status), Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = agentAccent)
+    val accountFocus = remember { FocusRequester() }
+    val keyboardFocus = remember { FocusRequester() }
+    val route = voiceRoute(session.connected, BuildConfig.LOCAL_WHISPER, inPanel)
+    val engine = tr(if (route == VoiceRoute.WHISPER) R.string.agent_voice_whisper else R.string.agent_hub_speech)
+    val account = session.pi?.let { if (it.provider == "openai-codex") tr(R.string.agent_voice_chatgpt) else it.provider }
+        ?: if (session.connected) tr(R.string.agent_voice_openai) else null
+    var options by remember { mutableStateOf(false) }
+    fun speak(selected: VoiceRoute) {
+        replyVoice.stop()
+        session.inputHint = 0
+        session.local = null
+        voice.start(selected)
     }
+    val retryFocus = remember { FocusRequester() }
+    val offerAndroid = route == VoiceRoute.WHISPER && when (session.inputHint) {
+        R.string.agent_voice_audio, R.string.agent_voice_unavailable, R.string.agent_voice_no_match,
+        R.string.agent_voice_permission, R.string.agent_voice_retry -> true
+        else -> false
+    }
+    val showAccount = session.connect && !session.busy
+    val isChatOnly = session.access == AgentAccessMode.CHAT
     if (session.busy) {
+        if (session.status != 0) AgentNote(tr(session.status))
         if (session.cancellable) SettingRow(tr(R.string.cancel), modifier = first, onClick = session::stop)
         else Text(tr(R.string.gostex_agent_title) + "…", first.focusable(), color = agentAccent)
+    } else if (voice.listening) {
+        HubButton(CompactIcon.Mic, tr(voice.phase), first, tr(R.string.cancel), true, onClick = voice::cancel)
     } else {
-        if (session.needsPiRecovery) {
-            AgentNote(tr(R.string.gostex_agent_pi_invalid))
-            PiRows(session, installed, first, firstGrant)
-            SettingRow(tr(if (owner == null) R.string.gostex_agent_pi_reset else R.string.gostex_agent_pi_direct)) {
-                session.route = PiRoute.DISCONNECT
-            }
-        } else if (owner == null && pi == null) {
-            AgentNote(tr(R.string.gostex_agent_optional))
-            if (installed) PiRows(session, installed, first, firstGrant)
-            SettingRow(tr(R.string.gostex_agent_connect), tr(R.string.gostex_agent_billing),
-                if (installed) Modifier else first) {
-                session.status = 0
-                session.directSetup = true
-            }
-            if (!installed) PiRows(session, installed)
-            if (session.directSetup) DirectSetup(session)
-        } else {
-            val connection = pi?.let { "Pi · ${it.provider} · ${it.model}" } ?: "OpenAI · ${session.model}"
-            SettingRow(tr(R.string.gostex_agent_chat), connection, first) { session.editor = Editor.CHAT }
-            AgentAccessRow(session)
-            if (session.history.isEmpty()) {
-                AgentNote(tr(if (pi != null) R.string.gostex_agent_pi_privacy else R.string.gostex_agent_privacy))
-                if (session.access == AgentAccessMode.CHAT) AgentNote(tr(R.string.gostex_agent_access_blocked))
-                else AgentNote(tr(R.string.gostex_agent_hint))
-            } else {
-                if (pi != null && session.newPiContext) AgentNote(tr(R.string.gostex_agent_pi_new_context))
-                for ((question, reply) in session.history.chunked(2).asReversed()) {
-                    AgentMessage(question.text, agentAccent)
-                    AgentMessage(reply.text, Color.White)
-                }
-                SettingRow(tr(R.string.gostex_agent_clear)) { session.history = emptyList() }
+        val hint = session.inputHint
+        AgentInputBar(first, keyboardFocus, session.draft, engine,
+            speak = { speak(route) }, type = { replyVoice.stop(); session.editor = Editor.CHAT })
+        if (hint != 0) {
+            Text(tr(hint), Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = agentAccent)
+            if (offerAndroid) {
+                // A second recording with a system provider always takes a separate press.
+                HubButton(CompactIcon.Mic, tr(R.string.agent_voice_android_retry),
+                    Modifier.focusRequester(retryFocus)) { speak(VoiceRoute.DIALOG) }
             }
         }
-        if (pi != null) {
-            PiRows(session, installed)
-            SettingRow(tr(R.string.pi_check)) { session.verifyPi(pi, save = false) }
-            SettingRow(tr(if (owner == null) R.string.gostex_agent_pi_leave else R.string.gostex_agent_pi_direct)) {
-                session.route = PiRoute.DISCONNECT
+        if (session.status != 0 && !showAccount) AgentNote(tr(session.status))
+        if (!isChatOnly) {
+            AgentExamples { replyVoice.stop(); session.acceptCommand(it, spoken = false) }
+            session.local?.let { command ->
+                key(session.localRequest) { AgentLocalStatus(command, mediaPlayback, replyVoice::speak) }
             }
-            if (session.history.isNotEmpty()) AgentMessage(tr(R.string.gostex_agent_pi_privacy), Color(0xFFCCCCCC))
-        } else if (owner != null && !session.needsPiRecovery) {
-            SettingRow(tr(R.string.gostex_agent_model), session.model) { session.editor = Editor.MODEL }
-            SettingRow(tr(R.string.gostex_agent_check)) { session.verify(owner, save = false) }
-            SettingRow(tr(R.string.gostex_agent_replace)) { session.editor = Editor.KEY }
-            SettingRow(tr(R.string.gostex_agent_disconnect)) { session.editor = Editor.DISCONNECT }
-            PiRows(session, installed)
-            if (session.history.isNotEmpty()) AgentMessage(tr(R.string.gostex_agent_privacy), Color(0xFFCCCCCC))
         }
-        if (session.needsPiRecovery || (owner == null && pi == null)) AgentAccessRow(session)
+        if (session.history.isNotEmpty()) {
+            if (session.pi != null && session.newPiContext) AgentNote(tr(R.string.gostex_agent_pi_new_context))
+            for ((question, reply) in session.history.chunked(2).asReversed()) {
+                AgentMessage(question.text, agentAccent)
+                AgentMessage(reply.text, Color.White)
+            }
+            SettingRow(tr(R.string.gostex_agent_clear)) { session.history = emptyList() }
+        }
+        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            HubButton(CompactIcon.Account, account ?: tr(R.string.agent_hub_connect),
+                Modifier.weight(1f).fillMaxHeight().focusRequester(accountFocus),
+                if (account != null) tr(R.string.agent_hub_account) else "") { session.connect = true }
+            HubButton(CompactIcon.Settings, tr(R.string.settings),
+                Modifier.weight(1f).fillMaxHeight()) { options = true }
+        }
     }
-    // Fast local operations can finish within one frame, skipping the busy composition.
-    val focusTarget = when {
-        !session.busy && session.needsSetup -> session.setupFocus
-        !session.busy && session.needsModel -> session.catalogFocus
-        else -> initialFocus
+    if (options && session.editor == null && !session.busy) {
+        val firstOption = remember { FocusRequester() }
+        val dismiss = { options = false }
+        AgentDialog(dismiss) {
+            val label = when (inPanel) {
+                null -> tr(R.string.agent_voice_auto, engine)
+                true -> tr(R.string.agent_voice_panel)
+                false -> tr(R.string.agent_voice_dialog)
+            }
+            SettingRow(tr(R.string.agent_voice_mode), label, Modifier.focusRequester(firstOption),
+                leadingIcon = CompactIcon.Mic) {
+                val edit = prefs.edit()
+                when (inPanel) {
+                    null -> edit.putBoolean(VOICE_IN_PANEL, false)
+                    false -> edit.putBoolean(VOICE_IN_PANEL, true)
+                    true -> edit.remove(VOICE_IN_PANEL)
+                }.apply()
+            }
+            AgentReplySetting(replyVoice)
+            val visible = rememberVoiceShortcut()
+            SettingRow(tr(R.string.agent_hub_shortcut), tr(if (visible) R.string.enabled else R.string.disabled),
+                isSelected = visible, leadingIcon = CompactIcon.Layout, trailing = if (visible) "✓" else "—") {
+                prefs.edit().putBoolean(VOICE_SHORTCUT, !visible).apply()
+            }
+            SettingRow(tr(R.string.agent_hub_access), tr(session.access.title),
+                Modifier.focusRequester(session.accessFocus), leadingIcon = CompactIcon.Shield) {
+                session.editor = Editor.ACCESS
+            }
+            SettingRow(tr(R.string.close), onClick = dismiss)
+            LaunchedEffect(Unit) {
+                if (session.restoreAccessFocus) {
+                    session.restoreAccessFocus = false
+                    session.accessFocus.requestFocus()
+                } else firstOption.requestFocus()
+            }
+        }
     }
-    LaunchedEffect(session.busy, session.cancellable, session.history, owner, session.model, pi, installed,
-        session.needsPiRecovery, focusTarget, session.editor == Editor.ACCESS) {
+    LaunchedEffect(session.busy, session.cancellable, voice.listening, session.editor == Editor.ACCESS, session.inputHint) {
         withFrameNanos { }
-        if (session.route == null && session.editor == null) {
-            if (session.restoreAccessFocus && !session.busy) {
-                session.restoreAccessFocus = false
-                session.accessFocus.requestFocus()
-            } else focusTarget.requestFocus()
+        if (!options && session.editor == null && session.route == null && !showAccount) {
+            when {
+                session.busy || voice.listening -> initialFocus.requestFocus()
+                session.inputHint == R.string.agent_hub_needs_ai && !session.connected -> accountFocus.requestFocus()
+                offerAndroid -> retryFocus.requestFocus()
+                session.inputHint != 0 -> keyboardFocus.requestFocus()
+                else -> initialFocus.requestFocus()
+            }
+            if (startOnce && !session.busy) {
+                startOnce = false
+                speak(route)
+            }
+        }
+    }
+    if (showAccount) AccountDialog(session, installed)
+    if (session.directSetup && !session.busy) DirectSetup(session)
+    session.pendingLocal?.let { command ->
+        val navigation = command is AgentLocalCommand.Open
+        val target = when (command) {
+            is AgentLocalCommand.Open -> screenLabel(command.tab)
+            AgentLocalCommand.Downloads -> R.string.agent_hub_downloads
+            AgentLocalCommand.Player -> R.string.agent_hub_player
+        }
+        AgentConfirm(if (navigation) R.string.gostex_agent_open_screen else R.string.agent_hub_read,
+            tr(target), if (navigation) R.string.gostex_agent_approve else R.string.agent_hub_show) {
+            session.confirmLocal(command, it)
         }
     }
     PiDialogs(session, installed)
@@ -447,9 +583,56 @@ internal fun GostexAgentPanel(
 }
 
 @Composable
-private fun AgentAccessRow(session: AgentSession) {
-    SettingRow(tr(R.string.gostex_agent_access), tr(session.access.title),
-        Modifier.focusRequester(session.accessFocus)) { session.editor = Editor.ACCESS }
+private fun AccountDialog(session: AgentSession, installed: Boolean) {
+    val owner = session.credentials
+    val pi = session.pi
+    val first = remember { FocusRequester() }
+    val firstGrant = installed && !session.termuxPermitted
+    val direct = owner != null && pi == null && !session.needsPiRecovery
+    val dismiss = { session.connect = false }
+    AgentDialog(dismiss) {
+        Text(tr(if (session.connected) R.string.agent_hub_account else R.string.agent_hub_connect),
+            color = Color.White, fontSize = 20.sp)
+        if (session.status != 0 && !session.needsSetup && !session.needsModel) AgentNote(tr(session.status))
+        if (session.needsPiRecovery) AgentNote(tr(R.string.gostex_agent_pi_invalid))
+        if (direct) {
+            SettingRow(tr(R.string.gostex_agent_model), session.model, Modifier.focusRequester(first)) {
+                session.editor = Editor.MODEL
+            }
+            SettingRow(tr(R.string.gostex_agent_check)) { session.verify(owner, save = false) }
+            SettingRow(tr(R.string.gostex_agent_replace), leadingIcon = CompactIcon.Key) { session.editor = Editor.KEY }
+            SettingRow(tr(R.string.gostex_agent_disconnect)) { session.editor = Editor.DISCONNECT }
+        }
+        PiRows(session, installed, if (direct) Modifier else Modifier.focusRequester(first), firstGrant)
+        if (pi != null || session.needsPiRecovery) {
+            if (pi != null) SettingRow(tr(R.string.pi_check)) { session.verifyPi(pi, save = false) }
+            val leave = when {
+                owner != null -> R.string.gostex_agent_pi_direct
+                session.needsPiRecovery -> R.string.gostex_agent_pi_reset
+                else -> R.string.gostex_agent_pi_leave
+            }
+            SettingRow(tr(leave)) { session.route = PiRoute.DISCONNECT }
+        } else if (owner == null) {
+            HubButton(CompactIcon.Key, tr(R.string.gostex_agent_connect), detail = tr(R.string.agent_hub_direct_hint)) {
+                session.status = 0
+                session.directSetup = true
+            }
+        }
+        if (session.connected) {
+            AgentNote(tr(if (pi != null) R.string.gostex_agent_pi_privacy else R.string.gostex_agent_privacy))
+        }
+        SettingRow(tr(R.string.back), onClick = dismiss)
+        LaunchedEffect(installed, session.needsModel, session.needsSetup) {
+            withFrameNanos { }
+            if (session.route == null && session.editor == null && !session.directSetup) {
+                when {
+                    session.needsSetup -> session.setupFocus
+                    session.needsModel -> session.catalogFocus
+                    else -> first
+                }.requestFocus()
+            }
+        }
+    }
 }
 
 @Composable
@@ -499,16 +682,16 @@ private fun PiRows(
     }
     if (installed) {
         SettingRow(tr(R.string.gostex_agent_pi_choose),
-            tr(if (session.needsModel) session.status else R.string.gostex_agent_pi_ready),
+            if (session.needsModel) tr(session.status) else session.pi?.model.orEmpty(),
             (if (firstGrant) Modifier else modifier).focusRequester(session.catalogFocus)) {
             open(PiRoute.CATALOG)
         }
-        SettingRow(tr(R.string.gostex_agent_pi_setup),
-            tr(if (session.needsSetup) session.status else R.string.gostex_agent_pi_guide),
-            (if (firstGrant) modifier else Modifier).focusRequester(session.setupFocus)) { open(PiRoute.SETUP) }
+        HubButton(CompactIcon.Account, tr(R.string.gostex_agent_pi_setup),
+            (if (firstGrant) modifier else Modifier).focusRequester(session.setupFocus),
+            if (session.needsSetup) tr(session.status) else tr(R.string.agent_hub_pi_hint)) { open(PiRoute.SETUP) }
     } else {
-        SettingRow(tr(R.string.gostex_agent_pi_start), tr(R.string.gostex_agent_pi_requires),
-            modifier.focusRequester(session.setupFocus)) {
+        HubButton(CompactIcon.Account, tr(R.string.agent_hub_subscription),
+            modifier.focusRequester(session.setupFocus), tr(R.string.agent_hub_pi_hint)) {
             open(PiRoute.SETUP)
         }
     }
@@ -743,10 +926,21 @@ private fun AgentEditor(editor: Editor, session: AgentSession) {
         model -> R.string.gostex_agent_model
         else -> R.string.gostex_agent_chat
     })
-    val dismiss = { session.editor = null }
+    val dismiss = {
+        session.editor = null
+        if (editor == Editor.CHAT) {
+            session.draft = ""
+            session.inputHint = 0
+        }
+    }
     AgentDialog(dismiss) {
         // Deliberately avoid rememberTextFieldState, whose saver can persist drafts.
-        val draft = remember { TextFieldState(if (model) session.model else "") }
+        val review = editor == Editor.CHAT && session.draft.isNotEmpty()
+        val draft = remember { TextFieldState(when {
+            model -> session.model
+            review -> session.draft
+            else -> ""
+        }) }
         val input = remember { FocusRequester() }
         val submit = remember { FocusRequester() }
         val cancel = remember { FocusRequester() }
@@ -763,6 +957,13 @@ private fun AgentEditor(editor: Editor, session: AgentSession) {
         var invalid by remember { mutableStateOf(false) }
         Text(label, color = Color.White, fontSize = 18.sp)
         if (secret) AgentNote(tr(R.string.gostex_agent_paste))
+        if (editor == Editor.CHAT) {
+            val provider = session.pi?.provider ?: "OpenAI"
+            if (session.connected) {
+                Text(provider, color = agentAccent, fontSize = 15.sp)
+                AgentNote(tr(if (session.pi != null) R.string.gostex_agent_pi_privacy else R.string.gostex_agent_privacy))
+            } else AgentNote(tr(R.string.agent_hub_example))
+        }
         if (invalid) AgentNote(tr(R.string.gostex_agent_invalid))
         val field = Modifier.fillMaxWidth().focusRequester(input).onFocusChanged { focused = it.isFocused }
             .onPreInterceptKeyBeforeSoftKeyboard { event ->
@@ -802,6 +1003,8 @@ private fun AgentEditor(editor: Editor, session: AgentSession) {
                 onKeyboardAction = { finishTyping(submit) })
         }
         SettingRow(tr(when {
+            editor == Editor.CHAT && (!session.connected || parseAgentLocalCommand(draft.text.toString()) != null) ->
+                R.string.agent_hub_run
             editor == Editor.CHAT -> R.string.gostex_agent_send
             model && owner == null -> R.string.gostex_agent_apply
             else -> R.string.gostex_agent_verify
@@ -810,7 +1013,7 @@ private fun AgentEditor(editor: Editor, session: AgentSession) {
             val valid = when {
                 secret -> text.isNotEmpty() && text.all { it in '!'..'~' } && text != session.model
                 model -> validAgentModel(text) && text != owner?.apiKey
-                else -> session.safeMessage(text)
+                else -> session.safeInput(text)
             }
             if (!valid) {
                 invalid = true
@@ -819,7 +1022,7 @@ private fun AgentEditor(editor: Editor, session: AgentSession) {
                 dismiss()
                 when {
                     secret -> session.verify(GostexAgentCredentials(text, session.model), save = true)
-                    editor == Editor.CHAT -> session.ask(text)
+                    editor == Editor.CHAT -> session.acceptCommand(text, spoken = false)
                     owner == null -> session.selectModel(text)
                     else -> session.verify(GostexAgentCredentials(owner.apiKey, text), save = true)
                 }
@@ -828,7 +1031,7 @@ private fun AgentEditor(editor: Editor, session: AgentSession) {
         SettingRow(tr(R.string.cancel), modifier = Modifier.focusRequester(cancel), onClick = dismiss)
         LaunchedEffect(Unit) {
             withFrameNanos { }
-            input.requestFocus()
+            if (review) submit.requestFocus() else input.requestFocus()
         }
         LaunchedEffect(focused) {
             if (focused) {

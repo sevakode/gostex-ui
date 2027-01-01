@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="agent_local_downloads_empty">No active downloads</string>
+    <string name="agent_local_downloads_unavailable">Downloads unavailable</string>
+    <string name="agent_local_player_access">Allow notification access to see playback</string>
+    <string name="agent_local_player_empty">No active player detected</string>
+    <string name="agent_local_player_changing">Seeking or switching tracks</string>
+</resources>

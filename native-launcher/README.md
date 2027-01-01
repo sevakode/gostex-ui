@@ -79,7 +79,11 @@ Both exports can reveal personal choices such as hidden apps, their order and ti
 
 ## Optional assistant
 
-The assistant is absent from [public build 282](https://github.com/sevakode/gostex-ui/releases/tag/build-282). In a build with **Settings → System → GOSTEX assistant**, choose a direct OpenAI API key or [Pi through Termux](tools/pi/README.md) (setup guide in Russian). Pi can keep separate provider connections. GOSTEX remembers the selected model. The launcher works without an account.
+In **Settings → GOSTEX assistant**, use **Connect AI** to choose a direct OpenAI API key or [Pi through Termux](tools/pi/README.md) (setup guide in Russian). The launcher also works without an account.
+
+**Speak** shows the active recognizer. In ARM64 builds with the voice bundle, a configured Pi model (including ChatGPT) or direct API connection selects local multilingual Whisper. Audio stays on this device. Review a dictated question before sending its text. With no connection, GOSTEX opens Android voice input. The system recognizer can use online services. If Whisper fails, starting Android voice input takes a separate press and a new recording.
+
+In the assistant's **Settings**, you can override automatic input, enable spoken replies with a local Android voice, change TV data access or hide the Home microphone. Android asks for microphone access the first time GOSTEX records speech itself.
 
 Pi and Node.js run in a separate Termux app. GOSTEX supplies the TV menu and device controls. If Termux is missing, open **Subscriptions and API keys via Pi → Install Termux**. This downloads [Termux 0.118.3 from F-Droid](https://f-droid.org/en/packages/com.termux/) (114 MB). Android asks for confirmation. The installer checks the file size, SHA-256, package, version and signer. It skips existing installations. Keep Termux and its plugins [from the same source](https://github.com/termux/termux-app#installation). The QR code and guide are available for manual installation.
 
@@ -110,7 +114,7 @@ Anyone with the remote can use a connected account. Charges may apply. One quest
 
 When you approve opening a screen, app, game or movie, GOSTEX ends the current exchange as soon as it submits the launch request. The confirmation is generated locally. You may still need to choose a player, an emulator or a permission in Android.
 
-**TV data access** applies to both Pi and the direct API. Set it in the assistant panel before or after connecting. The choice persists on this TV. Changing it clears the local conversation so earlier results stay out of the next question.
+**TV data access** applies to both Pi and the direct API. Set it in the assistant’s Settings before or after connecting. The choice persists on this TV. Changing it clears the local conversation so earlier results stay out of the next question.
 
 - **Ask each time** is the default. Each read shows the provider and the data requested. Cancel or Back stops the exchange before that read.
 - **Chat only** sends the conversation without TV tools. The model cannot inspect the library, see download progress or control the TV through this chat.
@@ -132,6 +136,15 @@ The Android app is in `app/`, with shared update code in `release-runtime/`. Use
 
 ```sh
 gradle -p native-launcher :app:assembleDebug :app:lintDebug
+```
+
+The basic build uses Android speech recognition. For the same local Whisper support as the ARM64 release workflow, install NDK 28.2.13676358 and CMake 3.31.6 from the Android SDK and run the following from the repository root. The preparation step verifies the source archive and multilingual model by SHA-256 before use.
+
+```sh
+voice_dir="$(mktemp -d)"
+python3 native-launcher/tools/release/prepare_whisper.py --sdk "$ANDROID_HOME" \
+  --work "$voice_dir/work" --bundle "$voice_dir/bundle"
+gradle -p native-launcher "-Pgostex.whisperBundle=$voice_dir/bundle" :app:assembleDebug
 ```
 
 Release builds require the intended signing configuration and release checks. Install a debug build over an existing installation only if its signing identity matches.

@@ -122,8 +122,32 @@ private suspend fun selectionAndSetup(script: String) {
     context.permission = -1
     expect(GostexAgentError.PI_SETUP) { GostexAgentPi.catalog(context) }
     context.permission = 0
-    context.packageManager.enabled = false
-    expect(GostexAgentError.PI_SETUP) { GostexAgentPi.catalog(context) }
+    suspend fun unavailable(expected: GostexPiTransport.TermuxStatus) {
+        check(GostexPiTransport.termuxStatus(context) == expected)
+        expect(GostexAgentError.PI_SETUP) { GostexAgentPi.catalog(context) }
+    }
+    with(context.packageManager) {
+        visible = false
+        unavailable(GostexPiTransport.TermuxStatus.UNKNOWN)
+        visible = true
+        installed = false
+        unavailable(GostexPiTransport.TermuxStatus.MISSING)
+        installed = true
+        enabled = false
+        unavailable(GostexPiTransport.TermuxStatus.DISABLED)
+        enabled = true
+        hasService = false
+        unavailable(GostexPiTransport.TermuxStatus.UNSUPPORTED)
+        hasService = true
+        exported = false
+        unavailable(GostexPiTransport.TermuxStatus.UNSUPPORTED)
+        exported = true
+        permission = "com.termux.permission.TERMUX_INTERNAL"
+        unavailable(GostexPiTransport.TermuxStatus.UNSUPPORTED)
+        permission = "com.termux.permission.RUN_COMMAND"
+        check(GostexPiTransport.termuxStatus(context) == GostexPiTransport.TermuxStatus.SUPPORTED)
+    }
+    println("PASS Termux missing, disabled, visibility error, no command service, restricted and supported")
     expect(GostexAgentError.INPUT) { GostexAgentPi.respond(context, model, messages, tools + tools) { _, _ -> error("unexpected") } }
 }
 

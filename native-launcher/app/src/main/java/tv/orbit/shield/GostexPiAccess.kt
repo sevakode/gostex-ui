@@ -75,7 +75,7 @@ internal object GostexPiAccess {
     private suspend fun run(context: Context, probe: Probe): Boolean {
         currentCoroutineContext().ensureActive()
         val app = context.applicationContext
-        if (!GostexPiTransport.installed(app) || !GostexPiTransport.permitted(app)) return false
+        if (!GostexPiTransport.supportsCommands(app) || !GostexPiTransport.permitted(app)) return false
         val service = GostexPiTermux.service
         // Unique actions distinguish concurrent requests even when extras are ignored for identity.
         val action = "tv.orbit.shield.PI_PROBE." + UUID.randomUUID()

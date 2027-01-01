@@ -39,7 +39,7 @@ def section(start, end):
 # No package manager, Android service or Pi process is started in this test.
 STUBS = """
 private object GostexPiTransport {
-    fun installed(a: MainActivity) = a.installed
+    fun supportsCommands(a: MainActivity) = a.installed
     fun permitted(a: MainActivity) = a.permitted
 }
 private class Intent(val action: String) {

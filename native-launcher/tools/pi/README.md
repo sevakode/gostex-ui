@@ -2,6 +2,14 @@
 
 Termux устанавливается как отдельное приложение. В нём находятся Node.js, Pi и учётные записи Pi. В GOSTEX находятся меню, выбор модели и команды управления телевизором. Для прямого подключения к OpenAI API достаточно самого GOSTEX.
 
+## Termux установлен, но Pi недоступен
+
+Pi нужен сервис [RUN_COMMAND](https://github.com/termux/termux-app/wiki/RUN_COMMAND-Intent). В [версии Google Play 2026.10.09](https://github.com/termux-play-store/termux-apps/blob/termux-app-googleplay.2026.10.09/termux-app/src/main/AndroidManifest.xml) его нет. Обычный терминал при этом открывается. GOSTEX проверяет возможности установленной версии и не предлагает поставить поверх неё другой APK.
+
+Для Pi проверен Termux 0.118.3 из F-Droid. Перед сменой дистрибутива сделайте резервную копию и прочитайте [инструкцию Termux](https://github.com/termux/termux-app#installation). Если нужен только OpenAI API, выберите **Подключить ИИ → OpenAI API напрямую**. Использование API оплачивается отдельно.
+
+Снимки экрана доступны в настройках и при проверке совместимости. Поля ввода, вход в аккаунт и подтверждение доступа к Termux остаются защищёнными.
+
 ## Что запускается при обращении к Pi
 
 Termux устанавливается из своего дистрибутива. GOSTEX использует его штатный сервис `RUN_COMMAND`. В [мастере настройки](../../app/src/main/java/tv/orbit/shield/GostexPiSetup.kt) вход по подписке или API-ключу открывает Pi CLI в Termux.

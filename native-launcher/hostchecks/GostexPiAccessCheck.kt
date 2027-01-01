@@ -12,7 +12,7 @@ import kotlinx.coroutines.*
 
 object GostexPiTransport {
     var allowed = true
-    fun installed(context: Context) = true
+    fun supportsCommands(context: Context) = true
     fun permitted(context: Context) = allowed
 }
 

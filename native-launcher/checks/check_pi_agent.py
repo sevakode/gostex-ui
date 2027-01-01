@@ -49,11 +49,25 @@ package android.content.pm
 
 class PackageManager {
     companion object { const val PERMISSION_GRANTED = 0 }
+    class NameNotFoundException : Exception()
     var enabled = true
-    val exported = true
+    var installed = true
+    var visible = true
+    var hasService = true
+    var exported = true
     val applicationInfo = this
-    val permission = "com.termux.permission.RUN_COMMAND"
-    fun getServiceInfo(name: android.content.ComponentName, flags: Int) = this
+    var permission = "com.termux.permission.RUN_COMMAND"
+    fun getApplicationInfo(pkg: String, flags: Int): PackageManager {
+        check(pkg == "com.termux")
+        if (!visible) throw SecurityException()
+        if (!installed) throw NameNotFoundException()
+        return this
+    }
+    fun getServiceInfo(name: android.content.ComponentName, flags: Int): PackageManager {
+        check(name == android.content.ComponentName("com.termux", "com.termux.app.RunCommandService"))
+        if (!hasService) throw NameNotFoundException()
+        return this
+    }
 }
 """
 

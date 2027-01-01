@@ -3,6 +3,7 @@ package tv.orbit.shield
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
+import tv.orbit.shield.GostexPiTransport.TermuxStatus
 import androidx.core.net.toUri
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -146,7 +147,7 @@ internal fun MainActivity.openTermux(): Boolean {
 
 // Only called by the setup UI. No model input, secrets, user text or shell evaluation.
 private fun MainActivity.startPiSetup(page: SetupPage, provider: String): Boolean {
-    if (!GostexPiTransport.installed(this) || !GostexPiTransport.permitted(this)) return false
+    if (!GostexPiTransport.supportsCommands(this) || !GostexPiTransport.permitted(this)) return false
     val command = when (page) {
         SetupPage.INSTALL -> when (provider) {
             "node" -> listOf("pkg", "install", "nodejs", "npm", "openssl", "libc++", "git")
@@ -296,6 +297,39 @@ private fun AccessStep(
 }
 
 @Composable
+internal fun TermuxCompatibilityDialog(
+    activity: MainActivity, status: TermuxStatus, dismiss: () -> Unit, useApi: (() -> Unit)?,
+) {
+    AgentDialog(dismiss, sensitive = false) {
+        val first = remember { FocusRequester() }
+        val heading = when (status) {
+            TermuxStatus.DISABLED -> R.string.pi_termux_disabled
+            TermuxStatus.UNSUPPORTED -> R.string.pi_termux_installed
+            else -> R.string.pi_termux_unknown
+        }
+        PiHeading(tr(heading), null)
+        if (status == TermuxStatus.UNSUPPORTED) {
+            Text(tr(R.string.pi_termux_compatibility), color = Color.White, fontSize = 15.sp, lineHeight = 20.sp)
+        }
+        if (status == TermuxStatus.DISABLED) {
+            SettingRow(tr(R.string.settings), modifier = Modifier.focusRequester(first)) {
+                runCatching {
+                    activity.startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        "package:com.termux".toUri()))
+                }
+            }
+        }
+        if (useApi != null) {
+            SettingRow(tr(R.string.gostex_agent_connect), tr(R.string.agent_hub_direct_hint),
+                if (status != TermuxStatus.DISABLED) Modifier.focusRequester(first) else Modifier, onClick = useApi)
+        }
+        SettingRow(tr(R.string.back), modifier = if (status != TermuxStatus.DISABLED && useApi == null)
+            Modifier.focusRequester(first) else Modifier, onClick = dismiss)
+        LaunchedEffect(status, useApi != null) { withFrameNanos { }; first.requestFocus() }
+    }
+}
+
+@Composable
 private fun TermuxInstallDialog(activity: MainActivity, onDone: () -> Unit) {
     val pkg = OfficialApkPolicy.TERMUX_PACKAGE
     val installer = activity.emulatorInstall
@@ -326,7 +360,7 @@ private fun TermuxInstallDialog(activity: MainActivity, onDone: () -> Unit) {
         cancel()
         onDone()
     }
-    AgentDialog(::close) {
+    AgentDialog(::close, sensitive = false) {
         val focus = remember { FocusRequester() }
         val first = Modifier.focusRequester(focus)
         PiHeading(tr(R.string.pi_termux_heading), PiStep.INSTALL)
@@ -354,7 +388,7 @@ private fun TermuxInstallDialog(activity: MainActivity, onDone: () -> Unit) {
                     else -> 0
                 }
                 if (message != 0) Text(tr(message), color = Color(0xFFCCFF00), fontSize = 14.sp)
-                Text(tr(R.string.pi_termux_tip), color = Color.White, fontSize = 14.sp, lineHeight = 19.sp)
+                if (missing) Text(tr(R.string.pi_termux_tip), color = Color.White, fontSize = 14.sp, lineHeight = 19.sp)
                 if (missing) SettingRow(tr(R.string.pi_termux_installer), tr(R.string.pi_termux_source),
                     first, leadingIcon = CompactIcon.Download) {
                     guideFailed = false
@@ -487,7 +521,8 @@ internal fun GostexPiSetup(
         }
     }
     key(page, pending, sent, inspecting, installRow) {
-        AgentDialog(back) {
+        val sensitive = page == SetupPage.LOGIN || page == SetupPage.KEY || page == SetupPage.REMOVE
+        AgentDialog(back, sensitive = sensitive) {
             val initialFocus = remember { FocusRequester() }
             val first = Modifier.focusRequester(initialFocus)
             var focusedStep by remember {

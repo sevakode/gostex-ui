@@ -1,5 +1,6 @@
 package tv.orbit.shield
 
+import tv.orbit.shield.GostexPiTransport.TermuxStatus
 import android.content.Context
 import android.content.SharedPreferences
 import android.view.KeyEvent as AndroidKeyEvent
@@ -114,7 +115,7 @@ private class AgentSession(
     var access by mutableStateOf(AgentAccessMode.read(activity))
         private set
     val needsLogin get() = status == R.string.gostex_agent_pi_empty || status == R.string.gostex_agent_pi_reconnect
-    val needsModel get() = termuxInstalled && termuxPermitted && status == R.string.gostex_agent_pi_reselect
+    val needsModel get() = termuxCompatible && termuxPermitted && status == R.string.gostex_agent_pi_reselect
     var reconnectProvider by mutableStateOf<String?>(null)
         private set
     val needsSetup get() = needsLogin ||
@@ -131,17 +132,18 @@ private class AgentSession(
     var busy by mutableStateOf(true)
     var cancellable by mutableStateOf(false)
     private var request: Job? = null
-    var termuxInstalled by mutableStateOf(GostexPiTransport.installed(activity))
+    val termuxCompatible get() = termuxStatus == TermuxStatus.SUPPORTED
+    var termuxStatus by mutableStateOf(GostexPiTransport.termuxStatus(activity))
         private set
     var termuxPermitted by mutableStateOf(GostexPiTransport.permitted(activity))
         private set
 
     fun refreshTermux() {
-        termuxInstalled = GostexPiTransport.installed(activity)
+        termuxStatus = GostexPiTransport.termuxStatus(activity)
         termuxPermitted = GostexPiTransport.permitted(activity)
-        if ((!termuxInstalled || !termuxPermitted) &&
+        if ((!termuxCompatible || !termuxPermitted) &&
             (needsLogin || status == R.string.gostex_agent_pi_reselect)) status = 0
-        if ((!termuxInstalled || termuxPermitted) && status == R.string.gostex_agent_pi_denied) status = 0
+        if ((!termuxCompatible || termuxPermitted) && status == R.string.gostex_agent_pi_denied) status = 0
     }
 
     suspend fun load() {
@@ -406,7 +408,7 @@ internal fun GostexAgentPanel(
     val scope = rememberCoroutineScope()
     val replyVoice = rememberAgentVoiceReply(activity)
     val session = remember(activity) { AgentSession(activity, scope, replyVoice::speak) { playback.value } }
-    val installed = session.termuxInstalled
+    val compatible = session.termuxCompatible
     val prefs = remember(activity) { activity.getSharedPreferences("orbit", Context.MODE_PRIVATE) }
     var inPanel by remember(prefs) { mutableStateOf(prefs.voiceOverride()) }
     LaunchedEffect(session) { session.load() }
@@ -499,7 +501,7 @@ internal fun GostexAgentPanel(
     if (options && session.editor == null && !session.busy) {
         val firstOption = remember { FocusRequester() }
         val dismiss = { options = false }
-        AgentDialog(dismiss) {
+        AgentDialog(dismiss, sensitive = false) {
             val label = when (inPanel) {
                 null -> tr(R.string.agent_voice_auto, engine)
                 true -> tr(R.string.agent_voice_panel)
@@ -549,7 +551,7 @@ internal fun GostexAgentPanel(
             }
         }
     }
-    if (showAccount) AccountDialog(session, installed)
+    if (showAccount) AccountDialog(session, compatible)
     if (session.directSetup && !session.busy) DirectSetup(session)
     session.pendingLocal?.let { command ->
         val navigation = command is AgentLocalCommand.Open
@@ -563,7 +565,7 @@ internal fun GostexAgentPanel(
             session.confirmLocal(command, it)
         }
     }
-    PiDialogs(session, installed)
+    PiDialogs(session, compatible)
     session.approval?.let { pending ->
         key(pending) {
             AgentConfirm(pending.title, pending.target, R.string.gostex_agent_approve) {
@@ -583,14 +585,14 @@ internal fun GostexAgentPanel(
 }
 
 @Composable
-private fun AccountDialog(session: AgentSession, installed: Boolean) {
+private fun AccountDialog(session: AgentSession, compatible: Boolean) {
     val owner = session.credentials
     val pi = session.pi
     val first = remember { FocusRequester() }
-    val firstGrant = installed && !session.termuxPermitted
+    val firstGrant = compatible && !session.termuxPermitted
     val direct = owner != null && pi == null && !session.needsPiRecovery
     val dismiss = { session.connect = false }
-    AgentDialog(dismiss) {
+    AgentDialog(dismiss, sensitive = false) {
         Text(tr(if (session.connected) R.string.agent_hub_account else R.string.agent_hub_connect),
             color = Color.White, fontSize = 20.sp)
         if (session.status != 0 && !session.needsSetup && !session.needsModel) AgentNote(tr(session.status))
@@ -603,7 +605,7 @@ private fun AccountDialog(session: AgentSession, installed: Boolean) {
             SettingRow(tr(R.string.gostex_agent_replace), leadingIcon = CompactIcon.Key) { session.editor = Editor.KEY }
             SettingRow(tr(R.string.gostex_agent_disconnect)) { session.editor = Editor.DISCONNECT }
         }
-        PiRows(session, installed, if (direct) Modifier else Modifier.focusRequester(first), firstGrant)
+        PiRows(session, compatible, if (direct) Modifier else Modifier.focusRequester(first), firstGrant)
         if (pi != null || session.needsPiRecovery) {
             if (pi != null) SettingRow(tr(R.string.pi_check)) { session.verifyPi(pi, save = false) }
             val leave = when {
@@ -622,7 +624,7 @@ private fun AccountDialog(session: AgentSession, installed: Boolean) {
             AgentNote(tr(if (pi != null) R.string.gostex_agent_pi_privacy else R.string.gostex_agent_privacy))
         }
         SettingRow(tr(R.string.back), onClick = dismiss)
-        LaunchedEffect(installed, session.needsModel, session.needsSetup) {
+        LaunchedEffect(compatible, session.needsModel, session.needsSetup) {
             withFrameNanos { }
             if (session.route == null && session.editor == null && !session.directSetup) {
                 when {
@@ -665,7 +667,7 @@ private fun DirectSetup(session: AgentSession) {
 @Composable
 private fun PiRows(
     session: AgentSession,
-    installed: Boolean,
+    compatible: Boolean,
     modifier: Modifier = Modifier,
     firstGrant: Boolean = false,
 ) {
@@ -674,13 +676,13 @@ private fun PiRows(
         // Keep the sign-in hint across Back, even with a previously selected model.
         if (route != PiRoute.SETUP || !session.needsLogin) session.status = 0
         when {
-            !session.termuxInstalled || (!session.termuxPermitted && TermuxFirstRun.pending(session.activity)) ->
+            !session.termuxCompatible || (!session.termuxPermitted && TermuxFirstRun.pending(session.activity)) ->
                 session.route = PiRoute.SETUP
             route == PiRoute.CATALOG && session.termuxPermitted -> session.fetchCatalog()
             else -> session.route = route
         }
     }
-    if (installed) {
+    if (compatible) {
         SettingRow(tr(R.string.gostex_agent_pi_choose),
             if (session.needsModel) tr(session.status) else session.pi?.model.orEmpty(),
             (if (firstGrant) Modifier else modifier).focusRequester(session.catalogFocus)) {
@@ -691,14 +693,19 @@ private fun PiRows(
             if (session.needsSetup) tr(session.status) else tr(R.string.agent_hub_pi_hint)) { open(PiRoute.SETUP) }
     } else {
         HubButton(CompactIcon.Account, tr(R.string.agent_hub_subscription),
-            modifier.focusRequester(session.setupFocus), tr(R.string.agent_hub_pi_hint)) {
+            modifier.focusRequester(session.setupFocus), tr(when (session.termuxStatus) {
+                TermuxStatus.UNSUPPORTED -> R.string.pi_termux_no_commands
+                TermuxStatus.DISABLED -> R.string.pi_termux_disabled
+                TermuxStatus.UNKNOWN -> R.string.pi_termux_unknown
+                else -> R.string.agent_hub_pi_hint
+            })) {
             open(PiRoute.SETUP)
         }
     }
 }
 
 @Composable
-private fun PiDialogs(session: AgentSession, installed: Boolean) {
+private fun PiDialogs(session: AgentSession, compatible: Boolean) {
     val context = session.activity
     val route = session.route
     val scope = rememberCoroutineScope()
@@ -744,15 +751,22 @@ private fun PiDialogs(session: AgentSession, installed: Boolean) {
     // Entering the wizard without Termux is different from opening an existing
     // installation. Let Android finish first, then let the owner start Termux.
     var firstLaunch by remember(route) {
-        mutableStateOf(route == PiRoute.SETUP && (!installed ||
+        mutableStateOf(route == PiRoute.SETUP && (!compatible ||
             (!session.termuxPermitted && TermuxFirstRun.pending(context))))
     }
-    if (installed && firstLaunch) {
+    if (!compatible && session.termuxStatus != TermuxStatus.MISSING) {
+        TermuxCompatibilityDialog(context, session.termuxStatus, dismiss,
+            useApi = if (session.connected || session.needsPiRecovery) null else ({
+                session.route = null
+                session.status = 0
+                session.directSetup = true
+            }))
+    } else if (compatible && firstLaunch) {
         TermuxFirstLaunch(context, dismiss) {
             TermuxFirstRun.done(context)
             firstLaunch = false
         }
-    } else if (installed && !session.termuxPermitted) {
+    } else if (compatible && !session.termuxPermitted) {
         AgentConfirm(R.string.gostex_agent_pi_access, tr(R.string.gostex_agent_pi_permission),
             R.string.gostex_agent_pi_access) {
             if (!it) dismiss() else try {
@@ -767,7 +781,7 @@ private fun PiDialogs(session: AgentSession, installed: Boolean) {
         LaunchedEffect(Unit) { dismiss() }
     } else if (route == PiRoute.SETUP) {
         GostexPiSetup(
-            context, installed,
+            context, compatible,
             preferLogin = session.needsLogin,
             preferredProvider = if (session.needsLogin) session.reconnectProvider ?: session.pi?.provider else null,
             onAccountChange = { provider ->
@@ -786,7 +800,7 @@ private fun PiDialogs(session: AgentSession, installed: Boolean) {
 private fun TermuxFirstLaunch(activity: MainActivity, dismiss: () -> Unit, proceed: () -> Unit) {
     var opened by remember { mutableStateOf(TermuxFirstRun.opened(activity)) }
     var failed by remember { mutableStateOf(false) }
-    AgentDialog(dismiss) {
+    AgentDialog(dismiss, sensitive = false) {
         val first = remember { FocusRequester() }
         val next = remember { FocusRequester() }
         Text(tr(R.string.pi_termux_installed), color = Color.White, fontSize = 18.sp)
@@ -896,8 +910,13 @@ private fun AgentMessage(text: String, color: Color) {
 }
 
 @Composable
-internal fun AgentDialog(dismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
-    Dialog(onDismissRequest = dismiss, properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn)) {
+internal fun AgentDialog(
+    dismiss: () -> Unit,
+    sensitive: Boolean = true,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val policy = if (sensitive) SecureFlagPolicy.SecureOn else SecureFlagPolicy.Inherit
+    Dialog(onDismissRequest = dismiss, properties = DialogProperties(securePolicy = policy)) {
         Column(Modifier.widthIn(max = 420.dp).imePadding().background(Color(0xFF101011))
             .verticalScroll(rememberScrollState()).padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp), content = content)

@@ -33,11 +33,34 @@ internal object GostexPiTransport {
     private const val MAX_BYTES = 256 * 1024
     private val service = GostexPiTermux.service
 
+    enum class TermuxStatus { MISSING, DISABLED, UNSUPPORTED, SUPPORTED, UNKNOWN }
+
+    // A package can be installed without exposing the external command service.
+    // Only a missing package may lead to the installer, and only SUPPORTED to a command.
     @Suppress("DEPRECATION")
-    fun installed(context: Context): Boolean = try {
-        val info = context.packageManager.getServiceInfo(service, 0)
-        info.enabled && info.exported && info.applicationInfo.enabled && info.permission == PERMISSION
-    } catch (_: Exception) { false }
+    fun termuxStatus(context: Context): TermuxStatus {
+        val pm = context.packageManager
+        return try {
+            val app = pm.getApplicationInfo("com.termux", 0)
+            if (!app.enabled) return TermuxStatus.DISABLED
+            val info = try {
+                pm.getServiceInfo(service, 0)
+            } catch (_: PackageManager.NameNotFoundException) {
+                return TermuxStatus.UNSUPPORTED
+            }
+            when {
+                !info.applicationInfo.enabled -> TermuxStatus.DISABLED
+                !info.enabled || !info.exported || info.permission != PERMISSION -> TermuxStatus.UNSUPPORTED
+                else -> TermuxStatus.SUPPORTED
+            }
+        } catch (_: PackageManager.NameNotFoundException) {
+            TermuxStatus.MISSING
+        } catch (_: Exception) {
+            TermuxStatus.UNKNOWN
+        }
+    }
+
+    fun supportsCommands(context: Context) = termuxStatus(context) == TermuxStatus.SUPPORTED
 
     fun permitted(context: Context): Boolean =
         context.checkSelfPermission(PERMISSION) == PackageManager.PERMISSION_GRANTED
@@ -71,7 +94,7 @@ internal object GostexPiTransport {
     ): JSONObject = withContext(Dispatchers.IO) {
         var connected = false
         try {
-            if (!installed(context) || !permitted(context)) fail(GostexAgentError.PI_SETUP)
+            if (!supportsCommands(context) || !permitted(context)) fail(GostexAgentError.PI_SETUP)
             val names = allowedTools(request)
             val nonce = ByteArray(32).also { SecureRandom().nextBytes(it) }.joinToString("") {
                 (it.toInt() and 255).toString(16).padStart(2, '0')

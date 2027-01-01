@@ -67,4 +67,8 @@
     <string name="pi_model">Choose model</string>
     <string name="pi_phone_qr">QR</string>
     <string name="pi_key_help">Your provider may charge for API use. Enter your key only in Termux.</string>
+    <string name="pi_termux_no_commands">Termux lacks external commands</string>
+    <string name="pi_termux_disabled">Termux is disabled</string>
+    <string name="pi_termux_unknown">Could not check Termux</string>
+    <string name="pi_termux_compatibility">This version does not let GOSTEX launch Pi. Termux from F-Droid supports it. Back up your Termux data before switching.</string>
 </resources>
